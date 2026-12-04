@@ -31,8 +31,10 @@ Branch `fix/add-scrub-scope-exempt`, three commits on main: fix 1, fix 2, this a
 - What is exempt (corrected in the fix round): in a say-once segment with no substitution, every
   word is dropped from path and command-prefix matching, not only its path arguments; only its
   redirect targets (`>`, `>>`, `&>`, `>|`, `>&` and their file) stay, judged as a write. What is
-  not exempt: a say-once segment whose words hold a backtick, `$(`, `>(` or `<(` is judged whole,
-  exactly as on main; every other segment of the command is judged as on main.
+  not exempt: a say-once segment where any raw token, before redirects are split off (so a
+  redirect's operand included, as in `> >(tee x)` or `< <(cp a x)`), holds a backtick, `$(`, `>(`
+  or `<(` is judged whole, exactly as on main (corrected in fix round 2); every other segment of
+  the command is judged as on main.
 - `_exempt_say_once` re-splits the command to recover each segment's redirect targets, so it
   repeats `bash_touches`' `cd` tracking (three lines) to resolve relative targets after a `cd`.
   If its segment count ever differs from `bash_touches`', it returns the touches unchanged (no
@@ -281,3 +283,32 @@ nothing, and ran green; it is not counted.)
 folder: suite 317 OK (13.54 s wall), no-git run 317 OK, 20 skipped, with S4's `enforce.py`
 present. The four regressions of finding 1 reproduce there. The worktree was removed and no
 branch was created.
+
+## Fixes 2
+
+Revision 4, after landing review 2 (its finding 1). One commit, `fix(scope): check a say-once
+segment's redirect operands for substitutions`, then this audit update.
+
+- Cause, as the review found: the substitution check read the words left after
+  `_split_redirects`, which takes the word after `>`, `>>` or `2>` as a target and drops the word
+  after `<`; a `>(…)` or `<(…)` there was never seen.
+- Change: `_exempt_say_once` keeps each segment's raw tokens (after `split_segments`, before
+  assignments and redirects are stripped) and runs the check on them. Only that helper changed.
+- Tests added to `SayOnceExempt`, all four seen failing on the code before the change (allowed
+  instead of refused), all passing after it: `say-once list > >(tee web/legacy/y)`,
+  `say-once list 2> >(tee web/legacy/y)`, `say-once list >> >(tee web/legacy/y)` and
+  `say-once list < <(cp a web/legacy/y)`; each is refused once on an unshown `web/legacy/**`
+  rule, then allowed.
+- Audit: the Fix 2 "what is not exempt" sentence now says the check covers raw tokens, redirect
+  operands included. The `## Fixes` sentence ("any of its words holds …") is left as it was: it
+  describes revision 3's code, which this round replaces.
+
+### Gates (fix round 2)
+
+- Unit suite: 289 OK, 12.7 s wall.
+- No-git run: 289 OK, 20 skipped.
+- `tests/run-py39`: OK, 22 skipped.
+- `claude plugin validate solution`: passed, with the existing `bin/` warning.
+- `./check`: only the README FAIL; "no secrets" PASS.
+- Secret search over the added lines against main: no hit.
+- E2E: not run, as the task says.
