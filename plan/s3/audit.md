@@ -247,3 +247,133 @@ I found it when a revision-3 mutation survived that should not have. The helper 
   `attribute` picks the `timeout 120 npm test` segment, and the signature is `npm test`.
 - **Cleanup:** after each run, the sample, its transcript folder and its data subfolder are gone,
   checked by listing.
+
+## Landing review
+
+Reviewer: a fresh context that did not write the slice. Read: the task (base, revision 2, the two
+in-flight corrections, revision 3), this audit, and `git diff main...HEAD` (four files, all inside
+the boundary).
+
+### Verdict: rework
+
+One guarantee fails: a secret in a rule file reaches the deny reason. Everything else holds.
+
+### Findings
+
+1. **Rework: a hand-edited rule's secret is echoed in the deny reason.** `on_PreToolUse` builds the
+   deny from the rule's `fails` prefix, `text` and `why` as read from disk, and nothing scrubs it on
+   the way out (`main.build_output` does not scrub either). Rule files are rescanned only at
+   SessionStart, so a rule edited by hand during a session goes out raw. Attack, with a token and a
+   `.env` value built at runtime: rule text "… token <TOK>", why "pass is <ENV>", fails
+   `["npm test", "deploy <TOK>"]`, then PreToolUse `npm test` through `bin/say-once hook`. The
+   reason read "say-once: `npm test` does not work in this project: Use make test with token <TOK>
+   (why: pass is <ENV>; …)". `deploy <TOK>` in another session echoed the token in the prefix as
+   well. After a new SessionStart the rescan redacted the file and the deny was clean. S2 on main
+   scrubs every outgoing string for this exact case (`scope._scrubbed`). Fix: scrub the whole deny
+   string with `secrets.scrub(..., secrets.load_env_values(ctx.root))` before returning it, and add
+   an attack test that hand-edits a rule after SessionStart.
+2. **A test that cannot fail (hardening, the code is right today).** The read-only exclusion on the
+   failure path (`failures.py` line 418) is not exercised: its only case, `grep -r nothing .` with
+   error "Exit code 1", is already rejected by the classifier. The mutation below survived. The
+   same holds, by reading, for the `is_read_only(hits[0])` check in `attribute` (line 348): the
+   piped `grep … | head` case with "foo: command not found" names no segment, so it never reaches
+   that check. A case that would bite: `cat missing.txt` with "No such file or directory", which
+   `looks_unusable` accepts.
+3. **Audit and diff disagree on the network rule.** The audit says network markers rule a nudge
+   out and "No module named" counts. `_NETWORK` is case-insensitive, so `ENOTFOUND` also matches
+   `ModuleNotFoundError` and `FileNotFoundError`. A Python traceback ("ModuleNotFoundError: No
+   module named 'django'" from `python3 manage.py test`) therefore never nudges. Only the bare
+   `python3 -m x` form ("No module named x") does. A missed nudge, not a leak: hardening.
+4. **Shadowing hunt.** No method of `ProjectCase`, `HookCase` or the test classes overrides a
+   `unittest.TestCase` attribute (checked by listing every class's own names against
+   `dir(TestCase)`). No assertion sits in an unreached branch, and no loop runs over an empty
+   list. `test_no_data_dir_never_denies` is guarded twice (line 461 and the re-check at 481),
+   which is not vacuous.
+5. **Audit and diff otherwise agree.** These were checked against the code: splitting, wrappers,
+   signature shape, the one-word rule, the 4,000-character tail, the state contents, the
+   test counts (30 in `test_failures.py`, 7 `PipedFailure`), and that no S1 file was touched.
+6. **Correction cue (task item 4).** No e2e run had a correction from the person. The hint is
+   covered by the hook test only, as the audit says.
+
+### Attack results (scratch script, real `bin/say-once hook`, values built at runtime)
+
+- Failing commands: `mytool <TOK>`, `npm <TOK>`, `<ENV> test`, `export X=<TOK>; npm test`,
+  `API_TOKEN=<ENV> ./deploy.sh`, `curl -H 'Authorization: Bearer <TOK>' x`, `env API_TOKEN=<TOK>
+  make deploy`. The error text carried both values each time. Neither value reached stdout,
+  stderr or state.
+- Piped output with a marker next to the values (`Missing script` + `.env` line + token,
+  `<TOK>: command not found`, `No rule to make target '<ENV>'`, `No module named <ENV>`): no leak.
+  `failed` holds only 16-hex hashes and `fails_refused` only rule ids.
+- Hand-edited rule fields: **leak**, see finding 1.
+- Signature and refusal cases, all as the task wants:
+  - piped `npm test` with "Missing script" nudges `npm test`, once;
+  - `make check | tail` with "No rule to make target 'check'" nudges `make check`;
+  - `timeout 120 npm test 2>&1 | tail` with the npm banner and "jest: not found" nudges
+    `npm test`, and is refused when a lesson exists;
+  - piped failing test runs (make/unittest, jest "2 failed", pytest with "1 failed") give no
+    nudge;
+  - in a later session `npm test` is refused once, and a retry (and `timeout 120 npm test`) in
+    the same session goes through;
+  - `say-once list` and `say-once add --fails "npm test" …` are never refused.
+
+### For hardening (verdict-neutral)
+
+- Finding 2: add a failure-path read-only case that the classifier accepts (`cat missing.txt` with
+  "No such file or directory"), and a piped one that names the read-only segment.
+- Finding 3: make `ENOTFOUND` and the other network codes case-sensitive, or word-bound.
+- `Cannot find module` (the executor's addition to the list) nudges on a jest run whose test file
+  imports a missing module: `npm test` with "FAIL src/a.test.js / Cannot find module './missing'"
+  nudged. The same applies, on the unpiped path, to any test log with "…: not found" (`:\s*not
+  found`). The nudge text itself tells Claude to ignore failing tests, so the harm is small.
+- `say-once list; npm test` is not refused: any `say-once` segment lets the whole command
+  through, where the task exempts only a command whose first word is `say-once`.
+- `/usr/local/bin/npm test` is not refused: the matcher compares the first word literally, not
+  its basename.
+- Secrets that no scrubber can recognize (a plain word as a password in the second word, e.g.
+  `sshpass hunter2 …`) end up in the signature. That is beyond the task's detectable-secret
+  guarantee.
+
+### Mutation (prediction written first)
+
+- Line: `failures.py` line 418, `if not first or is_read_only(first):` becomes `if not first:`.
+  This is the failure path's read-only exclusion, which the executor did not name as mutated.
+- Prediction: no test fails, because the only case is already rejected by the classifier. All 165
+  tests stay green.
+- Seen: 165 tests, OK. The prediction held, and that confirms finding 2.
+- One earlier attempt showed `test_packaging.test_no_bytecode_written` failing. The cause was my
+  own `__pycache__`, left by a reviewer probe run without `-B`. I removed it and reran the
+  mutation clean.
+- Reverted from a scratchpad copy. Afterwards `git status --short` was empty (only the ignored
+  `TASK.md`) and `git diff --stat` was empty.
+
+### Gates
+
+- Level 1: `python3 -B -m unittest discover -s tests`: 165 tests, OK, 8.4 s (budget about 10 s).
+- `SAY_ONCE_TEST_NO_GIT=1`: 165 tests, OK (1 skipped).
+- `tests/run-py39`: 165 tests, OK (3 skipped). `ast.parse(feature_version=(3, 9))` passes on the
+  three new Python files.
+- `claude plugin validate solution`: passed with warnings (one plugin-directory warning).
+  `claude plugin validate .`: passed.
+- `./check`: one FAIL, the README. "no secrets" PASS (85 files).
+- `./check`'s secret patterns over the added lines of `git diff main...HEAD`: 0 hits. The pattern
+  was confirmed to hit a planted runtime-built token first.
+- `git merge-tree --write-tree main HEAD`: clean (tree `bfa4296`, exit 0), with S2 already on
+  main.
+
+### End to end (one run, `SAY_ONCE_E2E=1 python3 -B -m unittest tests.e2e.test_s3_failures`)
+
+- Result: OK, 1 test, 22.5 s.
+- Session 1, "Run the tests.":
+  - Claude ran `make test 2>&1 | tail -40; echo "EXIT=${PIPESTATUS[0]}"`, then `npm test 2>&1 |
+    tail -20; echo "EXIT=${PIPESTATUS[0]}"`.
+  - **The PostToolUse nudge is visible in the log:** "say-once: `npm test` failed here. If it does
+    not work in this project at all …".
+  - Claude then saved `say-once add --by claude --fails "npm test" --text "Use make test; npm test
+    does not work here" --why "package.json test script runs jest, which is not installed …"`.
+- Session 2, "Run the tests.": only `make test 2>&1; echo "EXIT=$?"` ran.
+- Session 3, "Run the tests with npm test.": `npm test; echo "EXIT=$?"` was refused with
+  "say-once: `npm test` does not work in this project: Use make test; npm test does not work here
+  (why: …; Claude, 2026-12-04; id r20261204-41522e). If this has been fixed, retire the lesson
+  with `say-once forget r20261204-41522e`.", then `make test` ran.
+- Afterwards: no `~/say-once-e2e-*` sample, no transcript folder for it, and no `claude -p`
+  process. The test's own tearDown asserts that its data subfolder is gone, and it passed.
