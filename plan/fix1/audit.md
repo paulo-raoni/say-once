@@ -64,3 +64,89 @@ Branch `fix/add-scrub-scope-exempt`, three commits on main: fix 1, fix 2, this a
 
 No conflict found. The session's default commit attribution trailer was left out, as the task
 and the owner's rules require.
+
+## Landing review
+
+Verdict: **rework**. Reviewed at `f1023cb` against main `95473f8`, by a context that did not
+write the lane. One reason: two writes into a scoped path that main refuses once are let through
+by HEAD (finding 1). Fix 1 is sound and leaks nothing.
+
+### Findings
+
+1. **Regression: substitutions inside a say-once segment are now exempt.** `_exempt_say_once`
+   drops every word of a segment whose first word is `say-once`, so a command the shell runs
+   inside that segment is no longer judged. With an unshown rule on `web/legacy/**`, main refuses
+   once and HEAD allows:
+   - `` say-once list `cp a web/legacy/y` `` (backtick substitution: shlex keeps it as words of
+     the say-once segment; main caught it through the path word `` web/legacy/y` ``);
+   - `say-once list >(tee web/legacy/y)` (process substitution: `>(` is a word, not a redirect,
+     so `tee`'s target is a say-once argument).
+   Unquoted `$(...)` stays refused, because `(` and `)` split segments. A repair that stays inside
+   the boundary: in `_exempt_say_once`, judge a say-once segment whole (no exemption) when any of
+   its words holds a backtick, `$(`, `>(` or `<(`, and add these two cases to `SayOnceExempt`.
+2. **Ways round, all still refused once on HEAD, same as main:** `say-once list > web/legacy/y`,
+   `say-once list; echo x > web/legacy/y`, `say-once list && cp a web/legacy/y`,
+   `say-once add --text x | tee web/legacy/y`, `cp x/say_once_run.py web/legacy/y`,
+   `FOO=1 say-once list > web/legacy/y`, `cd web/legacy && say-once list > y`,
+   `cd web && say-once list > legacy/y`, `2>`, `>>`, `&>`, `./web/legacy/y`, `env say-once ...`,
+   `python3 lib/say_once_run.py list > web/legacy/y`, `say-once list & echo x > ...`,
+   `say-once list || rm -rf web/legacy`, `(say-once list) > ...`, `{ say-once list; } > ...`,
+   unquoted `$(...)`, and three heredoc forms (a heredoc fed to say-once with a redirect, a heredoc
+   whose body names say-once, and a write after a say-once heredoc).
+   `bash -c "say-once list; echo > web/legacy/y"` is allowed on both main and HEAD (scope does not
+   look inside `bash -c`): not a regression.
+3. **Secrets: no command prints them.** A runtime-built token, an exact `.env` value under
+   `API_TOKEN`, and a random 40-character string were hand-edited into two rules' text, why,
+   `fails`, keywords and paths. `add` (overlap and global), `list`, `list --all`, `forget`,
+   `block`, `supersede` and `tidy` (with a duplicate pair so it quotes rule text) print `[secret]`
+   and none of the three values on stdout or stderr; `--help` and a failing `forget` print no rule
+   content. On main, seven of these leak all three values. These six commands are the whole
+   registry (`remember.COMMANDS` and `tidy.COMMANDS`).
+4. **The audit's "seen failing on main" holds:** the six tests of `tests/test_cli_scrub.py`, run
+   against main's code, all fail.
+5. **Boundary holds.** In `scope.py` only two new private helpers and two lines in
+   `rules_for_call` are added; `bash_touches`, `split_segments`, `_split_redirects`,
+   `strip_assignments` and the other helpers S4 imports are unchanged. `tidy.py` is unchanged.
+
+### Audit versus diff
+
+- The audit says `_exempt_say_once` calls `bash_touches`; it calls `split_segments`,
+  `strip_assignments`, `_split_redirects` and `relpath_of`, and gets `bash_touches`' result from
+  `rules_for_call`. Wording only.
+- The audit says a say-once segment loses only its "path arguments and command prefixes". The
+  diff drops every word of the segment, substitutions included; that difference is finding 1.
+- No other disagreement found.
+
+### For hardening (not blocking)
+
+- Quoted substitutions (`say-once list "$(cp a web/legacy/y)"`, and the same with backticks) are
+  allowed on main and HEAD alike; scope cannot see into a quoted word.
+- `add` now loads `.env` values on every call, also for a scoped rule with no overlaps, where
+  nothing is printed that needs them.
+- `tests/test_scope.py`: three blank lines before `class SayOnceExempt` and one after it.
+- `say-once cp a web/legacy/y` is no longer refused; nothing is written, so this is the intended
+  exemption, but it shows that any word after `say-once` is trusted.
+- The accepted side effect (a scrubbed block differs from the raw render until the next
+  SessionStart) is recorded above and stands.
+
+### Mutation
+
+Prediction, written before the change: neutering `remember._block_report`'s
+`return _scrub("\n".join(lines), env)` to `return "\n".join(lines)` fails exactly
+`test_add_global_block_report`, `test_block`, `test_forget` and `test_supersede` in
+`test_cli_scrub`; `test_add_overlap_list`, `test_list` and the rest of the suite stay green.
+Result: 283 run, exactly those 4 failed. Reverted with `git checkout` on the file; `git status`
+and `git diff --stat` were empty afterwards. (The audit names no mutation by the executor.)
+
+### Gates
+
+- Unit suite: 283 OK, 12.99 s (13.09 s wall).
+- No-git run: 283 OK, 20 skipped.
+- `tests/run-py39`: 283 OK, 22 skipped.
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: only the README FAIL; "no secrets" PASS.
+- Secret search over the added lines of `git diff main...HEAD`: one hit, `self.token =
+  gh_token()`, a runtime builder, not a value. No literal secret.
+- `git merge-tree --write-tree main HEAD`: clean (main is the merge base).
+- Each commit on its own (`20d5d52`, `c7a80f8`, `f1023cb`): suite OK and no-git run OK.
+- E2E: not run, as the task says.
