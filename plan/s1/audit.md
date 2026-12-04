@@ -915,3 +915,51 @@ under both parts of the rule.
 - The listings of `~/.claude/projects` and `~/.claude/plugins/data` were identical before and
   after.
 - No `~/say-once-e2e-*` sample is left, and no `claude -p` process is running.
+
+## Fixes 3
+
+Revision 6 from the executor: the two regressions in the landing review. Nothing else changed.
+These are claims; the diff is the evidence.
+
+### What changed
+
+Both fixes are in `secrets.py`, and their tests share files, so they landed as one commit,
+`5b1dc22`. Revision 6 does not ask for one commit per item.
+
+1. **Secret names glued to a prefix.**
+   - The long words count after any prefix, in any case: password, passwd, secret, token,
+     credential and authorization. So do their plurals.
+   - The prefix list stays only for the short words: key, pass, pwd and auth. It gains `openai`,
+     `stripe` and `xapi`, and `mail` for pass.
+   - Now secret: PGPASSWORD, MYSQLPASSWORD, SMTPPASSWORD, REDISPASSWORD, JWTSECRET,
+     WEBHOOKSECRET, GITHUBTOKEN, SLACKTOKEN, BOTTOKEN, HFTOKEN, Authorization, OPENAIKEY,
+     STRIPEKEY, XAPIKEY and MAILPASS.
+   - Still not secret: monkey, compass, author, tokenizer.
+   - **Seen failing first**, on the current code: the name test (15 keys), the `.env` value
+     redaction (15) and the CLAUDE.md refusal (15).
+   - **Values had to look harmless.** My first test values held digits, so they were redacted as
+     "not harmless" whatever the key, and the tests passed on the old code. With letter-only
+     values of 12 characters the leak showed, and the tests failed.
+   - **A bug in my first fix:** stripping a plural "s" turned MAILPASS into "mailpas". Both forms
+     are now checked.
+2. **State words are not values.**
+   - After "is" or "was" (once connecting words are skipped), the 19 listed words mean "no value
+     here": not, never, required, needed, missing, empty, same, optional, unset, blank, always,
+     rotated, available, valid, invalid, expired, a, an, the.
+   - a, an and the left the connecting-word list, so "the password is the X" is now allowed. That
+     follows the list as written.
+   - A quoted value is never treated as a state word.
+   - **Seen failing first:** all 5 sentences, in the scrubber, the store (saved with `[secret]`)
+     and the guard (refused).
+   - "the password is X7kq2Lmw9" and "the password is set to X7kq2Lmw9" stay redacted.
+
+### Gates
+
+- Fast set: 135 tests, OK, 7.5 s.
+- No-git mode: OK, 1 skipped.
+- `tests/run-py39`: OK, 3 skipped.
+- `claude plugin validate solution`: passed, with the same 2 warnings. `claude plugin validate .`:
+  passed.
+- `sh -n`: passes on the wrapper.
+- `./check` and the secret search: see the commit of this section, run with this file staged.
+- E2E: not rerun. The fix touches only the scrubber, not the hooks.
