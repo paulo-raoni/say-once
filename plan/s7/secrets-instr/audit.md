@@ -267,3 +267,65 @@ With 20k source files in 10,463 folders, it adds +20 to +119 ms. Both are under 
 - **Merged with `fix/secrets-store`:** `merge-tree` is clean, so there is no conflict on
   `store.py` and `main.py`. The full suite on that tree: 386 OK, 15.6 s.
 - The scratch worktree was removed, and no branch was created.
+
+## Fix round
+
+Model: Sonnet 5.5. Commit: `fix(secrets): stop redacting flags, versions and ordinary prose`.
+
+### What changed (Revision 3)
+
+1. **Token rule.** A token needs one of `! # $ % ^ & * ~ ?` and none of `/ \ ( = " [`, plus the old
+   length (12) and entropy (3.3) conditions and the old exemptions. `= @ < > , { %` alone no longer
+   count.
+2. **Flags.** `--name=value` and `-Dname=value` are judged on the value; a value of digits only
+   (a trailing `%` allowed) or a version (`3.11.6`, `^8.57.0`, `react@18.2.0`, `>=3.10,<3.13`) is
+   never secret.
+3. **seed, signature, pin, passcode.** In the assignment rule (seed, signature, pin) and the prose
+   rule (pin, passcode) they skip a number, a version, `true`/`false`, a plain lowercase word and a
+   hash algorithm name (`sha256`, `HMAC-SHA256`, `md5`, `HS256`...).
+4. **Key parts.** `pw pin passcode creds pat otp signature seed hmac` count only as the whole key or
+   its last part (`DB_PW`, `GITHUB_PAT`, `ADMIN_PIN` yes; `PAT_SCOPES`, `CREDS_PROVIDER`,
+   `SEED_FILE`, `HMAC_ALGO` no). `signature` and `hmac` left the long-word suffix list.
+5. **One-liner refusal.** Judged per command segment, split only on separators outside quotes.
+   `node -e '...' && cat .say-once/x`, `pytest -c pytest.ini && ls .say-once` and
+   `python3 manage.py check && git -c core.pager=cat log -- .say-once` pass; a `;` or `&&` inside the
+   quoted code still cannot split it.
+6. **False-positive list** is `tests/test_secrets_falsepos.py` (a new file, so
+   `tests/test_secrets_redteam.py` stays untouched): the review's 14 flag and version tokens plus
+   more, the prose cases, the guard (Write and `echo >>` to CLAUDE.md), and `say-once add` for the
+   `pytest --cov-fail-under=90` rule with text and scope kept.
+
+### Two places where the revision and the tests pulled apart (my judgement, please overrule)
+
+- **Short plain `.env` values (item 4).** "Under 6 characters and a plain word is never matched"
+  would break `test_attack4_short_values`, `test_owner_rule_for_env_values` and
+  `test_env_keys_use_name_parts`, where the owner's earlier rule redacts `ab` and `x` under old key
+  words such as `PASS`. I apply the skip only when the key is secret through the new suffix words
+  alone (`PW`, `PAT`, `PIN`, ...). No existing test changed.
+- **"A number" for pin and passcode (item 3).** `TASK.md` item 7 keeps the red-team test unchanged, and
+  it holds `the pin is 4821` and `pin: 4821`. So for `pin` and `passcode` a whole number of 4 to 8
+  digits is still a secret; every other number or version is not (`pin: 3.11.6` passes, `pin: 4821`
+  does not). For `seed` and `signature` any number passes (`seed=12345`).
+
+### Measured
+
+- **False-positive rate on the repo's own `.py` and `.md` files** (plus the main checkout's
+  `plan/`): the token rule flags 4 of 240,224 whitespace tokens (0.002 %); it was 457 (0.2 %).
+- **Catch rate of the whole scrubber on random passwords** (4,000 each): letters, digits and
+  `!#$%^&*~?@+-_.,:;<>{}`: 43 % at 12 characters, 72 % at 16. Over all printable ASCII, which
+  includes the excluded `/ \ ( = " [`: 18 % and 26 %. That is the price of the critique's character
+  rule; the red team's 23-character shape is still caught every time (its test is unchanged).
+- Fail first: against the previous commit, the new file fails 74 checks; all pass now.
+- Mutation (a line not touched before): removing the `_NOT_PASSWORD_CHARS` test. Prediction: only the
+  regex-shaped case in the new file fails and the red-team file stays green. Result: exactly those 2
+  checks (the regex case, in the scrub test and the guard test); reverted, tree matches the commit.
+
+### Gates
+
+- Fast suite 351 OK; no-git run OK (skipped 20); `tests/run-py39` OK (skipped 22); plugin validate
+  passed with warnings; `./check` only the README FAIL, secret scan passed; secret search over the
+  added lines found nothing.
+- `fix/secrets-store` has landed in main (PR 12), so the merge with main covers both: the branch merged
+  with current main (1e646cf) in a throwaway worktree runs 393 tests OK, and the worktree is removed.
+- Timing: the machine was noisy this round (main alone 16.7 to 17.3 s for 363 tests; the merged tree
+  17.9 s for 393 tests), so the growth is about 1 s for 30 new tests, under the 1.5 s limit.
