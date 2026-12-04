@@ -36,6 +36,7 @@ INDEX_MAX_GIT = 50000
 WALK_MAX = 2000
 WALK_DEPTH = 6
 DELETED_LOOKBACK = 300
+HISTORY_MAX = 20000
 SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
              "__pycache__", ".next"}
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
@@ -83,6 +84,7 @@ class _Cache(object):
         self.index = None
         self.renames = None
         self.tops = None
+        self.history = None
 
 
 def _cache(ctx, fresh=False):
@@ -692,6 +694,58 @@ def _deleted_tops(ctx):
     return tops
 
 
+def _history(ctx):
+    """Every path any commit on any ref touched, from one `git log` per session; None without git.
+
+    Cached on the call's context. A run that git could not finish in its time budget is None as
+    well: with no answer, no path counts as having existed.
+    """
+    c = _cache(ctx)
+    if c.history is None:
+        r = _git(ctx, "-c", "core.quotepath=off", "log", "--all", "--no-renames", "--name-only",
+                 "--format=", "-n", str(HISTORY_MAX))
+        if r is not None and r[0] == 0:
+            c.history = {line.strip() for line in r[1].splitlines() if line.strip()}
+        else:
+            c.history = False
+    return c.history or None
+
+
+def _all_anchors(store):
+    """Every anchor path of every rule, any status (empty without a store)."""
+    out = set()
+    if store is None:
+        return out
+    try:
+        for rule in store.list():
+            out.update((x or "").rstrip("/") for x in rule.get("anchors") or [])
+    except Exception:
+        pass
+    out.discard("")
+    return out
+
+
+def _anchored(anchors, tok):
+    """True when an anchor names `tok`, a folder that holds it, or a file in it."""
+    want = tok.rstrip("/")
+    return any(a == want or want.startswith(a + "/") or a.startswith(want + "/")
+               for a in anchors)
+
+
+def _existed(ctx, anchors, tok):
+    """True when `tok` was once part of the project: in git history, or a rule's anchor."""
+    if _anchored(anchors, tok):
+        return True
+    history = _history(ctx)
+    if not history:
+        return False
+    want = tok.rstrip("/")
+    if want in history:
+        return True
+    prefix = want + "/"
+    return any(p.startswith(prefix) for p in history)
+
+
 def path_token(ctx, raw, quoted):
     """The project-relative path a CLAUDE.md token names, or None when it is not a path.
 
@@ -764,19 +818,19 @@ def _missing(ctx, tok):
     return not any(os.path.basename(p) == tok for p in _index(ctx))
 
 
-def _claude_md(ctx):
+def _claude_md(ctx, store=None):
     try:
         with open(os.path.join(ctx.root, "CLAUDE.md"), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return []
-    found, seen = [], set()
+    found, seen, anchors = [], set(), _all_anchors(store)
     for n, raw, quoted in _md_candidates(text):
         tok = path_token(ctx, raw, quoted)
         if tok is None or tok in seen:
             continue
         seen.add(tok)
-        if _missing(ctx, tok):
+        if _missing(ctx, tok) and _existed(ctx, anchors, tok):
             found.append((n, tok))
     if not found:
         return []
@@ -815,7 +869,7 @@ def on_SessionStart(payload, ctx):
             lines += ended_lines
             lines += _ask_text(ctx, store.list("active"))
             lines += _anchors(ctx, store, ended)
-        lines += _claude_md(ctx)
+        lines += _claude_md(ctx, store if os.path.isdir(store.dir) else None)
         digest = _head_hash(ctx)
         if digest:
             state.set(ctx, "head", digest)

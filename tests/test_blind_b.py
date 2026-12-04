@@ -151,6 +151,68 @@ class SaveNudge(test_expire.ExpireCase):
         self.assertEqual(self.nudge("Leave it alone until PR #42 is merged"), "")
 
 
+# ---------------------------------------------------------------- item 3: stale paths
+
+class StalePaths(test_expire.ExpireCase):
+    def md(self, text):
+        self.write("CLAUDE.md", text)
+        return ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+
+    @needs_git
+    def test_a_path_that_never_existed_is_not_warned_about(self):
+        self.repo()
+        text = self.md("Planned: `src/mod2.py` and `api/never.py`.\n")
+        self.assertNotIn("CLAUDE.md line", text)
+
+    @needs_git
+    def test_a_path_in_history_is_warned_about_once_per_session(self):
+        self.repo()
+        self.git("rm", "-q", "api/app.py")
+        self.git("commit", "-q", "-m", "drop app")
+        text = self.md("The API: `api/app.py`. Planned: `src/mod2.py`.\n")
+        self.assertIn("CLAUDE.md line 1 names `api/app.py`", text)
+        self.assertNotIn("mod2", text)
+        self.assertNotIn("CLAUDE.md line", ctx_text(
+            expire.on_SessionStart({"source": "resume"}, self.ctx())))
+
+    @needs_git
+    def test_one_git_log_call_for_all_the_paths(self):
+        self.repo()
+        for i in range(4):
+            self.write("api/m%d.py" % i)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "more")
+        self.git("rm", "-q", "-r", "api")
+        self.git("commit", "-q", "-m", "drop api")
+        self.write("CLAUDE.md", "".join("- `api/m%d.py`\n" % i for i in range(4)))
+        ctx = self.ctx()
+        calls = []
+        real = expire._git_run
+
+        def spy(c, args, input_text=None):
+            calls.append(tuple(args))
+            return real(c, args, input_text)
+        expire._git_run = spy
+        try:
+            text = ctx_text(expire.on_SessionStart({"source": "startup"}, ctx))
+        finally:
+            expire._git_run = real
+        self.assertEqual(text.count("CLAUDE.md line"), 4)
+        logs = [c for c in calls if "log" in c and "--name-only" in c and "--all" in c]
+        self.assertEqual(len(logs), 1, calls)
+
+    def test_without_git_only_anchored_paths_are_warned_about(self):
+        self.write("api/main.py")
+        self.add("Keep it thin", anchors=["api/app.py"])
+        text = self.md("The API: `api/app.py`. Planned: `src/mod2.py`.\n")
+        self.assertIn("CLAUDE.md line 1 names `api/app.py`", text)
+        self.assertNotIn("mod2", text)
+
+    def test_no_git_and_no_anchor_means_no_warning(self):
+        self.write("api/main.py")
+        self.assertNotIn("CLAUDE.md line", self.md("Old: `api/app.py`.\n"))
+
+
 # ---------------------------------------------------------------- items 4, 5 of the task
 
 class PipedNode(HookCase):

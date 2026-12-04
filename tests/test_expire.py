@@ -517,6 +517,8 @@ class ClaudeMdPaths(ExpireCase):
             self.assertIsNone(self.token(raw, quoted), raw)
 
     def test_missing_path_flagged_once_others_not(self):
+        # blind-b: only a path that existed before is warned about; here a rule anchors them.
+        self.add("anchors", anchors=["api/app.py", "api/users.py", "api/legacy.py"])
         self.write("CLAUDE.md", "\n".join([
             "# P",
             "The API lives in `api/app.py`; web in `web/index.html`.",  # line 2: app.py missing
@@ -544,6 +546,7 @@ class ClaudeMdPaths(ExpireCase):
             expire.on_SessionStart({"source": "startup"}, self.ctx(session=OTHER_SESSION))))
 
     def test_cap_with_count(self):
+        self.add("anchors", anchors=["api/gone%d.py" % i for i in range(7)])
         self.write("CLAUDE.md", "".join("- `api/gone%d.py`\n" % i for i in range(7)))
         text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
         self.assertEqual(text.count("CLAUDE.md line"), 5)
@@ -586,6 +589,7 @@ class Attacks(ExpireCase):
     def test_secret_next_to_missing_path(self):
         token = gh_token()
         self.write("api/main.py")
+        self.add("anchors", anchors=["api/app.py"])
         self.write("CLAUDE.md", "Old handler `api/app.py` used token=%s and `api/%s.py`.\n"
                    % (token, token))
         text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
