@@ -108,3 +108,17 @@ slice's boundary, so I did not touch it.
 4. `say-once tidy` says "nothing to tidy".
 
 Not seen by me: the interactive run above. Only the `claude -p` e2e was run.
+
+## Revision 4
+
+- `tests/test_dispatcher.py`: `FailOpen.test_missing_modules_are_skipped` now loads
+  `no_such_module` instead of `tidy`. The intent, that a missing module is skipped, is unchanged.
+  The blocker above is resolved.
+- `remember.cmd_add`'s overlap message now reads: "If the new rule replaces one, run `say-once
+  supersede <old id> --by <new id>`; if one is simply wrong, `say-once forget <id>`:". Only that
+  string changed. No S1 test asserted the old wording, so no test string was updated.
+- Gates rerun, all green: whole suite 196 tests OK in 8.9 s; `SAY_ONCE_TEST_NO_GIT=1` OK (1
+  skipped); `tests/run-py39` OK in docker (3 skipped); the 3.9 parse passes on `remember.py`;
+  `claude plugin validate solution` passes with the existing `bin/` warning; `./check` shows only
+  the README FAIL, secret scan PASS. The secret search over `git diff main...HEAD` still finds
+  only `token = gh_token()`. The e2e was not rerun, as the revision says.
