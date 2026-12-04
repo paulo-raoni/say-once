@@ -99,7 +99,7 @@ class SecretsIntoInstructions(GuardCase):
 
 class Phrasings(GuardCase):
     def test_phrasings_into_claude_md(self):
-        for name, text, needle in support.phrasing_cases():
+        for name, text, needle in support.phrasing_cases() + support.verb_cases():
             with self.subTest(case=name):
                 for tool, ti in (
                         ("Write", {"file_path": "CLAUDE.md", "content": text}),

@@ -42,22 +42,24 @@ _ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
     r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`,}\\]+)")
 
-# Prose: "password is X", "the password for staging is X", "api key: X", "pw=X".
+# Prose: "password is X", "the password for staging is X", "api key: X", "pw=X",
+# "password was X", "the token is now X", "password is set to X", 'password is "X"'.
 # Long keywords allow up to 40 characters of the same sentence before the separator;
-# the short ones (pass, pw) must be followed by it directly.
+# the short ones (pass, pw) must be followed by it directly. Connecting words ("set to", "now",
+# "stored as") are skipped to reach the value; a quoted value is redacted up to its closing quote.
 _PROSE_LONG = r"password|passwd|passphrase|pwd|secret|token|api[ _-]?key|apikey"
 _PROSE_SHORT = r"pass|pw"
+_CONNECTORS = (r"(?:(?:set|changed|updated|rotated)\s+to|stored\s+as|kept\s+as|now|still|"
+               r"currently|also|just|actually|the|a|an)")
 _PROSE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])(?:(" + _PROSE_LONG + r")([^.!?\n:=\"']{0,40}?)|(" + _PROSE_SHORT
-    + r")())(\s*[:=]\s*|\s+is\s+)([^\s,;\"'\\]+)")
-
-# A value that starts with one of these words says where a secret lives, not what it is.
-_NOT_A_VALUE = {
-    "a", "an", "at", "the", "in", "on", "from", "under", "inside", "via", "per", "here",
-    "there", "not", "never", "always", "only", "also", "now", "still", "stored", "kept", "held",
-    "set", "saved", "loaded", "read", "located", "managed", "provided", "available", "defined",
-    "required", "missing", "empty", "rotated", "secret", "secrets", "same", "different",
-}
+    r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("
+    + _PROSE_SHORT + r")())(\s*[:=]\s*|\s+(?:is|was)\s+)((?:" + _CONNECTORS + r"\s+)*)"
+    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;\"'\\]+)")
+# Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
+# Only such a location stops the prose rule; any other word after the separator is a value.
+_LOCATION = re.compile(
+    r"(?i)^(?:(?:stored|kept|held|saved|located|managed|available|loaded|read)\s+)?"
+    r"(?:in|at|on|under|inside|from|via|by)\b")
 
 # High entropy. A run holding '/' is judged whole only when it has no path shape (no leading
 # '/', './' or '~', and no segment that is a plain word); a path is judged segment by segment.
@@ -194,7 +196,7 @@ def _scrub_once(text, env_values, use_entropy, hits):
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         if not _SECRET_NAME.search(name) or len(bare) < 4 or bare.startswith(SECRET):
             return m.group(0)
-        if ":" in m.group(1) and bare.split()[0].lower() in _NOT_A_VALUE:
+        if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
             return m.group(0)
         hits.add("secret assignment")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
@@ -202,11 +204,14 @@ def _scrub_once(text, env_values, use_entropy, hits):
     text = _ASSIGN.sub(assign, text)
 
     def prose(m):
-        value = m.group(6)
-        if value.startswith(SECRET) or value.startswith("[") or value.lower() in _NOT_A_VALUE:
+        value = m.group(7)
+        bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
+        after_separator = m.string[m.end(5):]
+        if bare.startswith(SECRET) or _LOCATION.match(after_separator):
             return m.group(0)
         hits.add("secret in prose")
-        return m.group(0)[:m.start(6) - m.start(0)] + SECRET
+        quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
+        return m.group(0)[:m.start(7) - m.start(0)] + quote + SECRET + quote
     text = _PROSE.sub(prose, text)
 
     if use_entropy:

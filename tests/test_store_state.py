@@ -40,7 +40,7 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(self.store.get(rule["id"])["source"]["session_id"], UUID)
 
     def test_phrasings_never_stored(self):
-        for name, text, needle in support.phrasing_cases():
+        for name, text, needle in support.phrasing_cases() + support.verb_cases():
             with self.subTest(case=name):
                 rule = self.store.add(self.base(text="rule " + str(len(name)), why=text,
                                                 source={"session_id": UUID, "quote": text}))

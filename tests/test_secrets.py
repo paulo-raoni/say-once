@@ -99,6 +99,20 @@ class Phrasings(unittest.TestCase):
                 self.assertNotIn(needle, clean)
                 self.assertTrue(hits)
 
+    def test_quoted_and_verb_joined_values(self):
+        for name, text, needle in support.verb_cases():
+            with self.subTest(case=name):
+                clean, hits = scrub(text)
+                self.assertNotIn(needle, clean)
+                self.assertTrue(hits)
+
+    def test_locations_are_not_values(self):
+        for text in ("the token is in .env as API_TOKEN", "the password is stored in the vault",
+                     "the password is kept in 1Password", "the api key is at ~/.config/app",
+                     "the token was stored under ops/secrets"):
+            with self.subTest(text=text):
+                self.assertEqual(scrub(text), (text, []))
+
     def test_paths_with_slashes_survive(self):
         for text in ("see src/components/profile/UserProfileCard2.tsx",
                      "/usr/local/lib/python3.9/site-packages/requests",
@@ -110,7 +124,6 @@ class Phrasings(unittest.TestCase):
 
     def test_where_it_lives_survives(self):
         for text in ("the API token is in .env as API_TOKEN",
-                     "the password is stored in the vault",
                      'password: "two words"'):
             with self.subTest(text=text):
                 clean, _ = scrub(text)

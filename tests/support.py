@@ -160,3 +160,17 @@ def phrasing_cases():
         ("yaml", "api_key: " + v, v),
         ("aws secret key", "aws key " + aws + " here", aws[:13]),
     ]
+
+
+def verb_cases():
+    """Revision 5 item 1: quoted and verb-joined values, as (name, text, needle)."""
+    v = "Qz" + "Lm9" + "Vb2"
+    return [
+        ("double quoted", 'the staging password is "' + v + '"', v),
+        ("single quoted", "the staging password is '" + v + "'", v),
+        ("quoted assignment", "password='" + v + "'", v),
+        ("is set to", "the staging db password is set to " + v, v),
+        ("was", "the admin password was " + v, v),
+        ("is now", "the token is now " + v, v),
+        ("is stored as", "the password is stored as " + v, v),
+    ]
