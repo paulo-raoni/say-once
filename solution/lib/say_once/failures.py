@@ -371,6 +371,10 @@ _NAMES = (
 # npm/yarn/pnpm lifecycle banner: "> name@1.0.0 test" then "> jest --config ...".
 _BANNER = re.compile(r"(?:^|\n)> (?:\S+@\S+ )?([\w:.-]+)\n> ([\w./+-]+)")
 _NO_MODULE = re.compile(r"cannot find module", re.I)
+# A test runner's own result: the missing module is then a test's, not the script's entry point.
+_RUNNER_RESULT = re.compile(
+    r"(?i:cannot find module[^\n]*\bfrom ')|(?m:^\s*FAIL\s)|(?m:^\s*Tests:)|\u2715|"
+    r"(?i:\b\d+\s+failing\b)")
 _NPM_LIKE = ("npm", "yarn", "pnpm", "bun")
 _OUTPUT_SCAN = 4000
 
@@ -402,7 +406,7 @@ def _names(text):
         # The banner names the script npm ran. A "not found" for the script's own command, or a
         # "cannot find module" (node could not load what the script runs), is that script's.
         if any(kind == "command" and name == first for kind, name in out) or \
-                _NO_MODULE.search(text):
+                (_NO_MODULE.search(text) and not _RUNNER_RESULT.search(text)):
             out.append(("script", script))
     return out
 

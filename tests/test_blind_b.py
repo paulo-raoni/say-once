@@ -241,6 +241,49 @@ class PipedNode(HookCase):
                                    GRADER_NPM_TEST))
 
 
+JEST_RED = """
+> shop@1.0.0 test
+> jest
+
+ FAIL  test/cart.test.js
+  \u25cf Test suite failed to run
+
+    Cannot find module '../src/cart' from 'test/cart.test.js'
+
+Test Suites: 1 failed, 1 total
+Tests:       0 total
+"""
+MOCHA_RED = """
+> shop@1.0.0 test
+> mocha
+
+  1 passing (5ms)
+  1 failing
+
+  1) cart
+       Error: Cannot find module '../src/cart'
+"""
+
+
+class RedTests(HookCase):
+    """Fix round, item 3: a test that imports a module not written yet is a red test."""
+
+    def test_a_jest_red_test_gives_nothing(self):
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40", JEST_RED))
+
+    def test_a_runner_result_means_a_test_failure(self):
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40", MOCHA_RED))
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40",
+                                   GRADER_NPM_TEST.replace("Error: Cannot", "FAIL  x\nError: Cannot")))
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40",
+                                   GRADER_NPM_TEST + "\nTests: 1 failed\n"))
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40", GRADER_NPM_TEST + "\n\u2715 x\n"))
+
+    def test_the_grader_case_still_nudges(self):
+        self.assertIn("`npm test` failed here",
+                      context(self.ran("npm test 2>&1 | tail -40", GRADER_NPM_TEST)))
+
+
 class Probes(HookCase):
     def test_version_and_help_probes_give_nothing(self):
         for command in ("python3 -m pip --version", "node -V", "npm --help", "make -h",
