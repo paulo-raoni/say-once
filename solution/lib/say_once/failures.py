@@ -16,7 +16,7 @@ import re
 import shlex
 
 from say_once import secrets
-from say_once import state
+from say_once import state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -634,6 +634,7 @@ def on_PreToolUse(payload, ctx):
             state.add_item(ctx, REFUSED, rule["id"])
             if not state.has_item(ctx, REFUSED, rule["id"]):
                 return None
+            usage.record(ctx, rule["id"])
             return {"deny": _scrubbed(ctx, DENY % (
                 _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
                 rule["said_at"][:10], rule["id"], rule["id"],

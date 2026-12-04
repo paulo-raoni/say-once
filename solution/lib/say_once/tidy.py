@@ -12,7 +12,7 @@ ids go into the session state. Hooks fail open: any error means no output.
 import os
 import re
 
-from say_once import remember, secrets, state
+from say_once import remember, secrets, state, usage
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -415,6 +415,22 @@ def on_PostToolUse(payload, ctx):
         if not lines:
             return None
         return {"context": "\n".join(lines)}
+    except Exception:
+        return None
+
+
+def on_SessionStart(payload, ctx):
+    """Count the session and, now and then, name the scoped rules that never come up."""
+    try:
+        if not getattr(ctx, "data_dir", None):
+            return None
+        usage.record_session(ctx)
+        store = store_mod.Store(ctx.root, now=ctx.now)
+        items = usage.due_nudge(ctx, lambda: store.list("active"))
+        if not items:
+            return None
+        env_values = secrets.load_env_values(ctx.root)
+        return {"context": usage.nudge_text(items, lambda t: secrets.scrub(t, env_values)[0])}
     except Exception:
         return None
 
