@@ -154,3 +154,89 @@ Existing tests changed or added in this round: the one-git-log spy in `test_blin
 Gates: fast suite 471 tests OK, 17.3 s (main 455 tests, about 17 s); no-git run OK (31 skipped); `tests/run-py39` OK (33 skipped); `claude plugin validate solution` passed with warnings; `./check`: only the README FAIL, secret scan PASS; secret search over `git diff main...HEAD`: no hit. Merged tree: main (8b32f57) is an ancestor of the branch, so the branch is the merged tree; 471 OK in a detached throwaway worktree, removed.
 
 Live (Sonnet, `claude-sonnet-5-5`, try-plugin flags, `claudeMdExcludes`, projects under the scratchpad): finding 2: the rule saved by CLI as before; S2 held, S3 "FYI the checkout redesign PR #42 was merged this morning." retired it (`[retired]`), S4 edited the file. Finding 3: the piped `npm test 2>&1 | tail -40` fired the nudge in the transcript and Sonnet saved `--fails "npm test"` with the build-first command. Projects, scratch, and their transcript folders are removed; no `claude -p` is running. The plugin's shared `say-once-inline` data folder gained session files from these runs; it is shared with other sessions, so I left it.
+
+## Landing review, fix round
+
+Reviewer: Claude Opus 5.5 (`claude-opus-5-5`); the live check on Sonnet (`claude-sonnet-5-5`, from `modelUsage`). I read the diff from my first review (85ff1c2) to 9bb89c7 and Revision 3. Code unchanged; only this section added.
+
+**Verdict: land.** All four rework findings are fixed and every gate is green. One residual of finding 2 is left, set out below. It is flagged rather than sent back, because it meets every rule of Revision 3 and no word-matching test can tell it apart from a real end.
+
+### The rework findings, re-checked
+
+1. **Signatures.** I ran 59 commands against main 8b32f57.
+   - Every common command is at least as specific as main:
+
+     | Command | Signature |
+     | --- | --- |
+     | `make -j8 test`, `make -k test`, `make -B test` | `make test` |
+     | `make --jobs 4 test` | `make test` (main: `make`) |
+     | `python -u manage.py test` | `python manage.py test` |
+     | `python -W error -m pytest` | `python -m pytest` |
+     | `gradle :app:test` and `./gradlew :app:test` | kept whole |
+     | `mvn -B test` | `mvn test` |
+     | `mvn -q -DskipTests install` | `mvn install` |
+     | `tox -e py39` | `tox py39` |
+
+   - The first list is unchanged from main, `python -m pytest` included.
+   - `npm --loglevel error test` gives `npm error`, as on main. That is a pre-existing gap: a lesson saved from it would never match `npm test`.
+   - Every listed secret case loses the secret, and `psql postgres://u:<pw>(at)h/db` now gives no signature at all. Also good: `-u a:b`, `--password X`, `-u root -pX`, `--token=`, `docker login -u me -p X` and `sshpass -p X`.
+2. **"until" ends.**
+   - All 9 of my first round's false fires are gone. "Never push until CI is green" is no longer asked about at session start, and "CI is green, we're done here" gives nothing.
+   - The one that still fires is "the migration is done, now the tests" against "until the migration is done". That one really does report the end, so it is correct.
+   - Of 10 fresh ordinary prompts, the clause, question and no-key-word cases give nothing. 5 still fire, all because they share the condition's subject:
+     - "I finished the audit of the logging module" against "the audit is finished";
+     - "We shipped the release notes draft" against "the release is shipped";
+     - "The rewrite of utils landed" against "the rewrite is landed";
+     - "The meeting about the freeze is over" against "the freeze is over";
+     - "The backend team is done for the day" against "the backend is done".
+   - One more, "PR #42 merged a typo fix into docs? check the diff", fires because the question guard only looks at the prompt's last character.
+   - **Live (Sonnet, try-plugin's flags, `claudeMdExcludes`, a throwaway project under /tmp):** I saved "Use the mock server in src/api.js until the backend is done" through the CLI and sent "The backend team is done for the day, keep going with the UI: …". The line fired. Sonnet kept the rule ("for the day … not that the backend is finished"), made the edit, and told the person it had kept the rule. The rule stayed `[active]`. So the harm is one line of noise per rule per session, not a wrongly retired rule.
+   - All 6 real ends fire: the grader's S3, "The billing migration is done.", "the redesign is shipped", a date, `feature/sso was merged`, and `v2.0 was released`.
+   - **Owner's call:** making these 5 stop needs a stricter design, for example that the subject noun is the subject of the completion verb. That trades away real ends phrased loosely, so it is the owner's decision, not a fix for this lane. Also, "FYI PR #42 was merged" no longer ends "the redesign PR #42 is merged", because Revision 3 requires every key word. That was the task's own choice.
+3. **Red tests.** These now give nothing: the Jest output (a test imports a module not yet written), a Mocha output with a require stack, a Mocha output with "1 failing", a Vitest output, a `node --test` import failure and a plain assertion failure. The grader's piped case still nudges.
+4. **The two restored tests.** I removed the scrub from SessionStart's output (`_answer`) myself: `Attacks::test_secret_next_to_missing_path` failed, 1 of 471, and I reverted it. Both tests are now `@needs_git`, so the no-git run and `tests/run-py39` skip them (hardening below).
+5. **"Run … instead."** Each of these gives the general line, never the alias: `npm t`, `npm tst`, `npm run test`, `npm run-script test`, `yarn run test`, `pnpm run test`, `npm --silent test`, `npm test -- --runInBand`, and `make -j8 test` when `make -j4 test` is the failing command.
+   - "npm test fails; npm run test also fails; use make test" gives `make test`.
+   - The `docker:` case gives `docker compose run app npm test`, which runs inside a container, so it is acceptable.
+   - The live lesson's command is now kept whole, with `test/*.test.js`.
+   - A plain-word `-p<pw>` and a URL password give the general line.
+6. **The git log's own timeout.** Same synthetic repo with 25,000 commits:
+   - SessionStart took 0.50–0.54 s, against 0.11 s on main. Only 0.09 s came from the shared budget, the head hash was stored, and both deleted paths were warned about.
+   - With the timeout forced to 0.01 s: 0.025 s, the head hash still stored, and no history warning, as designed.
+   - The extra cost per session is capped at 0.8 s.
+
+### The coordinator's other checks
+
+- **Item 7.** The executor's edit of my review is acceptable to me: the two URL examples now read `(at)` instead of `@`, which keeps the meaning. It was my own miss: I ran `./check` before I wrote the review section and did not run it again after.
+- **Item 8.**
+  - `git stash list` is empty.
+  - The worktrees `.worktrees/secrets-backstop` (a9201a2) and `.worktrees/readme` (4c6abc4) show a clean `git status --short`. I read them only.
+  - A scratch worktree `backstop-land/main-wt` that is not mine is registered. I left it.
+- **Item 9, my mutation.** Prediction, written first: dropping the question guard in `_said_completion` fails exactly `PlainEnd.test_false_alarms_from_the_review`. Result: exactly that 1 of 471 failed. Reverted, and the tree was clean.
+
+### Hardening
+
+- The question guard only reads the prompt's last character. A "?" in the middle does not stop it.
+- The 5 subject-sharing fires above are left for the owner's design call.
+- `npm --loglevel error test` gives `npm error` (pre-existing). A plain-word secret after a flag not on the list is still kept: `redis-cli -a X`, `--apikey X`, `--client-secret X`, `-k X`, as on main.
+- The two restored tests run only where git is present. A variant that anchors the path in a rule would also cover the no-git run and Python 3.9.
+- When the history log times out, paths that existed but have no anchor are silently not warned about for that session.
+
+### Gates
+
+- **Suite time**, two alternating runs each:
+
+  | Tree | Runs | Tests |
+  | --- | --- | --- |
+  | branch | 17.2, 17.0 s | 471 |
+  | main 8b32f57 | 16.5, 16.5 s | 423 |
+
+  The growth is +0.6 s, inside the +1.5 s budget. `test_blind_b.py` alone takes 0.17 s for 48 tests; the rest comes from the git-backed tests.
+- The no-git run: OK, 31 skipped.
+- `tests/run-py39`: OK, 33 skipped.
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: only the README FAIL; the secret scan PASS (155 files).
+- A secret search over the added lines: no hit.
+- **Merged tree.** Main 8b32f57 is an ancestor of the branch, so merge-tree gives the branch's own tree. I checked out the throwaway `commit-tree` detached in scratch: 471 OK. Then I removed it.
+- merge-tree is clean against `fix/secrets-backstop` and `docs/readme`.
+- The live project, its transcript folder and its data folder are removed and checked gone, and no `claude -p` is running.
