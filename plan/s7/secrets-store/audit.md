@@ -1,6 +1,6 @@
 # Audit: lane secrets-store (B5, B6)
 
-Model: Sonnet 5.5 (claude-sonnet-5-5). Branch `fix/secrets-store`, two commits, nothing pushed.
+Model: Sonnet 5.5 (claude-sonnet-5-5). Branch `fix/secrets-store`: two fix commits and the audit (three before the landing review; see "Fix round" for what followed). Nothing pushed.
 
 ## Done
 - **B6.** `source.session_id` and `until.branch.tip` equal to a `.env` value (any letter case) become
@@ -159,3 +159,25 @@ catches the value first. Result: exactly those two failed, 354 passed. Reverted 
 `git merge-tree --write-tree main HEAD` gave tree 6fd77403, no conflict; a throwaway
 `git commit-tree` (c9d36752) checked out detached in scratch: 356 OK in 15.10 s, no-git 356 OK
 (20 skipped). Worktree removed, no branch created.
+
+## Fix round
+Model: Sonnet 5.5. One `fix(store)` commit for items 1 to 5, plus this section. Each new test in
+`FixRound` (tests/test_store_redteam.py) was run against the previous `store.py` first: 6 of the 7
+failed; the seventh (at least one file per pass) already held for a file under the cap and guards
+the new `seen > 1` condition.
+- **1.** A rule file over 2 MiB is deleted and reported. Every pass scans at least one file; the
+  cap message only appears while unscanned files remain, and each pass makes progress.
+- **2.** The stamp is `(size, mtime_ns, inode, ctime_ns)`. A same-size edit with the mtime reset is
+  re-scanned.
+- **3.** A regular file named `.say-once` is deleted and reported.
+- **4.** `Store.rescan()` returns nothing when `.say-once` or `rules` is a link, and never reads or
+  writes through it. `remember`'s SessionStart re-scan calls `store.rescan()`, so this covers it
+  without touching `remember.py` or the module order.
+- **5.** A young `.tmp-*.json` is kept only if it is at most 64 KiB and the scrubber (with `.env`
+  values) finds nothing; otherwise deleted at once.
+- **8.** The commit count in the header is corrected.
+- Gates: suite 363 green, 14.83 s (main was 14.07 s: +0.8 s, under 1.5 s); no-git green (20
+  skipped); `run-py39` green (22 skipped); `plugin validate` passes with warnings; `./check` only the
+  README FAIL, secrets PASS; no secret shapes in the added diff lines; merged with current main in
+  a throwaway detached worktree (removed): 363 green.
+- Left as before: findings 6 and 7 (README line, symlinked `.say-once` unlink) are not this lane's.
