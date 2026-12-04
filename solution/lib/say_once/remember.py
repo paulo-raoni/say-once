@@ -6,6 +6,7 @@ PostToolUse (a save clears the pending cue), Stop (backstop when nothing was sav
 """
 
 import datetime
+import hashlib
 import os
 import re
 import shlex
@@ -54,6 +55,9 @@ PROTOCOL = (
     "--why ... --quote ... --by person` (see the say-once skill). If no reason was given, ask "
     "once. Never save a credential value: save where it lives instead. Change rules only "
     "through say-once (add, forget, list, block).")
+
+BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
+                 "`say-once block` prints the current one if the person wants it updated.")
 
 STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: save it with "
               "`say-once add`, or say in one line why it is not a rule.")
@@ -302,8 +306,10 @@ def on_SessionStart(payload, ctx):
                          % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
     if not store_mod.block_matches(ctx.root, rules):
-        parts.append("The say-once block in CLAUDE.md is out of date: run `say-once block` and "
-                     "apply it with Edit.")
+        digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
+        if state.get(ctx, "block_said") != digest:
+            state.set(ctx, "block_said", digest)
+            parts.append(BLOCK_DIFFERS)
     return {"context": "\n\n".join(parts)}
 
 

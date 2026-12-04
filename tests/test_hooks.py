@@ -32,13 +32,29 @@ class SessionStart(ProjectCase):
         self.assertIn("Run the tests with make test (why: the npm script is broken; said by "
                       "the person", ctx)
         self.assertIn(rule_id, ctx)
-        self.assertIn("out of date", ctx)
+        self.assertIn("differs from the store", ctx)
         out = self.cli("block").stdout
         block = out[out.index("<!-- say-once:start -->"):]
         self.write("CLAUDE.md", "# P\n\n" + block)
         ctx = context(self.hook("SessionStart", {"source": "startup"}))
         self.assertNotIn("Run the tests with make test", ctx)
-        self.assertNotIn("out of date", ctx)
+        self.assertNotIn("differs from the store", ctx)
+
+    def test_block_differs_said_once_per_block(self):
+        """Review finding 6: neutral words, at most once per distinct block in a session."""
+        from say_once import remember
+        from say_once.main import Ctx
+        ctx = Ctx(self.proj, self.data, UUID, None)
+        line = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
+                "`say-once block` prints the current one if the person wants it updated.")
+        self.add("rule a")
+        self.assertIn(line, remember.on_SessionStart({"source": "startup"}, ctx)["context"])
+        self.assertNotIn(line, remember.on_SessionStart({"source": "resume"}, ctx)["context"])
+        self.add("rule b")
+        self.assertIn(line, remember.on_SessionStart({"source": "resume"}, ctx)["context"])
+        self.assertNotIn(line, remember.on_SessionStart({"source": "compact"}, ctx)["context"])
+        other = Ctx(self.proj, self.data, "123e4567-e89b-42d3-a456-000000000000", None)
+        self.assertIn(line, remember.on_SessionStart({"source": "startup"}, other)["context"])
 
     def test_scoped_rules_not_recalled_here(self):
         self.add("API uses snake_case", "--path", "api/**")
