@@ -19,7 +19,16 @@ _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 _STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
-_STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd"}
+_STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
+                "unlink", "touch", "shred", "chmod", "chown"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+_GIT_WRITES = {"checkout", "restore", "clean", "rm", "mv", "reset", "stash"}
+_FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*)(?=\s|$)")
+# sudo options that take a value: "sudo -u alice rm ...".
+_SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
+_DESTRUCTIVE = _STORE_TOOLS | {"find", "tee", "sed", "git"}
+_STORE_ANYWHERE = re.compile(r"\.say-once(?![A-Za-z0-9_-])")
+_PATH_EXPANSION = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
 _PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
@@ -87,33 +96,54 @@ def _secret_refusal(kinds, where):
 
 
 def _command_words(segment):
-    """The words of one command segment, without leading VAR=value and wrappers like sudo."""
-    words = segment.split()
-    while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])
-                     or os.path.basename(words[0]) in _PREFIX_WORDS):
-        words = words[1:]
+    """The words of one command segment, without leading VAR=value, wrappers such as sudo,
+    env or command (with their options), and a leading backslash (\\rm)."""
+    words = [w[1:] if w.startswith("\\") else w for w in segment.split()]
+    while words:
+        first = os.path.basename(words[0])
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        elif first in _PREFIX_WORDS:
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                option = words[0]
+                words = words[2:] if first == "sudo" and option in _SUDO_ARG_OPTIONS else words[1:]
+        else:
+            break
     return words
+
+
+def _segment_writes_store(segment, whole):
+    """One segment: a tool that writes, moves or deletes, aimed at .say-once/."""
+    words = _command_words(segment)
+    if not words:
+        return False
+    first = os.path.basename(words[0])
+    names = [os.path.basename(w) for w in words]
+    names_store = bool(_STORE_IN_TEXT.search(segment))
+    # A path held in a variable: "D=.say-once; rm -rf $D".
+    via_variable = (first in _DESTRUCTIVE and _PATH_EXPANSION.search(" ".join(words[1:]))
+                    and _STORE_ANYWHERE.search(whole))
+    if not names_store and not via_variable:
+        return False
+    if first in _STORE_TOOLS or "tee" in names:
+        return True
+    if first == "find" and _FIND_ACTIONS.search(segment):
+        return True
+    if first == "git" and len(words) > 1 and words[1] in _GIT_WRITES:
+        return True
+    if "sed" in names and _SED_INPLACE.search(segment):
+        return True
+    if (_SCRIPT_TOOLS.match(first) or first in _SHELLS) and _SCRIPT_FLAG.search(segment):
+        return True
+    return bool(via_variable)
 
 
 def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     if _REDIRECT_INTO_STORE.search(command):
         return True
-    for segment in _SEGMENT_SPLIT.split(command):
-        if not _STORE_IN_TEXT.search(segment):
-            continue
-        words = _command_words(segment)
-        if not words:
-            continue
-        first = os.path.basename(words[0])
-        names = [os.path.basename(w) for w in words]
-        if first in _STORE_TOOLS or "tee" in names:
-            return True
-        if "sed" in names and _SED_INPLACE.search(segment):
-            return True
-        if _SCRIPT_TOOLS.match(first) and _SCRIPT_FLAG.search(segment):
-            return True
-    return False
+    return any(_segment_writes_store(seg, command) for seg in _SEGMENT_SPLIT.split(command))
 
 
 def bash_writes_instruction(command):

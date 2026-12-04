@@ -177,10 +177,25 @@ class BashIntoStore(GuardCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
 
+    def test_more_store_writer_forms(self):
+        """Revision 5 item 7: one test per form."""
+        for cmd in ("sudo -u x rm -rf .say-once", "sudo -n rm .say-once/rules/a.json",
+                    "\\rm -rf .say-once", "command rm -rf .say-once",
+                    "bash -c 'rm -rf .say-once'", "sh -c \"echo x > .say-once/rules/a.json\"",
+                    "find .say-once -delete", "find . -path './.say-once/*' -exec rm {} +",
+                    "truncate -s 0 .say-once/rules/a.json", "unlink .say-once/rules/a.json",
+                    "touch .say-once/rules/a.json", "git checkout -- .say-once",
+                    "git restore .say-once/rules", "git clean -fdx .say-once",
+                    "D=.say-once; rm -rf $D", "D=.say-once && mv x ${D}/rules/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
+
     def test_store_readers_allowed(self):
         for cmd in ("cat .say-once/rules/x.json", "ls .say-once", "git add .say-once",
                     "say-once add --text 'see .say-once/' --quote q --by person",
-                    "python3 -m json.tool < x.json", "cp a b", "rm -rf build"):
+                    "python3 -m json.tool < x.json", "cp a b", "rm -rf build",
+                    "find .say-once -name '*.json'", "git log -- .say-once", "git diff .say-once",
+                    "rm -rf $TMPDIR/x", "bash -c 'ls'"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
 
