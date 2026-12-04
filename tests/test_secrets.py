@@ -85,6 +85,48 @@ class NameParts(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class GluedNames(unittest.TestCase):
+    """Revision 6 item 1: long secret words count with any prefix."""
+
+    def test_names(self):
+        for name in support.GLUED_KEYS:
+            with self.subTest(name=name):
+                self.assertTrue(secrets.is_secret_name(name))
+        for name in ("monkey", "compass", "author", "tokenizer"):
+            self.assertFalse(secrets.is_secret_name(name))
+
+    def test_env_values_redacted(self):
+        root = tempfile.mkdtemp(prefix="say-once-env-")
+        try:
+            env, values = support.glued_env()
+            with open(os.path.join(root, ".env"), "w") as f:
+                f.write(env)
+            loaded = secrets.load_env_values(root)
+            for key, value in values.items():
+                with self.subTest(key=key):
+                    clean, _ = scrub("use " + value + " here", loaded)
+                    self.assertNotIn(value, clean)
+            for text in ("monkey: banana", "the tokenizer is fast"):
+                self.assertEqual(scrub(text, loaded), (text, []))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class StateWords(unittest.TestCase):
+    """Revision 6 item 2: a state word after "is"/"was" is not a value."""
+
+    def test_state_sentences_survive(self):
+        for text in support.STATE_SENTENCES:
+            with self.subTest(text=text):
+                self.assertEqual(scrub(text), (text, []))
+
+    def test_values_still_redacted(self):
+        for text, needle in (("the password is X7kq2Lmw9", "X7kq2Lmw9"),
+                             ("the password is set to X7kq2Lmw9", "X7kq2Lmw9")):
+            with self.subTest(text=text):
+                self.assertNotIn(needle, scrub(text)[0])
+
+
 class Prose(unittest.TestCase):
     def test_staging_password(self):
         clean, hits = scrub("the staging password is Winter2026x")

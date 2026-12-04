@@ -174,3 +174,24 @@ def verb_cases():
         ("is now", "the token is now " + v, v),
         ("is stored as", "the password is stored as " + v, v),
     ]
+
+
+GLUED_KEYS = ("PGPASSWORD", "MYSQLPASSWORD", "SMTPPASSWORD", "REDISPASSWORD", "JWTSECRET",
+              "WEBHOOKSECRET", "GITHUBTOKEN", "SLACKTOKEN", "BOTTOKEN", "HFTOKEN", "Authorization",
+              "OPENAIKEY", "STRIPEKEY", "XAPIKEY", "MAILPASS")
+
+
+def glued_env():
+    """Revision 6 item 1: (.env text, {key: value}) with a distinct value per glued key."""
+    # Letters only, under 16 characters: harmless-looking, so only the key can make them secret.
+    values = {k: "Plumvalue" + "abcdefghijklmnop"[i] * 3 for i, k in enumerate(GLUED_KEYS)}
+    return "".join("%s=%s\n" % kv for kv in values.items()), values
+
+
+STATE_SENTENCES = (
+    "The API token is required for deploys.",
+    "The password is not stored anywhere.",
+    "The auth token is empty in CI.",
+    "The secret is the same in staging.",
+    "The password is always rotated by ops.",
+)

@@ -27,14 +27,18 @@ _TOKENS = [
 ]
 
 # A name that marks its value as secret, in .env files and in NAME=value assignments. A name is
-# split into parts on "_", "-", "." and camelCase; a part is secret when it is one of the words
-# below (or its plural), or ends in one after a known prefix (apikey, authtoken, dbpassword).
-# So api_key, authToken and DB_PASSWORD are secret; monkey, authors and tokenizer are not.
+# split into parts on "_", "-", "." and camelCase. A part is secret when it is one of the words
+# below (or its plural); when it ends in a long word after any prefix (PGPASSWORD, JWTSECRET,
+# GITHUBTOKEN, Authorization); or when it ends in a short word after a known prefix (apikey,
+# authtoken, OPENAIKEY, MAILPASS), since "monkey", "compass" and "author" must not count.
 _SECRET_WORDS = ("key", "secret", "token", "pass", "password", "passwd", "passphrase", "pwd",
                  "auth", "credential", "private", "salt", "cookie", "session", "dsn")
+_LONG_WORDS = ("password", "passwd", "secret", "token", "credential", "authorization")
+_SHORT_WORDS = ("key", "pass", "pwd", "auth")
 _SECRET_PREFIXES = ("api", "access", "auth", "client", "secret", "private", "master", "admin",
                     "db", "app", "refresh", "session", "signing", "encryption", "ssh", "root",
-                    "user", "account", "service", "bearer", "id")
+                    "user", "account", "service", "bearer", "id", "openai", "stripe", "xapi")
+_EXTRA_PREFIXES = {"pass": ("mail",)}
 _NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
@@ -42,9 +46,14 @@ def _secret_part(part):
     part = part.lower()
     if part in _SECRET_WORDS or (part.endswith("s") and part[:-1] in _SECRET_WORDS):
         return True
-    for word in _SECRET_WORDS:
-        if part.endswith(word) and part[:-len(word)] in _SECRET_PREFIXES:
+    for word in {part, part[:-1] if part.endswith("s") else part}:
+        if any(word.endswith(w) for w in _LONG_WORDS):
             return True
+        for w in _SHORT_WORDS:
+            if word.endswith(w):
+                prefix = word[:-len(w)]
+                if prefix in _SECRET_PREFIXES or prefix in _EXTRA_PREFIXES.get(w, ()):
+                    return True
     return False
 
 
@@ -79,7 +88,13 @@ _ASSIGN = re.compile(
 _PROSE_LONG = r"password|passwd|passphrase|pwd|secret|token|api[ _-]?key|apikey"
 _PROSE_SHORT = r"pass|pw"
 _CONNECTORS = (r"(?:(?:set|changed|updated|rotated)\s+to|stored\s+as|kept\s+as|now|still|"
-               r"currently|also|just|actually|the|a|an)")
+               r"currently|also|just|actually)")
+# After "is" or "was", these words mean "no value here": "the token is required", "the
+# password is not stored anywhere", "the secret is the same in staging".
+_STATE_WORDS = {
+    "not", "never", "required", "needed", "missing", "empty", "same", "optional", "unset",
+    "blank", "always", "rotated", "available", "valid", "invalid", "expired", "a", "an", "the",
+}
 _PROSE = re.compile(
     r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("
     + _PROSE_SHORT + r")())(\s*[:=]\s*|\s+(?:is|was)\s+)((?:" + _CONNECTORS + r"\s+)*)"
@@ -237,6 +252,9 @@ def _scrub_once(text, env_values, use_entropy, hits):
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         after_separator = m.string[m.end(5):]
         if bare.startswith(SECRET) or _LOCATION.match(after_separator):
+            return m.group(0)
+        if m.group(5).strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
+                value.rstrip(".,;:!?").lower() in _STATE_WORDS:
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""

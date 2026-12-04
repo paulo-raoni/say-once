@@ -126,6 +126,13 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(self.store.get(rid)["status"], "retired")
         self.assertEqual(skipped, [rid + ".json"])  # still named, so the person is told
 
+    def test_state_sentences_saved_as_written(self):
+        """Revision 6 item 2: saved without [secret]."""
+        for text in support.STATE_SENTENCES:
+            with self.subTest(text=text):
+                rule = self.store.add(self.base(text=text, why=text))
+                self.assertEqual((rule["text"], rule["why"]), (text, text))
+
     def test_free_text_sha_is_redacted_by_entropy(self):
         rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
         self.assertIn("[secret]", rule["text"])

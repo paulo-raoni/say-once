@@ -102,6 +102,28 @@ class SecretsIntoInstructions(GuardCase):
                 self.assertIsNone(self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
                                                     "new_string": text}))
 
+    def test_glued_names_refused(self):
+        """Revision 6 item 1: a glued-name .env value is refused in a CLAUDE.md edit."""
+        env, values = support.glued_env()
+        with open(os.path.join(self.root, ".env"), "w") as f:
+            f.write(env)
+        for key, value in values.items():
+            with self.subTest(key=key):
+                reason = self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                           "new_string": "use " + value})
+                self.assertIn(".env value", reason or "")
+                self.assertNotIn(value, reason)
+        for text in ("monkey: banana", "the tokenizer is fast"):
+            self.assertIsNone(self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                                "new_string": text}))
+
+    def test_state_sentences_allowed(self):
+        """Revision 6 item 2."""
+        for text in support.STATE_SENTENCES:
+            with self.subTest(text=text):
+                self.assertIsNone(self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                                    "new_string": text}))
+
     def test_other_files_untouched(self):
         self.assertIsNone(self.pre("Write", {"file_path": "src/a.py",
                                              "content": support.gh_token()}))
