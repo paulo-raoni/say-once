@@ -312,3 +312,99 @@ segment's redirect operands for substitutions`, then this audit update.
 - `./check`: only the README FAIL; "no secrets" PASS.
 - Secret search over the added lines against main: no hit.
 - E2E: not run, as the task says.
+
+## Landing review 3
+
+Verdict: **land**. Reviewed at `166a171` against main `c076e03` (merge base `95473f8`), by a
+context that did not write the lane and did not do either earlier review. Landing review 2's
+finding 1 is fixed, no write into a scoped path that main refuses is let through by HEAD, and no
+CLI command prints a secret.
+
+### Findings
+
+1. **Landing review 2's finding 1 is fixed.** With an unshown rule on `web/legacy/**`, each of
+   `say-once list > >(tee web/legacy/y)`, `say-once list 2> >(tee web/legacy/y)`,
+   `say-once list >> >(tee web/legacy/y)` and `say-once list < <(cp a web/legacy/y)` is refused
+   once, then allowed, on HEAD, on main and on the merged tree. So are the neighbouring forms
+   `&> >(…)`, `>| >(…)`, `1> >(…)`, `0< <(…)`, `2>&1 > >(…)`, `>>(…)` and `2>>(…)` with no space,
+   `<<(…)`, `<<< $(…)`, `` <<< `…` ``, `< $(…)`, a `<<'EOF' > >(…)` heredoc, `cat <<EOF |
+   say-once list > >(…)`, the `python3 lib/say_once_run.py`, `/usr/bin/say-once`, `"say-once"`
+   and `s'ay-once'` spellings, `cd web/legacy && say-once list > >(tee y)` and
+   `X='>(' say-once list > >(…)`.
+2. **No regression found.** 129 forms were compared on main, HEAD and the merged tree:
+   substitutions (bare, in a flag, in an assignment, in `${x:-…}`), every redirect operator with
+   and without spaces, fd numbers, `<>`, separators (`;`, `&&`, `||`, `&`, `|`, `|&`, newline),
+   heredocs, `env`, `command`, `exec`, `nohup`, `timeout`, `sudo`, `time`, `!`, `coproc`,
+   subshells and groups, `cd` chains, quoting tricks, `$IFS` and brace expansion. Every form main
+   refuses once is refused once on HEAD and on the merged tree, with four exceptions, none of
+   which writes into `web/legacy` (each run in a real bash against a stub `say-once`):
+   - `say-once add --text t --quote q --by person --path 'web/legacy/**'`, with or without
+     `> /dev/null 2>&1`: the intended exemption.
+   - `say-once list >$IFS web/legacy/y`: bash stops with "ambiguous redirect"; nothing is written.
+   - `say-once list >\(tee web/legacy/y\)`: writes a file named `(tee` in the current folder;
+     `web/legacy/y)` is only an argument.
+   - `` say-once list $'\x3e' web/legacy/y ``: a literal `>` argument, not a redirect.
+
+   `say-once list` is allowed on all three trees.
+3. **Secrets: no CLI command prints one.** On the merged tree, a runtime-built `ghp_` token, a
+   random `.env` value under `API_TOKEN` and a random 40-character string were hand-edited into
+   three rules (text, why, keywords, one path). `add` (overlap and global), `list`, `list --all`,
+   `block` (before and after a block exists), `tidy`, `strike` (`--command`, `--path`, bare, bad
+   id), `unblock` (blocked, not blocked, bad id), `supersede`, `forget` (and a bad id) and
+   `--help` printed none of the three values on stdout or stderr. The same probe on main finds
+   all three in `add` (overlap), `list` and `list --all`, so it can see a leak.
+4. **Audit versus diff: they agree.** `## Fixes 2` matches the diff since `c079362`: one helper,
+   `_exempt_say_once`, now keeps each segment's raw tokens (before assignments and redirects are
+   stripped) and runs the substitution check on them; its docstring; four tests. The corrected
+   Fix 2 sentence describes that code.
+
+### For hardening (not blocking)
+
+- Quoted substitutions are invisible to scope on main and HEAD alike:
+  `say-once list "$(cp a web/legacy/y)"`, `` say-once list "`cp a web/legacy/y`" ``,
+  `say-once list > "$(cp a web/legacy/y)"`.
+- Forms allowed on main and HEAD alike: `say-once list $(true)web/legacy/y`,
+  `say-once list > web/leg*/y`, `say-once list > ${IFS}web/legacy/y`,
+  `say-once list${IFS}>${IFS}web/legacy/y`, `say-once${IFS}list;cp${IFS}a${IFS}web/legacy/y`,
+  `say-once list > $'web/legacy/y'`, `say-once list > $PWD/web/legacy/y`,
+  `say-once list >${HOME}/../../web/legacy/y`, `say-once list ${x:=web/legacy/y}`,
+  `cd web/legacy; say-once list $(cp a y)` and `bash -c "say-once list; echo > web/legacy/y"`.
+- A say-once `add` whose text holds a backtick or `$(` together with a scoped `--path` is refused
+  once, as on main (a false positive the person can retry through).
+- Carried from the earlier reviews: `.env` is loaded on every `add`, the blank lines around
+  `class SayOnceExempt`, and any word after `say-once` is trusted.
+
+### Mutation
+
+Prediction, written before the changes:
+- A: `… for t in tokens)` changed to `… for t in words)` in `_exempt_say_once` (the check reads
+  the words left after redirects, as at revision 3). 289 run, exactly the four new tests fail
+  (`test_process_substitution_after_redirect_is_still_judged`, `…_after_stderr_redirect_…`,
+  `…_after_append_…`, `…_after_input_redirect_…`); the rest stay green.
+- B: `re.search(r"`|\$\(|[<>]\(", t) for t in tokens)` changed to `False for t in tokens)`.
+  289 run, exactly six fail: the four above plus `test_backtick_substitution_is_still_judged`
+  and `test_process_substitution_is_still_judged`.
+
+Result: A, 289 run, exactly those 4 failed. B, 289 run, exactly those 6 failed. Each was reverted
+with `git checkout` on the file; `git status --short` and `git diff --stat` were empty afterwards.
+
+### Gates
+
+- Unit suite: 289 OK, 12.50 s wall.
+- No-git run: 289 OK, 20 skipped.
+- `tests/run-py39`: 289 OK, 22 skipped.
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: only the README FAIL ("still the challenge brief"); "no secrets" PASS (99 files).
+- Secret search over the 517 added lines of `git diff main...HEAD`: no token shape, key,
+  credential URL or long encoded string; the only long-string hits are test method names.
+- Each commit on its own (suite and no-git run, in a detached scratch checkout):
+  `20d5d52` 279 OK, `c7a80f8` 283, `f1023cb` 283, `91791b5` 283, `9d5072e` 285, `ce14c02` 285,
+  `c079362` 285, `f177b84` 289, `166a171` 289; every no-git run OK, 20 skipped.
+
+### Merged tree
+
+`git merge-tree --write-tree main HEAD` is clean (tree `c94f839`). A throwaway
+`git commit-tree` (parents main and HEAD, no ref) was checked out detached under the scratch
+folder: suite 321 OK (14.01 s wall), no-git run 321 OK, 20 skipped, with S4's `enforce.py`
+present. The probes of findings 1 to 3 were run there. The checkout was removed and no branch was
+created.
