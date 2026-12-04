@@ -1,5 +1,8 @@
 """Per-session state in the plugin's data dir: ids, counters and hashes only.
 
+A value is None, a bool, an int, a string of at most 64 characters, or a list of at most 500
+such strings.
+
 One JSON file per session, replaced atomically. Without a data dir (the CLI from
 Claude's Bash, tests) every call is a no-op.
 """
@@ -11,6 +14,7 @@ import tempfile
 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_STR = 64
+MAX_ITEMS = 500
 
 
 def _path(ctx):
@@ -46,14 +50,26 @@ def _save(path, data):
         raise
 
 
+def _check_str(value):
+    if not isinstance(value, str):
+        raise ValueError("state lists hold strings only")
+    if len(value) > MAX_STR:
+        raise ValueError("state values are ids, counters and hashes: string over 64 characters")
+
+
 def _check(key, value):
     if not isinstance(key, str) or not _KEY.match(key):
         raise ValueError("state key must be a short lowercase name")
     if value is None or isinstance(value, (bool, int)):
         return
     if isinstance(value, str):
-        if len(value) > MAX_STR:
-            raise ValueError("state values are ids, counters and hashes: string over 64 characters")
+        _check_str(value)
+        return
+    if isinstance(value, list):
+        if len(value) > MAX_ITEMS:
+            raise ValueError("state lists hold at most 500 items")
+        for item in value:
+            _check_str(item)
         return
     raise ValueError("state values are ids, counters and hashes only")
 
@@ -73,6 +89,31 @@ def set(ctx, key, value):  # noqa: A001 - the API name is fixed by the slice pla
     data = _load(path)
     data[key] = value
     _save(path, data)
+
+
+def add_item(ctx, key, item):
+    """Add `item` to the list at `key`, once."""
+    _check(key, [item])
+    path = _path(ctx)
+    if path is None:
+        return
+    data = _load(path)
+    items = data.get(key)
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        raise ValueError("state key does not hold a list")
+    if item in items:
+        return
+    items = items + [item]
+    _check(key, items)
+    data[key] = items
+    _save(path, data)
+
+
+def has_item(ctx, key, item):
+    items = get(ctx, key)
+    return isinstance(items, list) and item in items
 
 
 def reset(ctx, key):

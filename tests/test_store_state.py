@@ -149,10 +149,39 @@ class State(unittest.TestCase):
         with self.assertRaises(ValueError):
             state.set(self.ctx, "x", "a" * 65)
         with self.assertRaises(ValueError):
-            state.set(self.ctx, "x", ["list"])
+            state.set(self.ctx, "x", {"a": 1})
         state.set(self.ctx, "x", "a" * 64)
 
+    def test_lists(self):
+        state.add_item(self.ctx, "shown", "r20261204-abcdef")
+        state.add_item(self.ctx, "shown", "r20261204-abcdef")
+        state.add_item(self.ctx, "shown", "r20261204-123456")
+        self.assertEqual(state.get(self.ctx, "shown"), ["r20261204-abcdef", "r20261204-123456"])
+        self.assertTrue(state.has_item(self.ctx, "shown", "r20261204-123456"))
+        self.assertFalse(state.has_item(self.ctx, "shown", "r20990101-000000"))
+        self.assertFalse(state.has_item(self.ctx, "refused", "x"))
+        state.set(self.ctx, "refused", ["a", "b"])
+        self.assertEqual(state.get(self.ctx, "refused"), ["a", "b"])
+        state.reset(self.ctx, "shown")
+        self.assertIsNone(state.get(self.ctx, "shown"))
+
+    def test_list_limits(self):
+        for bad in (["a" * 65], [1], ["a"] * 501, [["nested"]]):
+            with self.assertRaises(ValueError):
+                state.set(self.ctx, "x", bad)
+        with self.assertRaises(ValueError):
+            state.add_item(self.ctx, "x", "a" * 65)
+        state.set(self.ctx, "x", ["a"] * 500)
+        with self.assertRaises(ValueError):
+            state.add_item(self.ctx, "x", "b")
+        state.set(self.ctx, "y", 3)
+        with self.assertRaises(ValueError):
+            state.add_item(self.ctx, "y", "b")
+
     def test_no_data_dir_is_noop(self):
+        ctx = Ctx("/p", None, UUID, None)
+        state.add_item(ctx, "shown", "x")
+        self.assertFalse(state.has_item(ctx, "shown", "x"))
         ctx = Ctx("/p", None, UUID, None)
         state.set(ctx, "pending", 1)
         self.assertIsNone(state.get(ctx, "pending"))

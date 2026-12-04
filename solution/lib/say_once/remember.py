@@ -60,6 +60,9 @@ STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: sav
 
 SAVE_WORDS = ("add", "learn", "strike", "forget")
 
+# What "already shown or refused this session" means is lost with the context on compaction.
+COMPACT_RESETS = ("shown", "refused", "fails_refused")
+
 
 # ---------------------------------------------------------------- helpers
 
@@ -273,7 +276,8 @@ COMMANDS = {"add": cmd_add, "list": cmd_list, "forget": cmd_forget, "block": cmd
 
 def on_SessionStart(payload, ctx):
     if payload.get("source") == "compact":
-        state.reset(ctx, "shown")
+        for key in COMPACT_RESETS:
+            state.reset(ctx, key)
     store = _store(ctx)
     parts = []
     if os.path.isdir(store.dir):

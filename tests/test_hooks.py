@@ -45,16 +45,20 @@ class SessionStart(ProjectCase):
         self.assertNotIn("snake_case", context(self.hook("SessionStart", {})))
 
     def test_compact_resets_shown(self):
-        from say_once import state
+        from say_once import remember, state
         from say_once.main import Ctx
-        import hashlib
-        data_dir = os.path.join(self.data, hashlib.sha256(self.proj.encode()).hexdigest()[:16])
-        ctx = Ctx(self.proj, data_dir, UUID, None)
-        state.set(ctx, "shown", "abc")
-        self.hook("SessionStart", {"source": "resume"})
-        self.assertEqual(state.get(ctx, "shown"), "abc")
-        self.hook("SessionStart", {"source": "compact"})
-        self.assertIsNone(state.get(ctx, "shown"))
+        ctx = Ctx(self.proj, self.data, UUID, None)
+        keys = ("shown", "refused", "fails_refused")
+        for key in keys:
+            state.add_item(ctx, key, "r20261204-abcdef")
+        state.set(ctx, "pending", 1)
+        remember.on_SessionStart({"source": "resume"}, ctx)
+        for key in keys:
+            self.assertTrue(state.has_item(ctx, key, "r20261204-abcdef"))
+        remember.on_SessionStart({"source": "compact"}, ctx)
+        for key in keys:
+            self.assertIsNone(state.get(ctx, key))
+        self.assertEqual(state.get(ctx, "pending"), 1)
 
     def test_env_file_appended(self):
         env_file = os.path.join(self.tmp, "env.sh")
