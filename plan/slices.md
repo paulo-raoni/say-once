@@ -222,3 +222,41 @@ video's script.
   waits for S3. A lane that is reviewed and only waiting to merge no longer counts toward the
   three-lane limit, so S4 starts while S5 waits.
 
+- **secrets-store fix round, item 5.** A young `.tmp-*.json` file that the scrubber flags is deleted
+  at once instead of after 60 s. This only makes the guard stricter.
+- **A symlinked `.say-once` is unlinked every session, as revision 2 says.** A person who links it
+  on purpose loses the link. This is reversible, and the README will say that `.say-once/` holds
+  only rule files written by the plugin.
+- **secrets-instr fix round: false positives (revision 3).**
+  - The narrow password-token rule goes back to the critique's character set.
+  - Flag values are judged alone.
+  - `seed`, `signature` and `pin` no longer redact numbers or versions.
+  - New key parts match only as suffixes.
+
+  This narrows only detection that this branch itself added, not anything on main. The review
+  showed that ordinary rules such as `pytest --cov-fail-under=90` were being redacted.
+- **secrets-store landed before secrets-instr, against dispatch order.** secrets-instr was in a fix
+  round. The reviewer showed that the two branches and blind-a merge together with no conflict, and
+  that the full suite passes on the three merged (410 OK).
+- **The secrets-backstop lane follows its critique.**
+  - It is built after secrets-instr lands.
+  - It blocks Stop once per session for each strong hit, and never for weak ones.
+  - Above the project and in `~/.claude/CLAUDE.md` it reports only new hits, so the person's
+    global CLAUDE.md is not flagged every session.
+  - `@import` following and `~/.claude/rules` are cut.
+- **secrets-instr: a 4–8 digit number after "pin" or "passcode" stays secret.** This goes against
+  the letter of revision 3 item 3, but item 7 keeps the red-team test unchanged, and that test needs
+  it. Confirmed as the task's author.
+- **The README is not reopened for a second fix round.** The judge's re-check found three wording
+  errors (F1–F3), and the one-fix-round rule stands. They go into a follow-up docs lane, `readme-2`,
+  together with:
+  - the CLAUDE.md scan lane's README line;
+  - the re-check's readability notes;
+  - once the cleanup lane makes it true, the "every printed line is scrubbed" sentence.
+
+  It runs after secrets-backstop lands, from the `docs/readme` branch, which stays unmerged until
+  then.
+- **blind-b landed with one known "until" limit.** A prompt about the same subject as an end
+  condition ("the backend team is done for the day" against "until the backend is done") can give
+  one "may have ended" line. The reviewer showed that word matching cannot separate these from real
+  ends. Live, Sonnet kept the rule. A stricter design would lose loosely phrased real ends.
