@@ -802,3 +802,116 @@ where noted below.
 - **Cleanup:** the debug sample `~/say-once-dbg-s1`, its transcript folder and the plugin data
   folder were removed. I checked by diffing the listing.
 - **Repository and scratch:** no `__pycache__` in the worktree, and the scratch files are removed.
+
+## Landing review
+
+Independent landing review of revision 5 (commits after `4531835`), against the owner's rule:
+rework only for a regression or a secret of a known shape getting through.
+
+### Verdict: rework (two regressions, both from revision 5)
+
+The nine items do what they say, each has a test, and every gate is green. But a before/after
+probe (the plugin library of `4531835` against `HEAD`, the same inputs) shows two things that worked
+before revision 5 and are broken now. The first lets an exact `.env` value through, so it falls
+under both parts of the rule.
+
+### Findings
+
+1. **Regression, a secret gets through: exact `.env` values under common key names (item 5,
+   `d6e0100`).** `is_secret_name` accepts a part that ends in a secret word only after a prefix
+   on a fixed list. Common one-word keys whose prefix is not on that list are no longer secret
+   names: `PGPASSWORD` (the standard libpq variable), `MYSQLPASSWORD`, `SMTPPASSWORD`,
+   `REDISPASSWORD`, `MAILPASS`, `JWTSECRET`, `WEBHOOKSECRET`, `GITHUBTOKEN`, `SLACKTOKEN`,
+   `BOTTOKEN`, `HFTOKEN`, `OPENAIKEY`, `STRIPEKEY`, `XAPIKEY` and `Authorization`. Under a key
+   that is not a secret name, a value made only of letters, up to 16 of them, counts as harmless
+   and is not collected. With any of those keys and such a value (a 14-letter value was used):
+   - before: the value was collected, a CLAUDE.md edit holding it was refused, and `KEY=value`
+     in text was redacted;
+   - now: the value is not collected, the CLAUDE.md edit is allowed, and the assignment is left
+     as it is.
+
+   Underscore forms (`JWT_SECRET`, `MYSQL_ROOT_PASSWORD`, `DJANGO_SECRET_KEY`) and known-prefix
+   forms (`APIKEY`, `SECRETKEY`, `DBPASS`) still work. Values with a digit or a symbol are still
+   collected by the "not clearly harmless" rule, so the gap is letter-only values of 16 characters
+   or fewer, which is typical of development `.env` files ("postgres", "changeme"). The tests
+   miss it because they cover only known prefixes. One way to repair it: let any prefix count
+   for the long words (password, passwd, passphrase, secret, token, credential, authorization)
+   and keep the known-prefix list only for `key`, `pass` and `auth`, where words like "monkey"
+   and "compass" need it.
+2. **Regression: ordinary CLAUDE.md edits refused and rule text damaged (item 1, `eea1783`).**
+   The never-a-value list is gone, so after "is" or "was" any word except a location counts as a
+   value. These edits were allowed before and are refused now. The same sentences saved as a rule
+   would have a word replaced by `[secret]`:
+   - "The API token is required for deploys."
+   - "The password is not stored anywhere."
+   - "The auth token is empty in CI."
+   - "The secret is the same in staging."
+   - "The password is always rotated by ops."
+
+   This follows the literal wording of revision 5 item 1 ("the never-a-value words apply only
+   when they are followed by a location"). That makes it a conflict between the task and the
+   guarantee that ordinary CLAUDE.md edits pass, and only the author can settle it. A narrow
+   repair: skip the connecting words first, as now, and then treat the value as no value when it
+   is one of the old state words (not, never, always, required, missing, empty, same, different,
+   and so on). "password is set to X" stays redacted, because "set to" is skipped as a connector
+   before the check.
+3. **Items 1 to 9 confirmed against the diff,** each with a test, and spot-checked directly:
+   - items 1, 4, 6, 7 and 8 with the exact forms the task lists (all refused or redacted as
+     specified, and the allowed controls stay allowed: `cat .env | wc -l`, `grep "$X" CLAUDE.md`,
+     `find . -name '*.py' -delete`, `git checkout main`, `rm -rf node_modules`, plain `echo` into
+     CLAUDE.md, and a quoted heredoc without "env");
+   - items 2, 3 and 9 through their tests and the mutation below.
+4. **Unchanged guarantees** (before and after, identical): the ./check token shapes and a
+   32-character random string are redacted and refused in CLAUDE.md edits. Exact `.env` values
+   under the underscore-separated names are too. `.say-once` writes are refused, and reads (`cat`,
+   `ls`) are allowed.
+5. **Improvements seen in the probe:** "our monkey: banana" and "the tokenizer is fast" are no
+   longer refused. All 14 store-writer forms that item 7 names, absent before, are now refused.
+6. **The audit's blocked `./check` item is resolved.** `a32a51b` rewrote the quoted key header,
+   and `./check` now passes "no secrets".
+
+### For hardening (not blockers)
+
+- The phrasings the executor listed as still not caught: "api key (X)", "--password X",
+  "mysql -pX", "Bearer X" under 20 characters, and "user:X@host" without a scheme. The first two
+  were confirmed by the probe.
+- "A password is needed to log in." was refused before revision 5 and still is, because "needed"
+  was never on the list. It belongs with finding 2.
+- `cd .say-once && ls` is refused (`cd` is in the store tools). This predates revision 5.
+- A heredoc whose text mentions ".env" and writes CLAUDE.md is refused. The coarse rule accepts
+  this cost.
+- Keys such as `AuthorName` and `MONKEY_COUNT` are no longer secret names (accepted by the
+  executor). Their letter-only values are kept as harmless.
+- `add_item` on a full list of 500 raises (from the earlier review). S2's caller should cap the
+  list.
+
+### Mutation
+
+- **Prediction, written before the change:** in `store.py` `_write_back`, replace the
+  placeholder branch with `text = clean_text`. Exactly one test fails,
+  `test_rescan_placeholder_for_unreadable_file`, and the other 127 stay green. The executor
+  did not mutate this line.
+- **Outcome:** 128 run, 1 error, the predicted test. The rest passed. It is an error rather than
+  a failure because `json.load` raises on the scrubbed, non-JSON file.
+- **Reverted** with `git checkout`. Afterwards `git status --short` and `git diff --stat` were
+  both empty.
+
+### Gates
+
+| Gate | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests` | 128 tests, OK, 7.6 s (7.7 s wall) |
+| `SAY_ONCE_TEST_NO_GIT=1` | 128 tests, OK, 1 skipped |
+| `tests/run-py39` | 128 tests, OK, 3 skipped |
+| `claude plugin validate solution` | passed, with warnings |
+| `claude plugin validate .` | passed |
+| `./check` | PASS on "no secrets" (51 files); the README FAIL and the `.worklog` WARN are expected on this branch |
+| Secret search, ./check's patterns over `git diff main...HEAD` | 0 hits |
+
+### End to end
+
+- `SAY_ONCE_E2E=1 python3 -B -m unittest discover -s tests/e2e`: passed on the first run, in
+  14.8 s. No second run was needed, so the executor's undiagnosed run 1 was not reproduced.
+- The listings of `~/.claude/projects` and `~/.claude/plugins/data` were identical before and
+  after.
+- No `~/say-once-e2e-*` sample is left, and no `claude -p` process is running.
