@@ -1,0 +1,386 @@
+"""Job 4: learn from what went wrong.
+
+When a Bash command fails in a way that says "this does not work here" (not found, missing
+script, no such target), Claude is asked to save what works with `say-once add --fails`. In a
+later session a command matching a lesson's `fails` prefix is refused once, with the lesson.
+
+Only a command's signature (its leading words, scrubbed) is ever derived from a failure; the
+error text is read in memory to classify it and is never stored, logged or echoed. The session
+state holds only signature hashes (`failed`) and rule ids (`fails_refused`).
+"""
+
+import hashlib
+import importlib
+import os
+import re
+import shlex
+
+from say_once import secrets
+from say_once import state
+from say_once import store as store_mod
+
+FAILED = "failed"
+REFUSED = "fails_refused"
+
+_OPERATORS = set(";&|\n")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SKIP_SEGMENT = ("cd", "pushd", "popd", "export", "set", "unset", "source", ".")
+_INTERPRETERS = ("python", "python2", "python3", "node", "ruby", "perl", "php", "bash", "sh",
+                 "zsh", "deno", "bun")
+_PY_VERSIONED = re.compile(r"^python3\.\d+$")
+# Flags of common runners that take the next word as their value.
+_VALUE_FLAGS = ("-C", "-f", "-c", "-p", "-w", "--prefix", "--project", "--config", "--cwd",
+                "--workspace", "--filter", "--file", "--directory", "--manifest-path")
+# A second word after which the next word is also part of the signature.
+_RUN_WORDS = ("run", "run-script", "exec", "x", "compose")
+_SOURCE_EXT = re.compile(r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|rb|sh|go|rs|java|kt|php|pl|json|ya?ml|"
+                         r"toml|cfg|ini|txt|md)$")
+_MAX_WORDS = 4
+_ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
+
+# Read-only commands (S2's list) and probes: a failure here is an answer, not a broken workflow.
+_READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
+              "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
+              "which", "type", "command", "echo", "printf", "true", "false")
+_READ_ONLY_GIT = ("log", "show", "diff", "status", "grep", "blame")
+
+_EXIT = re.compile(r"^\s*(?:Exit code|exit code|exit status)\s*:?\s*(\d+)")
+_UNUSABLE = re.compile(
+    r"command not found|:\s*not found\b|\bnot found:|missing script|no such file or directory|"
+    r"is not recognized|unknown command|no rule to make target|no module named|"
+    r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
+    r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
+    re.I)
+_NETWORK = re.compile(
+    r"ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|could not resolve host|"
+    r"connection (?:refused|reset|timed out)|network is unreachable|temporary failure in name "
+    r"resolution|\b(?:401|403|404|5\d\d)\b.{0,20}(?:not found|forbidden|unauthorized|error)",
+    re.I)
+_ERROR_SCAN = 4096
+
+_CORRECTION = re.compile(
+    r"\bno,|\bactually\b|\bwe use\b|\binstead\b|\buse\b[^.!?\n]{1,60}?\bnot\b", re.I)
+
+NUDGE = ("say-once: `%s` failed here. If it does not work in this project at all (not a failing "
+         "test, a typo or a network error), find what does work and, before you finish, save the "
+         "lesson: "
+         "`say-once add --by claude --fails \"%s\" --text \"Use <what works>; %s does not work "
+         "here\" --why \"<why it fails here>\" --quote \"<what failed, in your own words; never "
+         "copy the error>\"`.")
+
+DENY = ("say-once: `%s` does not work in this project: %s (why: %s; %s, %s; id %s). If this has "
+        "been fixed, retire the lesson with `say-once forget %s`.")
+
+CORRECTION_HINT = ("say-once: a command failed earlier in this session. If this corrects how a "
+                   "command works here, save it with `say-once add ... --fails \"<the command "
+                   "that failed>\"`.")
+
+
+# ---------------------------------------------------------------- parsing (pure)
+
+def segments(command):
+    """The command's simple commands as word lists, or None when it cannot be split safely.
+
+    Separators are `;`, `&`, `|` and newlines outside quotes. Redirections and what follows them
+    are dropped from a segment. Nothing after a heredoc marker is looked at.
+    """
+    if not isinstance(command, str):
+        return None
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|<>\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return None
+    out, words, redirected = [], [], False
+    for tok in tokens:
+        if tok and set(tok) <= _OPERATORS:
+            if words:
+                out.append(words)
+            words, redirected = [], False
+            continue
+        if tok and set(tok) <= set("<>&"):
+            if tok.startswith("<<"):
+                if words:
+                    out.append(words)
+                return out
+            if words and words[-1].isdigit() and not redirected:
+                words.pop()  # the fd of `2>&1`
+            redirected = True
+            continue
+        if redirected:
+            continue
+        words.append(tok)
+    if words:
+        out.append(words)
+    return out
+
+
+def _strip_env(words):
+    """Drop leading NAME=value words and `env [flags] NAME=value ...`."""
+    words = list(words)
+    while words:
+        if _ASSIGNMENT.match(words[0]):
+            words.pop(0)
+        elif words[0] == "env":
+            words.pop(0)
+            while words and words[0].startswith("-"):
+                flag = words.pop(0)
+                if flag in _ENV_FLAGS_WITH_VALUE and words:
+                    words.pop(0)
+        else:
+            break
+    return words
+
+
+def _is_pathlike(word):
+    return "/" in word or bool(_SOURCE_EXT.search(word)) or word.startswith(".")
+
+
+def _is_interpreter(word):
+    base = os.path.basename(word)
+    return base in _INTERPRETERS or bool(_PY_VERSIONED.match(base))
+
+
+def signature_words(words):
+    """The signature of one segment (assignments already stripped or not) as a word list."""
+    words = _strip_env(words)
+    if not words:
+        return []
+    first, rest = words[0], words[1:]
+    sig = [first]
+    positional = []  # (word) after skipping flags and their values
+    i = 0
+    interp = _is_interpreter(first)
+    while i < len(rest):
+        w = rest[i]
+        if w == "--":
+            break
+        if w.startswith("-") and len(w) > 1:
+            if interp and w == "-m" and i + 1 < len(rest):
+                return [first, "-m", rest[i + 1]]
+            if interp and w in ("-c", "-e"):
+                return [first, w]
+            if w in _VALUE_FLAGS and "=" not in w:
+                i += 1
+            i += 1
+            continue
+        if w.isdigit():
+            break
+        positional.append(w)
+        i += 1
+    if interp:
+        # `python3 manage.py test`: the script, then one plain subcommand after it.
+        if positional:
+            sig.append(positional[0])
+            if len(positional) > 1 and not _is_pathlike(positional[1]):
+                sig.append(positional[1])
+        return sig[:_MAX_WORDS]
+    for w in positional:
+        if _is_pathlike(w) or len(sig) >= _MAX_WORDS:
+            break
+        sig.append(w)
+        if len(sig) == 2 and w not in _RUN_WORDS and not w.startswith("run"):
+            break
+        if len(sig) >= 3 and sig[-1] not in _RUN_WORDS:
+            break
+    return sig
+
+
+def _first_segment(segs):
+    for words in segs:
+        words = _strip_env(words)
+        if not words:
+            continue
+        if words[0] in _SKIP_SEGMENT:
+            continue
+        return words
+    return None
+
+
+def signature(command, env_values=()):
+    """The failed command's signature, or None. None too when scrubbing changed anything."""
+    segs = segments(command)
+    if not segs:
+        return None
+    words = _first_segment(segs)
+    if not words:
+        return None
+    sig = " ".join(signature_words(words))
+    if not sig or os.path.basename(words[0]) == "say-once":
+        return None
+    clean, hits = secrets.scrub(sig, env_values=env_values)
+    if hits or clean != sig:
+        return None
+    return sig
+
+
+def matches(prefix, words):
+    """True when segment `words` runs the `fails` prefix (word prefix, assignments stripped).
+
+    A one-word prefix matches only a command whose signature is that one word, so `make`
+    refuses `make` but not `make test`.
+    """
+    try:
+        want = shlex.split(prefix)
+    except ValueError:
+        want = prefix.split()
+    want = _strip_env(want)
+    have = _strip_env(words)
+    if not want or have[:len(want)] != want:
+        return False
+    if len(want) == 1:
+        return len(signature_words(have)) == 1
+    return True
+
+
+def is_read_only(words):
+    words = _strip_env(words)
+    if not words:
+        return False
+    first = os.path.basename(words[0])
+    if first in _READ_ONLY:
+        return True
+    return first == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT
+
+
+def looks_unusable(error):
+    """True when the error says the command itself does not work here. Read in memory only."""
+    if not isinstance(error, str) or not error:
+        return False
+    head = error[:_ERROR_SCAN]
+    m = _EXIT.match(head)
+    if m and m.group(1) in ("126", "127"):
+        return True
+    if _NETWORK.search(head):
+        return False
+    return bool(_UNUSABLE.search(head))
+
+
+def sig_hash(sig):
+    return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
+
+
+def is_correction(prompt):
+    return isinstance(prompt, str) and bool(_CORRECTION.search(prompt.replace("’", "'")))
+
+
+# ---------------------------------------------------------------- helpers
+
+def _command(payload):
+    if payload.get("tool_name") != "Bash":
+        return None
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    command = tool_input.get("command")
+    return command if isinstance(command, str) and command.strip() else None
+
+
+def _lessons(ctx):
+    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
+    return [r for r in rules if r.get("fails")]
+
+
+def _applies(rule, ctx):
+    """S4's `expire.applies` when that module exists; True otherwise."""
+    try:
+        mod = importlib.import_module("say_once.expire")
+    except ModuleNotFoundError as e:
+        if e.name == "say_once.expire":
+            return True
+        raise
+    applies = getattr(mod, "applies", None)
+    if not callable(applies):
+        return True
+    return applies(rule, ctx) is not False
+
+
+def _full(ctx, key):
+    items = state.get(ctx, key)
+    return isinstance(items, list) and len(items) >= state.MAX_ITEMS
+
+
+def _who(rule):
+    if rule["said_by"] == "person":
+        return rule["said_by_name"] or "the person"
+    return "Claude"
+
+
+def _flat(text):
+    return " ".join(text.split())
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_PostToolUseFailure(payload, ctx):
+    try:
+        if payload.get("is_interrupt") is True:
+            return None
+        command = _command(payload)
+        if command is None:
+            return None
+        segs = segments(command)
+        first = _first_segment(segs or [])
+        if not first or is_read_only(first):
+            return None
+        if not looks_unusable(payload.get("error")):
+            return None
+        sig = signature(command, env_values=secrets.load_env_values(ctx.root))
+        if sig is None:
+            return None
+        sig_words = sig.split()
+        for rule in _lessons(ctx):
+            if any(matches(p, sig_words) for p in rule["fails"]):
+                return None
+        digest = sig_hash(sig)
+        if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
+            return None
+        state.add_item(ctx, FAILED, digest)
+        return {"context": NUDGE % (sig, sig, sig)}
+    except Exception:
+        return None
+
+
+def on_PreToolUse(payload, ctx):
+    try:
+        if not getattr(ctx, "data_dir", None):
+            return None  # no session state: a refusal could not be made once only
+        command = _command(payload)
+        if command is None:
+            return None
+        segs = segments(command)
+        if not segs:
+            return None
+        if any(_strip_env(w)[:1] and os.path.basename(_strip_env(w)[0]) == "say-once"
+               for w in segs):
+            return None
+        for rule in _lessons(ctx):
+            if state.has_item(ctx, REFUSED, rule["id"]):
+                continue
+            hit = next((p for p in rule["fails"] for w in segs if matches(p, w)), None)
+            if hit is None or not _applies(rule, ctx):
+                continue
+            if _full(ctx, REFUSED):
+                return None
+            state.add_item(ctx, REFUSED, rule["id"])
+            if not state.has_item(ctx, REFUSED, rule["id"]):
+                return None
+            return {"deny": DENY % (_flat(hit), _flat(rule["text"]), _flat(rule["why"]),
+                                    _who(rule), rule["said_at"][:10], rule["id"], rule["id"])}
+        return None
+    except Exception:
+        return None
+
+
+def on_UserPromptSubmit(payload, ctx):
+    try:
+        failed = state.get(ctx, FAILED)
+        if not isinstance(failed, list) or not failed:
+            return None
+        if not is_correction(payload.get("prompt")):
+            return None
+        return {"context": CORRECTION_HINT}
+    except Exception:
+        return None

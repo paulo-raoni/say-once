@@ -1,0 +1,260 @@
+"""S3: learn from what went wrong. Signature, classifier, nudge, refusal, attack."""
+
+import glob
+import json
+import os
+import re
+import unittest
+
+from support import UUID, ProjectCase, gh_token
+
+from say_once import failures
+from say_once.failures import looks_unusable, matches, segments, signature
+
+NOT_FOUND = "Exit code 127\nsh: 1: jest: not found"
+
+
+def context(result):
+    if not result.stdout.strip():
+        return ""
+    return json.loads(result.stdout)["hookSpecificOutput"].get("additionalContext", "")
+
+
+def denial(result):
+    if not result.stdout.strip():
+        return ""
+    out = json.loads(result.stdout)["hookSpecificOutput"]
+    if out.get("permissionDecision") != "deny":
+        return ""
+    return out["permissionDecisionReason"]
+
+
+class Signature(unittest.TestCase):
+    def test_cases(self):
+        cases = {
+            "npm test": "npm test",
+            "npm run build -- --watch": "npm run build",
+            "cd web && npm test": "npm test",
+            "FOO=1 npm test": "npm test",
+            "env FOO=1 BAR=2 npm test": "npm test",
+            "python -m pytest tests/": "python -m pytest",
+            "python3 -m unittest discover -s api": "python3 -m unittest",
+            "python3 manage.py test api": "python3 manage.py test",
+            "make": "make",
+            "make test": "make test",
+            "pytest tests/test_x.py": "pytest",
+            "./gradlew test": "./gradlew test",
+            "docker compose run web pytest": "docker compose run web",
+            "npm test 2>&1 | tail -40": "npm test",
+            "pytest 2>&1": "pytest",
+            "go test ./...": "go test",
+            "cd web\nnpm test": "npm test",
+        }
+        for command, want in cases.items():
+            self.assertEqual(signature(command), want, command)
+
+    def test_export_token_dropped(self):
+        token = gh_token()
+        sig = signature("export TOKEN=%s; npm test" % token)
+        self.assertEqual(sig, "npm test")
+        self.assertNotIn(token, sig)
+        self.assertEqual(signature("TOKEN=%s npm test" % token), "npm test")
+
+    def test_secret_in_leading_words_gives_none(self):
+        self.assertIsNone(signature("deploy %s --prod" % gh_token()))
+        self.assertIsNone(signature("tool Plumvalueqqq", env_values=["Plumvalueqqq"]))
+
+    def test_say_once_and_unsplittable(self):
+        self.assertIsNone(signature("say-once add --text x"))
+        self.assertIsNone(signature('npm test "unclosed'))
+        self.assertIsNone(signature(None))
+        self.assertIsNone(signature("cd web"))
+
+    def test_quotes_and_heredoc_are_not_separators(self):
+        self.assertEqual(segments('git commit -m "fix; npm test"'),
+                         [["git", "commit", "-m", "fix; npm test"]])
+        self.assertEqual(segments("cat <<EOF\nnpm test\nEOF"), [["cat"]])
+
+
+class Matcher(unittest.TestCase):
+    def test_word_prefix(self):
+        self.assertTrue(matches("npm test", ["npm", "test"]))
+        self.assertTrue(matches("npm test", ["FOO=1", "npm", "test", "--", "--watch"]))
+        self.assertFalse(matches("npm test", ["npm", "testing"]))
+        self.assertFalse(matches("npm test", ["npm", "tes"]))
+        self.assertFalse(matches("npm test", ["make", "test"]))
+
+    def test_one_word_prefix_is_exact(self):
+        self.assertTrue(matches("make", ["make"]))
+        self.assertTrue(matches("make", ["make", "-j4"]))
+        self.assertFalse(matches("make", ["make", "test"]))
+
+
+class Classifier(unittest.TestCase):
+    def test_this_way_does_not_work(self):
+        for error in (NOT_FOUND, "Exit code 126\npermission denied",
+                      "Exit code 1\nbash: jest: command not found",
+                      "Exit code 1\nnpm ERR! Missing script: \"build\"",
+                      "Exit code 2\nmake: *** No rule to make target 'tests'.  Stop.",
+                      "Exit code 1\n/usr/bin/python3: No module named pytest",
+                      "Exit code 2\npython3: can't open file 'x.py': [Errno 2] No such file or "
+                      "directory",
+                      "'jest' is not recognized as an internal or external command",
+                      "Exit code 1\nUnknown command: \"tset\""):
+            self.assertTrue(looks_unusable(error), error)
+
+    def test_ordinary_failures(self):
+        for error in ("Exit code 1\nFAILED (failures=1)",
+                      "Exit code 1\n  1 failed, 3 passed",
+                      "Exit code 1",
+                      "Exit code 1\nnpm ERR! network request failed, reason: ETIMEDOUT",
+                      "Exit code 128\nfatal: Could not resolve host: github.com",
+                      "Exit code 22\ncurl: (22) The requested URL returned error: 404 Not Found",
+                      "", None, 42):
+            self.assertFalse(looks_unusable(error), repr(error))
+
+    def test_read_only_commands(self):
+        for command in ("grep -r foo .", "rg foo", "git diff --quiet", "test -f x",
+                        "git status", "cat missing.txt", "ls nowhere"):
+            self.assertTrue(failures.is_read_only(segments(command)[0]), command)
+        self.assertFalse(failures.is_read_only(["npm", "test"]))
+        self.assertFalse(failures.is_read_only(["git", "push"]))
+
+    def test_correction_cues(self):
+        for prompt in ("no, we use make test", "Actually it is make", "use make, not npm",
+                       "run it with make instead"):
+            self.assertTrue(failures.is_correction(prompt), prompt)
+        self.assertFalse(failures.is_correction("run the tests"))
+        self.assertFalse(failures.is_correction(None))
+
+
+class FailureHook(ProjectCase):
+    def fail(self, command, error=NOT_FOUND, **extra):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}, "error": error,
+                   "is_interrupt": False}
+        payload.update(extra)
+        return self.hook("PostToolUseFailure", payload)
+
+    def test_nudge_once_per_signature(self):
+        r = self.fail("npm test")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ctx = context(r)
+        self.assertIn("`npm test` failed here", ctx)
+        self.assertIn('--fails "npm test"', ctx)
+        self.assertIn("npm test does not work here", ctx)
+        self.assertEqual(context(self.fail("npm test -- --watch")), "")
+        self.assertIn("`npm run build` failed here", context(self.fail("npm run build")))
+
+    def test_ordinary_failures_give_nothing(self):
+        self.assertEqual(self.fail("npm test", "Exit code 1\n1 failed").stdout, "")
+        self.assertEqual(self.fail("grep -r nothing .", "Exit code 1").stdout, "")
+        self.assertEqual(self.fail("npm install", "Exit code 1\nETIMEDOUT").stdout, "")
+
+    def test_interrupt_and_other_tools_give_nothing(self):
+        self.assertEqual(self.fail("npm test", is_interrupt=True).stdout, "")
+        r = self.hook("PostToolUseFailure", {"tool_name": "Edit", "tool_input": {},
+                                             "error": NOT_FOUND})
+        self.assertEqual(r.stdout, "")
+        r = self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": "npm test",
+                                             "error": NOT_FOUND})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_failure_covered_by_a_lesson_gives_nothing(self):
+        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.assertEqual(self.fail("cd web && npm test").stdout, "")
+
+    def test_correction_hint_only_after_a_failure(self):
+        prompt = {"prompt": "no, we use make test"}
+        self.assertNotIn("--fails", context(self.hook("UserPromptSubmit", prompt)))
+        self.fail("npm test")
+        self.assertIn('--fails "<the command that failed>"',
+                      context(self.hook("UserPromptSubmit", prompt)))
+
+
+class Refusal(ProjectCase):
+    def pre(self, command, **env):
+        return self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}},
+                         **env)
+
+    def test_refused_once_with_the_lesson(self):
+        rule_id = self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.assertEqual(denial(self.pre("npm testing")), "")
+        self.assertEqual(denial(self.pre("make test")), "")
+        self.assertEqual(denial(self.pre('git commit -m "fix; npm test"')), "")
+        r = self.pre("cd web && FOO=1 npm test -- --watch")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        reason = denial(r)
+        self.assertIn("`npm test` does not work in this project: Use make test; npm test does "
+                      "not work here (why: the npm script is broken; the person, ", reason)
+        self.assertIn("id %s)" % rule_id, reason)
+        self.assertIn("say-once forget %s" % rule_id, reason)
+        self.assertEqual(denial(self.pre("npm test")), "")
+
+    def test_one_word_lesson(self):
+        self.add("Use make test; bare make does nothing here", "--fails", "make")
+        self.assertEqual(denial(self.pre("make test")), "")
+        self.assertIn("`make` does not work", denial(self.pre("make")))
+
+    def test_say_once_never_refused(self):
+        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        r = self.pre('say-once add --text "npm test fails" --by claude --quote q; npm test')
+        self.assertEqual(denial(r), "")
+
+    def test_no_data_dir_never_denies(self):
+        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        from say_once.main import Ctx
+        ctx = Ctx(self.proj, None, UUID, None)
+        payload = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
+        self.assertIsNone(failures.on_PreToolUse(payload, ctx))
+        self.assertIsNone(failures.on_PreToolUse(payload, ctx))
+
+    def test_refused_again_in_another_session(self):
+        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.assertNotEqual(denial(self.pre("npm test")), "")
+        other = dict(session_id="123e4567-e89b-42d3-a456-000000000001")
+        r = self.hook("PreToolUse", dict(tool_name="Bash", tool_input={"command": "npm test"},
+                                         **other))
+        self.assertNotEqual(denial(r), "")
+
+
+class Attack(ProjectCase):
+    def test_failure_payload_secrets_go_nowhere(self):
+        token = gh_token()
+        env_value = "Plumvalue" + "qqq"
+        self.write(".env", "API_TOKEN=%s\n" % env_value)
+        error = ("Exit code 127\nsh: 1: deploy: not found\nAPI_TOKEN=%s %s command not found"
+                 % (env_value, token))
+        outputs = []
+        for command in ("deploy %s" % token, "%s --flag" % env_value,
+                        "export TOKEN=%s; npm test" % token,
+                        "API_TOKEN=%s npm run build" % env_value):
+            r = self.hook("PostToolUseFailure", {
+                "tool_name": "Bash", "tool_input": {"command": command}, "error": error,
+                "is_interrupt": False})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            outputs.append(r)
+        self.assertEqual(outputs[0].stdout, "")
+        self.assertEqual(outputs[1].stdout, "")
+        self.assertIn("`npm test` failed here", context(outputs[2]))
+        self.assertIn("`npm run build` failed here", context(outputs[3]))
+        for needle in (token, env_value):
+            self.assertNowhere(needle, *outputs)
+        files = glob.glob(os.path.join(self.data, "*", "session-%s.json" % UUID))
+        self.assertEqual(len(files), 1)
+        with open(files[0]) as f:
+            data = json.load(f)
+        self.assertEqual(sorted(data), ["failed"])
+        for item in data["failed"]:
+            self.assertRegex(item, r"^[0-9a-f]{16}$")
+        refusal_state = re.compile(r"^r\d{8}-[0-9a-f]{6}$")
+        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "npm test"}})
+        with open(files[0]) as f:
+            data = json.load(f)
+        self.assertEqual(sorted(data), ["failed", "fails_refused"])
+        for item in data["fails_refused"]:
+            self.assertRegex(item, refusal_state)
+
+
+if __name__ == "__main__":
+    unittest.main()
