@@ -1,0 +1,479 @@
+"""Job 6: a rule that keeps being broken becomes a block, and only the person lifts it.
+
+CLI (from Claude's Bash): strike, unblock.
+Hooks:
+- UserPromptSubmit: clears the per-turn keys, records which ids the person named and which ids
+  the person asked to lift, and answers a broken-again cue ("you did it again") with a line on
+  `say-once strike`.
+- PreToolUse: denies a call that breaks a rule in `block` mode, every time, and denies Claude's
+  own attempt to lift a block (unblock, forget, supersede, add --supersedes) unless the person's
+  prompt this turn asked for it.
+- PostToolUse and PostToolUseFailure: a call that ran and broke a rule in `remind` mode, while
+  that rule was in Claude's context, is a strike; the second strike turns the rule into a block.
+
+Only rule ids go into the session state. Every outgoing line is scrubbed again, so a rule file
+edited by hand is never echoed raw. Without a data dir (no state) this module denies nothing and
+counts nothing.
+"""
+
+import os
+import re
+import shlex
+import sys
+
+from say_once import remember, scope, secrets, state
+from say_once import store as store_mod
+from say_once.main import Parser
+
+STRUCK = "struck"          # ids struck automatically this turn
+ANNOUNCED = "announced"    # ids whose block was announced this session
+UNBLOCK_OK = "unblock_ok"  # ids the person asked to lift this turn
+NAMED = "named"            # ids the person's prompt named this turn
+
+STRIKES_TO_BLOCK = 2
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+LIFT_VERBS = ("unblock", "forget", "supersede")
+_LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
+_ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
+_CLI_NAMES = ("say-once", "say_once_run.py")
+_WRITERS = ("tee", "rm", "touch", "truncate", "cp", "mv", "sed", "perl")
+
+_CUES = re.compile(
+    r"\b(?:did|doing|done) (?:it|that|this) again\b|\byou\b(?:\W+\w+){0,6}?\W+again\b"
+    r"|\bi told you\b|\bi already (?:said|told)\b|\bhow many times\b|\bnot again\b", re.I)
+_STOP = frozenset((
+    "the", "and", "for", "are", "but", "not", "you", "your", "with", "this", "that", "these",
+    "those", "from", "into", "onto", "was", "were", "has", "have", "had", "its", "it's", "our",
+    "out", "all", "any", "can", "did", "does", "doing", "done", "don't", "never", "always",
+    "again", "told", "said", "already", "how", "many", "times", "what", "when", "where", "why",
+    "who", "will", "would", "should", "could", "must", "use", "using", "only", "then", "than",
+    "there", "here", "they", "them", "one", "two", "too", "very", "just", "also", "please",
+    "because", "file", "files", "make", "change", "edit",
+))
+
+BLOCK_LINE = ("say-once: blocked by rule %s: %s. Only the person can lift this: they type "
+              "`/say-once:unblock %s`.")
+LIFT_REFUSAL = ("say-once: only the person can lift a block. Rule %s is blocked: %s. The "
+                "person lifts it by typing `/say-once:unblock %s`.")
+
+
+# ---------------------------------------------------------------- helpers
+
+def _env(ctx):
+    return secrets.load_env_values(ctx.root)
+
+
+def _scrubbed(ctx, text):
+    clean, _ = secrets.scrub(text, _env(ctx))
+    return clean
+
+
+def _answer(ctx, contexts, denies):
+    out = {}
+    if contexts:
+        out["context"] = _scrubbed(ctx, "\n".join(contexts))
+    if denies:
+        out["deny"] = _scrubbed(ctx, "\n".join(denies))
+    return out or None
+
+
+def _store(ctx):
+    return store_mod.Store(ctx.root, now=ctx.now)
+
+
+def _rules(ctx):
+    return [r for r in _store(ctx).list("active") if scope._applies(r, ctx)]
+
+
+def _has_state(ctx):
+    return bool(getattr(ctx, "data_dir", None))
+
+
+def _check_text(rule):
+    check = rule["check"] or {}
+    return check.get("prefix") or check.get("glob") or ""
+
+
+def _content_words(text):
+    words = re.findall(r"[a-z][a-z0-9_'-]{2,}", (text or "").lower())
+    return {w for w in words if w not in _STOP}
+
+
+# ---------------------------------------------------------------- the say-once CLI in a command
+
+def _cli_name(word):
+    return os.path.basename(word.lstrip("$(`").rstrip(")`;")) in _CLI_NAMES
+
+
+def cli_calls(command, depth=0):
+    """The argument lists of every `say-once` call in a Bash command.
+
+    Segments are split as `remember.is_save_command` splits them. The CLI is matched by
+    basename anywhere in a segment (`say-once`, `"${CLAUDE_PLUGIN_ROOT}/bin/say-once"`,
+    `python3 .../say_once_run.py`), so wrappers such as `env` or `$(...)` do not hide it, and a
+    quoted word holding a command (`bash -c "..."`) is searched too.
+    """
+    out = []
+    if not isinstance(command, str) or depth > 3:
+        return out
+    for segment in remember._split_segments(command):
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            words = segment.split()
+        for i, word in enumerate(words):
+            if _cli_name(word):
+                out.append([w.rstrip(")`") for w in words[i + 1:]])
+            elif depth < 3 and re.search(r"\s", word):
+                out += cli_calls(word, depth + 1)
+    return out
+
+
+def lift_targets(command):
+    """Ids a Bash command would unblock, retire or supersede through the CLI."""
+    ids = []
+    for args in cli_calls(command):
+        if not args:
+            continue
+        verb, rest = args[0], args[1:]
+        found = []
+        if verb in LIFT_VERBS:
+            found = [w for w in rest if store_mod.ID_RE.match(w)]
+        elif verb == "add":
+            for i, w in enumerate(rest):
+                if w == "--supersedes" and i + 1 < len(rest):
+                    found.append(rest[i + 1])
+                elif w.startswith("--supersedes="):
+                    found.append(w.split("=", 1)[1])
+        for rid in found:
+            if store_mod.ID_RE.match(rid):
+                ids.append((verb, rid))
+    return ids
+
+
+# ---------------------------------------------------------------- what breaks a rule
+
+def _segments(command, root, cwd):
+    """[(words, redirect targets, cwd)] per Bash segment, following `cd`."""
+    out = []
+    for tokens in scope.split_segments(command):
+        words, targets = scope._split_redirects(scope.strip_assignments(tokens))
+        if words and words[0] in ("cd", "pushd") and not targets:
+            if len(words) > 1 and words[1] != "-":
+                cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+            continue
+        if words or targets:
+            out.append((words, targets, cwd))
+    return out
+
+
+def _operands(words):
+    return [w for w in words[1:] if w and not w.startswith("-")]
+
+
+def _written_paths(words, targets):
+    """Paths one segment surely writes: redirects and the known writers."""
+    paths = list(targets)
+    if not words:
+        return paths
+    cmd = os.path.basename(words[0])
+    if cmd in ("tee", "rm", "touch", "truncate"):
+        paths += _operands(words)
+    elif cmd in ("sed", "perl"):
+        if any(w.startswith("-i") or w.startswith("--in-place") or
+               (w.startswith("-") and not w.startswith("--") and "i" in w[1:])
+               for w in words[1:]):
+            paths += _operands(words)
+    elif cmd in ("cp", "mv"):
+        for i, w in enumerate(words):
+            if w in ("-t", "--target-directory") and i + 1 < len(words):
+                paths.append(words[i + 1])
+            elif w.startswith("--target-directory="):
+                paths.append(w.split("=", 1)[1])
+        ops = _operands(words)
+        if len(ops) >= 2:
+            paths.append(ops[-1])
+    return paths
+
+
+def _in_glob(glob, path, root, cwd):
+    rel = scope.relpath_of(path, root, cwd)
+    return rel is not None and scope.in_scope(glob, rel, root)
+
+
+def breaks(rule, tool, tool_input, root, cwd):
+    """"sure" when the call breaks the rule's check, "maybe" when a Bash command only touches its
+    glob in some other way, else None. A segment that runs the say-once CLI is never a break."""
+    check = rule.get("check")
+    if not check or not isinstance(tool_input, dict):
+        return None
+    glob, prefix = check.get("glob"), check.get("prefix")
+    if tool in WRITE_TOOLS:
+        if not glob:
+            return None
+        path = tool_input.get("notebook_path" if tool == "NotebookEdit" else "file_path")
+        return "sure" if isinstance(path, str) and _in_glob(glob, path, root, cwd) else None
+    if tool != "Bash" or not isinstance(tool_input.get("command"), str):
+        return None
+    command = tool_input["command"]
+    found = None
+    for words, targets, seg_cwd in _segments(command, root, cwd):
+        if words and _cli_name(words[0]):
+            continue
+        if prefix and scope.prefix_matches(prefix, words):
+            return "sure"
+        if glob and any(_in_glob(glob, p, root, seg_cwd) for p in _written_paths(words, targets)):
+            return "sure"
+    if glob:
+        for kind, rels, words in scope.bash_touches(command, root, cwd):
+            if kind == "write" and not (words and _cli_name(words[0])) and \
+                    any(scope.in_scope(glob, r, root) for r in rels):
+                found = "maybe"
+    return found
+
+
+def _call(payload, ctx):
+    tool = payload.get("tool_name")
+    tool_input = payload.get("tool_input")
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ctx.root
+    return tool, tool_input, cwd
+
+
+def _in_context(ctx, rule):
+    return (store_mod.is_global(rule) or scope.was_shown(ctx, rule["id"])
+            or state.has_item(ctx, NAMED, rule["id"]))
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_UserPromptSubmit(payload, ctx):
+    try:
+        if not _has_state(ctx):
+            return None
+        for key in (STRUCK, UNBLOCK_OK, NAMED):
+            state.reset(ctx, key)
+        prompt = payload.get("prompt")
+        if not isinstance(prompt, str) or not prompt:
+            return None
+        rules = _rules(ctx)
+        known = {r["id"] for r in _store(ctx).list()}
+        ids = [i for i in _ID_IN_TEXT.findall(prompt) if i in known]
+        if ids and _LIFT_WORDS.search(prompt):
+            for rid in ids:
+                state.add_item(ctx, UNBLOCK_OK, rid)
+        words = _content_words(prompt)
+        for rule in rules:
+            if rule["id"] in ids or len(words & _content_words(rule["text"])) >= 2:
+                state.add_item(ctx, NAMED, rule["id"])
+        if not _CUES.search(prompt.replace("’", "'")):
+            return None
+        return _answer(ctx, [_cue_line(rules, words, ids)], [])
+    except Exception:
+        return None
+
+
+def _cue_line(rules, words, ids):
+    scored = []
+    for rule in rules:
+        overlap = len(words & _content_words(rule["text"])) + (10 if rule["id"] in ids else 0)
+        if overlap:
+            scored.append((overlap, rule["said_at"], rule))
+    if scored:
+        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        picks = [t[2] for t in scored[:3]]
+    else:
+        picks = sorted([r for r in rules if store_mod.is_global(r)],
+                       key=lambda r: r["said_at"], reverse=True)[:3]
+    line = ("say-once: if this is about a saved rule being broken, strike the existing rule with "
+            "`say-once strike <id> --command \"<command prefix>\"` or `--path \"<glob>\"` (what "
+            "broke it) and `--why \"<what happened>\"`; do not add a second copy.")
+    if picks:
+        line += " Candidates: " + "; ".join(
+            "%s (%s)" % (r["id"], " ".join(r["text"].split())) for r in picks) + "."
+    line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
+             "say-once block: save it first with `say-once add … --by person`, then strike it.")
+    return line
+
+
+def on_PreToolUse(payload, ctx):
+    try:
+        if not _has_state(ctx):
+            return None
+        tool, tool_input, cwd = _call(payload, ctx)
+        if not isinstance(tool_input, dict):
+            return None
+        rules = _rules(ctx)
+        by_id = {r["id"]: r for r in rules}
+        contexts, denies = [], []
+        if tool == "Bash" and isinstance(tool_input.get("command"), str):
+            seen = set()
+            for verb, rid in lift_targets(tool_input["command"]):
+                rule = by_id.get(rid)
+                needs_person = verb == "unblock" or (rule is not None and rule["mode"] == "block")
+                if rid in seen or not needs_person or state.has_item(ctx, UNBLOCK_OK, rid):
+                    continue
+                seen.add(rid)
+                what = scope._body(rule) if rule else "no active rule with that id"
+                denies.append(LIFT_REFUSAL % (rid, what, rid))
+        for rule in rules:
+            if rule["mode"] != "block":
+                continue
+            hit = breaks(rule, tool, tool_input, ctx.root, cwd)
+            if hit == "sure":
+                denies.append(BLOCK_LINE % (rule["id"], _block_body(rule), rule["id"]))
+            elif hit == "maybe":
+                contexts.append("say-once: this command touches `%s`, which rule %s blocks: %s. "
+                                "A write there will be refused."
+                                % (_check_text(rule), rule["id"], scope._body(rule)))
+        if denies and contexts:
+            denies, contexts = denies + contexts, []
+        return _answer(ctx, contexts, denies)
+    except Exception:
+        return None
+
+
+def _block_body(rule):
+    return "%s; it blocks `%s`" % (scope._body(rule), _check_text(rule))
+
+
+def _count(payload, ctx):
+    if not _has_state(ctx):
+        return None
+    tool, tool_input, cwd = _call(payload, ctx)
+    if not isinstance(tool_input, dict):
+        return None
+    store = _store(ctx)
+    lines = []
+    for rule in _rules(ctx):
+        if rule["mode"] != "remind" or not rule["check"]:
+            continue
+        if breaks(rule, tool, tool_input, ctx.root, cwd) != "sure":
+            continue
+        rid = rule["id"]
+        if not _in_context(ctx, rule) or state.has_item(ctx, STRUCK, rid):
+            continue
+        state.add_item(ctx, STRUCK, rid)
+        if not state.has_item(ctx, STRUCK, rid):
+            continue  # the once-per-turn cap cannot hold: count nothing
+        strikes = rule["strikes"] + 1
+        changes = {"strikes": strikes}
+        if strikes >= STRIKES_TO_BLOCK:
+            changes["mode"] = "block"
+        store.update(rid, changes)
+        line = ("say-once: this breaks rule %s (%s), strike %d of %d."
+                % (rid, " ".join(rule["text"].split()), min(strikes, STRIKES_TO_BLOCK),
+                   STRIKES_TO_BLOCK))
+        if strikes >= STRIKES_TO_BLOCK and not state.has_item(ctx, ANNOUNCED, rid):
+            state.add_item(ctx, ANNOUNCED, rid)
+            line += (" The rule is now a block: the next call that breaks it is refused, and "
+                     "only the person can lift it with `/say-once:unblock %s`." % rid)
+        lines.append(line)
+    return _answer(ctx, lines, [])
+
+
+def on_PostToolUse(payload, ctx):
+    try:
+        return _count(payload, ctx)
+    except Exception:
+        return None
+
+
+def on_PostToolUseFailure(payload, ctx):
+    try:
+        return _count(payload, ctx)
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- CLI
+
+def _say(text):
+    sys.stdout.write(text.rstrip("\n") + "\n")
+
+
+def _fail(message):
+    sys.stderr.write("say-once: %s\n" % message)
+    return 1
+
+
+def _holds_secret(value, env):
+    clean, _ = secrets.scrub(value, env)
+    return clean != value
+
+
+def cmd_strike(argv, ctx):
+    p = Parser(prog="say-once strike", allow_abbrev=False,
+               description="Record that a saved rule was broken, and what breaks it. "
+                           "The second strike turns the rule into a block.")
+    p.add_argument("id", help="the rule id")
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--command", help="literal command prefix that breaks the rule")
+    what.add_argument("--path", help="glob of the files a write to breaks the rule")
+    p.add_argument("--why", default="", help="what happened")
+    a = p.parse_args(argv)
+    if not store_mod.ID_RE.match(a.id):
+        return _fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
+    store = _store(ctx)
+    rule = store.get(a.id)
+    if rule is None or rule["status"] != "active":
+        return _fail("no active rule with that id in this project")
+    value = a.command if a.command is not None else a.path
+    if value is None or not value.strip():
+        return _fail("this rule names no command or path to block: pass --command or --path")
+    env = store.env_values
+    if _holds_secret(value, env):
+        return _fail("a check cannot hold a secret")
+    if a.why and _holds_secret(a.why, env):
+        return _fail("the why of a strike cannot hold a secret")
+    if a.command is not None:
+        check = {"tool": "Bash", "prefix": value.strip()}
+    else:
+        check = {"tool": "Write", "glob": value.strip()}
+    was_block = rule["mode"] == "block"
+    strikes = rule["strikes"] + 1
+    reason = "strike %d" % strikes + (": " + " ".join(a.why.split()) if a.why.strip() else "")
+    changes = {"check": check, "strikes": strikes, "status_reason": reason}
+    if strikes >= STRIKES_TO_BLOCK:
+        changes["mode"] = "block"
+    try:
+        store.update(a.id, changes)
+    except store_mod.RuleError as e:
+        return _fail(str(e))
+    shown = min(strikes, STRIKES_TO_BLOCK)
+    _say("struck %s: strike %d of %d." % (a.id, shown, STRIKES_TO_BLOCK))
+    if was_block:
+        _say("Rule %s was already blocked; it stays blocked." % a.id)
+    elif strikes >= STRIKES_TO_BLOCK:
+        _say("Rule %s is now a block: a call that breaks it is refused, every time. Only the "
+             "person can lift it, by typing `/say-once:unblock %s`." % (a.id, a.id))
+    else:
+        _say("One more strike and a call that breaks it is refused.")
+    return 0
+
+
+def cmd_unblock(argv, ctx):
+    p = Parser(prog="say-once unblock", allow_abbrev=False,
+               description="Lift a block: the rule goes back to a reminder, strikes 0. "
+                           "Only the person asks for this.")
+    p.add_argument("id", help="the rule id")
+    p.add_argument("--why", default="", help="the person's reason")
+    a = p.parse_args(argv)
+    if not store_mod.ID_RE.match(a.id):
+        return _fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
+    store = _store(ctx)
+    rule = store.get(a.id)
+    if rule is None or rule["status"] != "active":
+        return _fail("no active rule with that id in this project")
+    reason = "unblocked by the person" + (": " + " ".join(a.why.split()) if a.why.strip() else "")
+    try:
+        store.update(a.id, {"mode": "remind", "strikes": 0, "status_reason": reason})
+    except store_mod.RuleError as e:
+        return _fail(str(e))
+    if rule["mode"] == "block":
+        _say("unblocked %s: it is a reminder again, with 0 strikes." % a.id)
+    else:
+        _say("%s was not blocked; its strikes are back to 0." % a.id)
+    return 0
+
+
+COMMANDS = {"strike": cmd_strike, "unblock": cmd_unblock}
