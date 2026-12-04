@@ -50,8 +50,10 @@ TEXT_BRANCH = [
     re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
 ]
 SHA = re.compile(r"^[0-9a-f]{40}$")
-COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|no longer)\b", re.I)
+COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
+                        r"no longer)\b", re.I)
 WORD = re.compile(r"[A-Za-z0-9]{4,}")
+NUMBER = re.compile(r"(?<![A-Za-z0-9])#?(\d+)(?![A-Za-z0-9])")
 STOP_WORDS = {"this", "that", "with", "from", "have", "been", "when", "will", "then", "there",
               "until", "after", "before", "into", "what", "they", "them", "their", "merged",
               "done", "finished", "shipped", "landed", "over", "longer", "branch", "is",
@@ -362,6 +364,8 @@ def applies(rule, ctx):
 
 
 def _text_like(rule):
+    if rule.get("until") is None:
+        return _clause(rule.get("text"), _UNTIL_IN_TEXT)  # any "until <condition>" in the text
     until = rule.get("until") or {}
     if "text" in until:
         return until["text"]
@@ -781,24 +785,52 @@ def on_SessionStart(payload, ctx):
         return None
 
 
+def _key_words(value):
+    """(words of four or more characters without the stop words, numbers) of a condition."""
+    words = {w.lower() for w in WORD.findall(value)} - STOP_WORDS
+    return words, set(NUMBER.findall(value))
+
+
 def _nudges(ctx, store, prompt):
+    """One line per rule whose end the prompt may be reporting.
+
+    The condition is the rule's saved `until`, or the words after "until" in a rule saved with
+    none. The prompt must hold a completion word and share the condition's key words; when the
+    condition holds a number (`#42`), the prompt must hold the same number.
+    """
     if not isinstance(prompt, str) or not COMPLETION.search(prompt):
         return []
-    said = {w.lower() for w in WORD.findall(prompt)}
+    said, said_numbers = _key_words(prompt)
     lines = []
     for rule in store.list("active"):
-        until = rule.get("until") or {}
-        if not until or "date" in until:
-            continue
-        value = until.get("text") or until.get("path_exists") or until.get("path_absent") or \
-            (until.get("branch") or {}).get("name") or ""
-        words = {w.lower() for w in WORD.findall(value)} - STOP_WORDS
-        if not words & said:
+        until = rule.get("until")
+        plain = None
+        if until is None:
+            plain = _clause(rule.get("text"), _UNTIL_IN_TEXT)
+            if not plain:
+                continue
+            value = plain
+        else:
+            if not until or "date" in until:
+                continue
+            value = until.get("text") or until.get("path_exists") or \
+                until.get("path_absent") or (until.get("branch") or {}).get("name") or ""
+        words, numbers = _key_words(value)
+        if numbers:
+            if not numbers <= said_numbers:
+                continue
+        elif not words & said:
             continue
         if not _once(ctx, "nudged", rule["id"]):
             continue
-        lines.append("say-once: if %s no longer applies (it held until %s), retire it with "
-                     "`say-once forget %s`." % (rule["text"], _condition(rule), rule["id"]))
+        if plain:
+            lines.append("say-once: rule %s was to last until '%s'; the person may have just "
+                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`."
+                         % (rule["id"], plain, rule["id"], plain.replace('"', "'")))
+        else:
+            lines.append("say-once: if %s no longer applies (it held until %s), retire it "
+                         "with `say-once forget %s`." % (rule["text"], _condition(rule),
+                                                         rule["id"]))
     return lines
 
 

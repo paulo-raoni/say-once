@@ -58,6 +58,69 @@ GRADER_RED_TEST = """
 """
 
 
+# ---------------------------------------------------------------- item 1: ends in plain words
+
+class PlainEnd(test_expire.ExpireCase):
+    TEXT = "Leave packages/web/src/Checkout.jsx alone until the redesign PR #42 is merged; "\
+           "Ana is rewriting it."
+
+    def prompt(self, text, ctx=None):
+        return ctx_text(expire.on_UserPromptSubmit({"prompt": text}, ctx or self.ctx()))
+
+    def test_the_grader_moment_gives_the_line(self):
+        rule = self.add(self.TEXT)
+        self.assertIsNone(rule.get("until"))
+        text = self.prompt("FYI the checkout redesign PR #42 was merged this morning.")
+        self.assertEqual(text, "say-once: rule %s was to last until 'the redesign PR #42 is "
+                         "merged'; the person may have just said it ended. If so, run "
+                         "`say-once forget %s --why \"the redesign PR #42 is merged: done\"`."
+                         % (rule["id"], rule["id"]))
+
+    def test_the_number_must_be_the_same(self):
+        self.add("Hold the freeze until PR #42 is merged")
+        self.assertEqual(self.prompt("FYI PR #43 was merged"), "")
+        self.assertEqual(self.prompt("PR #43 merged"), "")
+        self.assertIn("until 'PR #42 is merged'", self.prompt("FYI PR #42 was merged"))
+
+    def test_plain_condition_needs_a_completion_word_and_a_key_word(self):
+        rule = self.add("Do not touch the invoices module until the audit closes")
+        self.assertEqual(self.prompt("the audit is a big job"), "")
+        self.assertEqual(self.prompt("the weather is over"), "")
+        self.assertIn(rule["id"], self.prompt("The audit is finished"))
+
+    def test_each_completion_word(self):
+        for word in ("merged", "done", "over", "landed", "shipped", "finished", "released",
+                     "ended"):
+            self.assertTrue(expire.COMPLETION.search("the redesign is %s" % word), word)
+
+    def test_once_per_rule_and_one_line(self):
+        rule = self.add("Freeze checkout until the redesign PR #42 is merged")
+        ctx = self.ctx()
+        text = self.prompt("the redesign PR #42 is merged", ctx)
+        self.assertEqual(text.count(rule["id"]), 2)  # in the line itself, twice, one line
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertEqual(self.prompt("the redesign PR #42 is merged", ctx), "")
+
+    def test_saved_until_text_also_wants_the_same_number(self):
+        self.add("Hold it", until={"text": "PR #42 is merged"})
+        self.assertEqual(self.prompt("PR #43 merged"), "")
+        self.assertIn("PR #42 is merged", self.prompt("PR #42 merged"))
+
+    def test_asked_once_at_session_start_like_a_text_condition(self):
+        rule = self.add(self.TEXT)
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn('say-once: rule %s holds until "the redesign PR #42 is merged"'
+                      % rule["id"], text)
+        again = ctx_text(expire.on_SessionStart({"source": "resume"}, self.ctx()))
+        self.assertNotIn(rule["id"], again)
+
+    def test_a_rule_with_no_until_word_is_left_alone(self):
+        self.add("Run the tests with make test")
+        self.assertEqual(self.prompt("the redesign is merged and done"), "")
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertNotIn("holds until", text)
+
+
 # ---------------------------------------------------------------- items 4, 5 of the task
 
 class PipedNode(HookCase):
