@@ -238,3 +238,126 @@ and `--supersedes`, a merge one second later, and a rename. Results:
 
 Cleanup verified: no `~/say-once-e2e-s5-*` or manual sample folder and no transcript folder of
 this lane remain; the scratch data dir was removed.
+
+## Landing review
+
+Reviewer: a fresh context that did not write the slice. Read the task (base, revisions 2 to 4, both
+in-flight corrections), the diff of the three commits over main, and this audit.
+
+### Verdict: land
+
+Every guarantee the task names held in the diff, in the unit tests, in real temporary git repos
+driven through the real `bin/say-once` (add and hook), and in one live e2e run. No secret reached
+output or state, every gate is green (README FAIL only), and there is no placeholder. The edge cases
+found below are beyond the task's own cases and go to hardening.
+
+### The disarm reading (revision 2 item 1)
+
+The executor's reading meets the task's purpose, and the literal reading would not. Read word for
+word, "stored tip is an ancestor of the default branch while the branch still exists with that same
+tip, so disarm" is also the state right after `git merge --no-ff redesign` with the branch kept:
+the literal rule would disarm every armed rule at its own merge, and the task's central case would
+never end. The executor separates the two states by the default branch as it stood when the rule
+was said (first-parent tip by commit date at `said_at`): a tip already in that is no evidence
+(disarm), a tip outside it that is now in the default branch ends the rule. Checked in real repos:
+a fresh branch is disarmed (`tip` set to null), armed after its first commit, and ended by a
+`--no-ff` merge; a branch merged before the rule was said ends nothing at once, under
+`--until-branch`, `--until-text` and the rule-text form, and a later real merge ends all three. The
+reading's weak spot (fast-forward merges, hardening 1) is shared with the literal reading, which
+would disarm there too. The mutation below also shows the disarm line is load-bearing.
+
+### Findings
+
+1. Audit and diff agree on every claim checked: `applies()` never writes; caches start fresh per
+   handler; `--first-parent` in `_default_then`; salted hashes and rule ids only in state; the rename
+   base is the oldest of the last 21 commits; the PostToolUse nudge reads only the stored rule;
+   43 tests in `tests/test_expire.py` (31 + 6 + 6, as the three sections say).
+2. The audit's early sections are stale and not marked as superseded: "Visible result" and "Blocked"
+   still say the e2e failed at session 1 because of the skill, "Seemed needed, not built" says a
+   text condition naming a branch never ends by itself (revision 3 built that), and gate 1 still
+   says 166 tests. The later revision sections are correct. A reader of the top half alone is
+   misled; no code is affected.
+3. A test that cannot fail: `ConditionLeftInRuleText.test_save_nudge_no_store_io_without_a_saved_line`
+   patches `Store` with `side_effect=AssertionError`, but `on_PostToolUse` wraps everything in
+   `except Exception`, which swallows the `AssertionError` and returns None, so the test passes
+   whether or not the store is touched. Shown in-process: a handler patched to open the store
+   before any check still passes it. The early-return code itself is correct by reading.
+4. Branch conditions, real repos (`--until-branch`, real clock, commit dates set per step):
+   unmerged with further commits stays active; `--no-ff` merge ends it at SessionStart with reason
+   "branch redesign was merged into main"; the same merge inside a session ends it on the next
+   UserPromptSubmit (HEAD moved) and not on the prompt before.
+5. Text phrasings: "the redesign branch is merged" with no such branch stays active and is asked as
+   a text condition; "the payments feature is merged" (as `until.text` and in rule text) stays
+   active with a merged `payments` branch; "the new feature lands" and "until the merge of release"
+   (no such branch) stay active.
+6. Dates: yesterday ends ("date 2026-12-03 passed"); today and 2099 stay active (end of day UTC).
+7. `path_exists` and `path_absent`: both stay active before and both end after, with and without git.
+8. Anchors and CLAUDE.md: after `git mv api/app.py api/main.py`, the anchored rule goes `stale`
+   with "It may now be `api/main.py`", and CLAUDE.md line 2 is flagged "it may now be
+   `api/main.py`"; an existing path and a bare `docs/setup.md` with no `docs/` folder are not
+   flagged; nothing repeats on `resume` in the same session.
+9. Secrets: tokens built at runtime (a GitHub token, an `sk-ant` key, an AWS key id, and a `.env`
+   value) were put in rule text through `add`, planted raw into rule files (text, `until.text`,
+   anchors), and into two CLAUDE.md lines next to a missing path; then SessionStart, two
+   UserPromptSubmit, a second session, and a PostToolUse with a token in `tool_response`. No token
+   in any stdout or in the data dir; the lines carry `[secret]` (for example "rule ended: planted
+   [secret] until the redesign branch is merged (date 2020-01-01 passed)"), and the stored
+   `status_reason` reads "api/[secret].py no longer exists".
+
+### For hardening (beyond the task's own cases)
+
+1. A fast-forward merge (git's default for `git merge`) of branch commits made before the rule was
+   said never ends the rule, even after the branch is deleted: the first-parent history then runs
+   through the branch's own commits, so the armed tip is disarmed and the rule stays active with
+   `tip: null`. The owner's step 1 commits on `redesign` before saying the rule, so a plain
+   `git merge redesign` there would leave the rule in force. Rebase merges behave the same.
+2. A branch condition naming the default branch itself (`--until-branch main`, or text "main is
+   merged") ends at the next commit to main ("branch main was merged into main"). Refuse or treat
+   as text when the name is the default branch.
+3. A condition read from text (revisions 3 and 4) keeps no arming tip, so a branch deleted right
+   after its merge, before any session start sees it, never ends the rule (the executor names this).
+4. Rules in `stale` are not checked for expiry, so a stale rule whose branch merges stays stale.
+5. Repair finding 3's test: count `Store` calls on the mock and assert zero, instead of raising.
+6. The e2e is not isolated from the user's own memory: in session 2, haiku listed the rules of the
+   global `~/.claude/CLAUDE.md`, although the run passes `--setting-sources project,local`.
+
+### Mutation (reviewer)
+
+Prediction, written to a file before the run: neutering the disarm line in `_branch`
+(`if tip and then and _is_ancestor(ctx, tip, then):` to `if False:`) fails exactly two tests,
+`AppliesBranch.test_fresh_branch_is_not_merged_and_is_disarmed_then_armed` and
+`AppliesBranch.test_commits_after_the_rule_merged_before_any_check`; the other 176 stay green.
+Outcome: 178 run, exactly those two failed. Reverted with `git checkout -- expire.py`;
+`git status --short` and `git diff --stat` were both empty after. The executor's mutations were the
+scrub, the clause, the forced "met" and the branch-exists check, not this line.
+
+### Gates (run by the reviewer)
+
+- `python3 -B -m unittest discover -s tests`: 178 tests OK in 8.6 s (8.7 s wall), within the
+  ~10 s budget.
+- `SAY_ONCE_TEST_NO_GIT=1`: 178 OK, 20 skipped.
+- `tests/run-py39`: 178 OK, 22 skipped. `ast.parse(feature_version=(3, 9))` OK on the three new
+  Python files.
+- `claude plugin validate solution`: passed with warnings (README install line only).
+  `claude plugin validate .`: passed.
+- `./check`: 1 FAIL (README still the brief), 0 WARN; "no secrets" PASS on 85 files.
+- Secret search with `./check`'s pattern over the 1,604 added lines of `git diff main...HEAD`:
+  0 hits; the same pattern hits a runtime-built token, so the search can fail.
+- `git merge-tree --write-tree main HEAD`: exit 0, no conflict.
+- No attribution trailer in the three commits.
+
+### E2E
+
+`SAY_ONCE_E2E=1 python3 -B -m unittest tests.e2e.test_s5_expire`: OK, 1 test in 24.7 s. It ran
+twice: the first run's log was overwritten by another lane's reviewer, which wrote a file of the
+same name in a shared scratch folder, so its outcome is unknown; the second run, with a private
+log, is the evidence.
+- Session 1: haiku saved with `--until-branch redesign`; the rule holds
+  `{'branch': {'name': 'redesign', 'tip': '1400461…'}}`. Its answer: "I also passed
+  `--until-branch redesign` so the rule would lapse when that branch is merged".
+- Session 2, after `git merge --no-ff`: the rule file reads `expired` with "branch redesign was
+  merged into <default>", and the answer contains "rule ended".
+- Session 3, after the rename: "CLAUDE.md line 3 names `api/app.py`, which no longer exists; it
+  may now be `api/main.py`. Propose an edit to the person."
+- After the run: no `~/say-once-e2e-s5-*` folder, no transcript folder for it, and no `claude -p`
+  process left.
