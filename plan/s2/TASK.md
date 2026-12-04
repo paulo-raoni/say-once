@@ -210,3 +210,17 @@ Nothing from a tool's input or a prompt is written anywhere: only rule ids go in
 15. **The 500-item cap.** `state.add_item` raises once a list holds 500 items (S1 `state.py`).
     Catch it and treat the mark as not written, so the rule is given as context and never denied
     (item 5).
+
+---
+
+## Correction while in flight: e2e cleanup must be targeted (three lanes run at once)
+
+S1's e2e helper (`tests/e2e/test_s1_remember.py`) cleans up by deleting every folder that appeared
+during its run. With three lanes running e2e at the same time, that can delete another lane's
+transcript or data folder. In your scenario file:
+- Use a sample folder unique to your lane: `~/say-once-e2e-<slice>-<pid>`.
+- Delete only the transcript folder whose name is that sample path with every `/` and `.`
+  turned into `-` (Claude Code's project-folder naming; check the name on disk before deleting).
+- Delete only the data subfolder for that sample's project hash under the plugin's data dir. Never
+  delete the plugin's data dir itself, or any folder you cannot tie to your own sample path.
+- Do not use or change S1's helper. If you share code with it, copy it into your file.

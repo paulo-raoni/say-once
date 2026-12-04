@@ -18,18 +18,15 @@ Resume from this file; the repo wins where they differ. Updated 2026-12-04 ~20:1
 - e2e (`SAY_ONCE_E2E=1`) only when a slice is about to land.
 - At the end: `plan/status.md` (landed with links, in flight, waiting, decided alone); clean up.
 
-## State
+## State (updated 2026-12-04 ~22:00 UTC)
 
-- main (local, ahead of origin): plan commits a70d716, 1dde990, f44024e; later plan edits
-  uncommitted until the next commit.
-- S1: worktree `.worktrees/s1`, branch `feat/s1-write-path-recall`. Revision 5 (last fix round) in
-  progress by the S1 executor agent. Next: a fresh reviewer checks revision 5 for regressions and
-  known-shape secrets only; on "land": land main's plan commits first (docs PR), then push the
-  branch, open S1's PR against main, merge with a merge commit.
-- S2 and S3: TASK.md written, critiqued, revision 2 applied; cut worktrees from main after S1 merges; dispatch both in parallel.
-- Then S5 (third lane with S2 and S3 once S1 merges), S4 after S2 lands,
-  S6. Each needs its TASK.md written and critiqued. Carried review items for S6 and S7 are in
-  `plan/slices.md`.
+- Landed on main, all merge commits: PR #1 planning, #2 S1, #3 S2, #4 S3, #5 S5, #6 S6, #7 S4,
+  #8 fix1. No worktree, lane branch or agent is left. `plan/status.md` holds the summary for Paulo.
+- Next: S7 (all six end to end, README, hardening from `plan/hardening.md`, top item the S1 guard's
+  `python3 -c` gap), after Paulo looks at the slices and answers `plan/waiting-for-paulo.md`.
+- Rules learned this run: no `git stash` in lanes; each agent uses its own scratchpad subfolder;
+  reviewers run only their own e2e file; before each merge, run the full suite on the slice merged
+  with current main.
 
 ## Process reminders
 

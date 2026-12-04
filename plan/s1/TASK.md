@@ -505,3 +505,46 @@ Gates: all of the earlier gates; the fast set stays under about 10 seconds.
    is then marked before `remember` recalls it and before `scope` shows it. Test with a stub
    `expire` module defined inside the test (not a file in `solution/`): it marks a rule expired in
    `on_SessionStart`, and the same SessionStart answer does not recall that rule.
+
+---
+
+## Revision 6: regression fixes only (`## Landing review` in the audit, findings 1 and 2)
+
+Allowed under the owner's rule: both are regressions introduced by revision 5, and the first lets a
+secret through. Change nothing else. Each test must be seen failing on the current code first. Add
+a `## Fixes 3` section to the audit.
+
+1. **Secret names glued to a prefix (finding 1).**
+   - The long words `password`, `passwd`, `secret`, `token`, `credential` and `authorization`
+     count as secret names with any prefix, in any case: `PGPASSWORD`, `MYSQLPASSWORD`,
+     `SMTPPASSWORD`, `REDISPASSWORD`, `JWTSECRET`, `WEBHOOKSECRET`, `GITHUBTOKEN`, `SLACKTOKEN`,
+     `BOTTOKEN`, `HFTOKEN`, `Authorization`.
+   - The fixed prefix list stays only for the short words `key`, `pass`, `pwd` and `auth`, where
+     "monkey", "compass" and "author" need it. Add `openai`, `stripe` and `xapi` to that list
+     (`OPENAIKEY`, `STRIPEKEY`, `XAPIKEY`), and `mail` for `pass` (`MAILPASS`).
+   - Tests: an exact `.env` value under each named key is redacted in rule text and refused in a
+     CLAUDE.md edit; "monkey: banana" and "the tokenizer is fast" stay allowed.
+2. **State words are not values (finding 2).** After "is" or "was" (and the connecting words item 1
+   of revision 5 already skips), these words mean "no value here": `not`, `never`, `required`,
+   `needed`, `missing`, `empty`, `same`, `optional`, `unset`, `blank`, `always`, `rotated`,
+   `available`, `valid`, `invalid`, `expired`, `a`, `an`, `the`. "password is set to X" stays
+   redacted.
+   - Tests:
+     - "The API token is required for deploys.", "The password is not stored anywhere.", "The
+       auth token is empty in CI.", "The secret is the same in staging." and "The password is
+       always rotated by ops." are allowed in CLAUDE.md and saved without `[secret]`.
+     - "the password is X7kq2Lmw9" is still redacted.
+
+Gates: as before; `./check` "no secrets" PASS; the e2e is not rerun unless the fix touches the hooks.
+
+---
+
+## Revision 7: one regression fix (`## Landing review 2`, finding 1)
+
+Revision 6 item 2 wrongly listed `a`, `an` and `the` as state words. That was the task author's
+defect, not the executor's. Put them back among the connecting words that are skipped on the way to
+a value, and apply the state-word check to the word after them.
+- Tests, each seen failing on the current code first: "the password is the X", "is a X",
+  "is an X" and "is set to the X" are redacted again.
+- The five ordinary sentences of revision 6 still pass.
+- Change nothing else. Add a `## Fixes 4` section to the audit.
