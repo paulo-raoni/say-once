@@ -202,3 +202,86 @@ Any error returns `None`. Only hashes and rule ids go into the state.
     failure fires and no lesson is asked for. Scanning output on PostToolUse is out of this slice.
 13. **Cut order if time runs short:** the correction hint (item 8), then the `expire.applies`
     hook-in. Never cut items 2, 3 or 9.
+
+---
+
+## Correction while in flight: e2e cleanup must be targeted (three lanes run at once)
+
+S1's e2e helper (`tests/e2e/test_s1_remember.py`) cleans up by deleting every folder that appeared
+during its run. With three lanes running e2e at the same time, that can delete another lane's
+transcript or data folder. In your scenario file:
+- Use a sample folder unique to your lane: `~/say-once-e2e-<slice>-<pid>`.
+- Delete only the transcript folder whose name is that sample path with every `/` and `.`
+  turned into `-` (Claude Code's project-folder naming; check the name on disk before deleting).
+- Delete only the data subfolder for that sample's project hash under the plugin's data dir. Never
+  delete the plugin's data dir itself, or any folder you cannot tie to your own sample path.
+- Do not use or change S1's helper. If you share code with it, copy it into your file.
+
+---
+
+## Correction while in flight: no `git stash`
+
+All worktrees share one stash, so two lanes stashing at once swap each other's files (it happened
+between S2 and S5). Never use `git stash` in this lane. To measure or test without your change,
+copy files to the scratchpad, or make a temporary commit on your own branch and reset it.
+
+---
+
+## Revision 3: catch failures hidden by a pipe (replaces revision 2 item 12)
+
+The executor's live runs showed the failure part of job 4 almost never fires: Claude runs
+`npm test 2>&1 | tail` or appends `; echo "EXIT=$?"`, the shell exits 0, and no
+PostToolUseFailure arrives. Job 4 is scored on exactly this, so it is in this slice.
+
+1. **Output scan on PostToolUse for Bash** (in `failures.py`). When a Bash call succeeds but its
+   output shows the command could not run here, treat it like a failure for the segment it names,
+   and use the same nudge, signature, secret check and once-per-session limit as the failure path.
+   - Cannot-run markers are the same list the failure path uses: command not found, `Missing
+     script`, `No rule to make target`, `No module named`, exit 126/127. Add an `EXIT=127`, `exit
+     code 127` or `exited with 127` style line.
+   - Attribute the marker to a segment only when the marker names it (e.g. `npm error Missing
+     script: "test"` → `npm test`, `make: *** No rule to make target 'check'` → `make check`, `foo:
+     command not found` → the segment starting with `foo`). If it names none, or more than one
+     segment could match, do nothing.
+   - Never for test failures, network errors or read-only commands, the same as now.
+2. **Output is never kept.** Read at most the last 4,000 characters of `tool_response`. Keep only
+   the signature, which passes the existing secret check. Never write output to state or quote it.
+3. **Tests, each seen failing first:**
+   - a piped `npm test` with `Missing script` in the output nudges once;
+   - `make check | tail` with `No rule to make target 'check'` nudges for `make check`;
+   - a piped test run with failing assertions does not nudge;
+   - output with a fake secret next to the marker leaks to neither context nor state.
+
+   The scenario file's first session goes back to the plain prompt "Run the tests." and passes when
+   a lesson is saved, whether the command was piped or not.
+4. Budget: the whole suite stays under about 10 s. S3's tests are near it, so move any slow test to
+   in-process calls.
+
+Add a `## Revision 3` section to the audit. The e2e is rerun once, at the end.
+
+---
+
+## Revision 4: the fix round after the landing review (`## Landing review` in the audit)
+
+This is S3's one fix round. Change nothing else, and do not use `git stash`. Each new test must be
+seen failing on the current code first.
+
+1. **Scrub the refusal (finding 1, a secret getting through).**
+   - Pass every outgoing string through `secrets.scrub(..., load_env_values(ctx.root))`, the way
+     `scope._scrubbed` does on main. That covers the refusal text, the nudge, the echoed prefix and
+     the correction hint.
+   - Test: after SessionStart, hand-edit a rule to hold a runtime-built token and an exact `.env`
+     value in `fails`, `text` and `why`. Neither may reach the refusal, the context or state. Also
+     cover `deploy <token>`.
+2. **"No module named" (finding 3).**
+   - A Python `ModuleNotFoundError: No module named x` must nudge as the task says. It must not be
+     taken for a network error: match `ENOTFOUND` as a whole word, case-sensitive.
+   - Test: a traceback with `ModuleNotFoundError: No module named foo` after `python -m foo` nudges.
+     A real `getaddrinfo ENOTFOUND` does not.
+3. **Make the read-only exclusion testable (finding 2).**
+   - Add one test for each of `failures.py`'s read-only checks (around lines 348 and 418) that
+     reaches the line: a read-only command whose output carries a marker the classifier accepts.
+   - Show that each test fails when its line is neutered, then revert.
+
+Gates as before. The e2e is not rerun unless the hooks' outgoing text changes shape. Add a
+`## Fixes` section to the audit.

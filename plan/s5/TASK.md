@@ -262,3 +262,79 @@ session start.
     4. the chat nudge (item 6).
 
     Never cut items 1, 2, 9 or 13.
+
+---
+
+## Correction while in flight: e2e cleanup must be targeted (three lanes run at once)
+
+S1's e2e helper (`tests/e2e/test_s1_remember.py`) cleans up by deleting every folder that appeared
+during its run. With three lanes running e2e at the same time, that can delete another lane's
+transcript or data folder. In your scenario file:
+- Use a sample folder unique to your lane: `~/say-once-e2e-<slice>-<pid>`.
+- Delete only the transcript folder whose name is that sample path with every `/` and `.`
+  turned into `-` (Claude Code's project-folder naming; check the name on disk before deleting).
+- Delete only the data subfolder for that sample's project hash under the plugin's data dir. Never
+  delete the plugin's data dir itself, or any folder you cannot tie to your own sample path.
+- Do not use or change S1's helper. If you share code with it, copy it into your file.
+
+---
+
+## Correction while in flight: no `git stash`
+
+All worktrees share one stash, so two lanes stashing at once swap each other's files (it happened
+between S2 and S5). Never use `git stash` in this lane. To measure or test without your change,
+copy files to the scratchpad, or make a temporary commit on your own branch and reset it.
+
+---
+
+## Revision 3: a branch condition written as text (from the executor's e2e)
+
+In the e2e, haiku saved "until the redesign branch is merged" with `--until-text` instead of
+`--until-branch`, so the rule could never end. The skill wording is S6's (it owns SKILL.md). This
+slice makes `expire.py` robust to it, whatever wording the model picks.
+
+1. When a rule's `until.text` names a branch that exists locally (patterns: "the <name> branch is
+   merged", "<name> is merged", "<name> (branch) lands", "<name> gets merged", "merge of <name>"),
+   treat it exactly as `until.branch` with that name. Arm it the same way, at the first session
+   start that sees it, with the tip recorded then. Never rewrite the rule file to do this: the
+   reading happens in `applies()` and the handlers. Arming state goes where `--until-branch`
+   arming already goes.
+2. If no such branch exists, it stays a text condition, as today.
+3. Tests, each seen failing first:
+   - text "the redesign branch is merged" with branch `redesign` merged ends the rule;
+   - with `redesign` unmerged, the rule stays;
+   - with no `redesign` branch, the rule stays a text condition;
+   - "the payments feature is merged" with no branch named that way does not match.
+4. Rerun the e2e once at the end; it now passes whichever flag haiku picks. Record the outcome.
+   Add a `## Revision 3` section to the audit.
+
+Do not use `git stash`.
+
+---
+
+## Revision 4: the condition left in the rule's own text (from the revision 3 e2e)
+
+haiku saved "Leave web/index.html alone until the redesign branch is merged" with no `until` at
+all. Two small additions, both in `expire.py`. Do not use `git stash`.
+
+1. **Read the text when no `until` was saved.** If a rule has `until` null and its own text holds
+   "until <phrasing>", where the phrasing is one revision 3 accepts and names an existing local
+   branch, judge it exactly as revision 3 judges `until.text`. Nothing else is read from rule text:
+   no dates, no other conditions.
+2. **Nudge at save time.** `on_PostToolUse` for a Bash `say-once add`. Take the new id from the
+   `saved <id>` line of `tool_response`, and return early, with no store I/O, otherwise. If that
+   rule has `until` null and its text holds "until", "once" or "after" followed by a condition,
+   add one context line:
+   - "say-once: rule <id> says it ends '<condition>' but has no end condition saved;
+     re-add it with `--supersedes <id>` and `--until-branch <name>`, `--until-date YYYY-MM-DD` or
+     `--until-text "<condition>"`."
+   - Scrub the line, and never quote `tool_response`.
+3. **Tests, each seen failing first:**
+   - item 1 with a merged branch ends the rule;
+   - an unmerged branch keeps it;
+   - a rule without "until" in its text is untouched;
+   - the item 2 nudge fires for "until the redesign branch is merged" with no `until`, and not when
+     `until` is set.
+4. Rerun the e2e once at the end. Record the outcome, and add a `## Revision 4` section to the audit.
+
+This is the last round before the landing review.

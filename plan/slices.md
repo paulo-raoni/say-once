@@ -142,7 +142,8 @@ budget with no duplicate.
 **Carried from the S1 review, into S6's TASK.md when it is written:** the strong cues "in this
 project", "let's keep" and "leave … alone" fire on ordinary questions and cost a Stop turn: tune
 them against real prompts (review finding 5; S6 may edit `remember.py`'s cue lists, called out in
-its task). Entropy redacts commit hashes and long ids in rule text: revisit (finding 9).
+its task). Entropy redacts commit hashes and long ids in rule text (finding 9): loosening that
+weakens the guard, so it is parked in `plan/waiting-for-paulo.md`, not in S6.
 
 ### S7: all six end to end
 
@@ -171,3 +172,26 @@ Candidates: retire rules that never matter (never shown in N sessions); back a r
 - 2026-12-04, S1 module order: `expire` runs right after `guard` (added to S1 revision 5 as item 9,
   not a review fix), so a rule that just ended is not recalled or shown in the same answer. Reason:
   otherwise S5 would have to edit S1's dispatcher from its own lane.
+- **S3 output scan brought in before review (revision 3).** The executor's live runs showed that
+  Claude pipes test commands, so the shell exits 0 and job 4's failure path never fires. I had put
+  output scanning out of scope (revision 2 item 12); job 4 is scored on it, so it is in S3 now,
+  keeping only a signature from output and never the output itself. Reversible: drop revision 3.
+- **S5: a branch condition written as text counts as a branch condition (revision 3).** haiku saved
+  "until the redesign branch is merged" with `--until-text`, so the rule could never end. `expire.py`
+  now reads a text condition naming an existing local branch as `--until-branch`; the skill line
+  that asks for `--until-branch` goes to S6, which owns SKILL.md, so no two lanes edit one file.
+- **S5's disarm rule read by intent, not word for word.** Revision 2 item 1, read literally, would
+  disarm every merged-but-kept branch so no merge could end a rule. The executor implemented the
+  intent (a tip already in the default branch when the rule was said is not evidence) and reported
+  it; the landing review judges it.
+- **S5 revision 4: an end condition left in the rule's own text.** In the revision 3 rerun haiku
+  saved no `until` and kept "until the redesign branch is merged" in the text only. `expire.py` now
+  reads that branch phrasing from the text when no `until` is saved (nothing else is read from
+  text), and nudges after a save whose text says "until/once/after …" with no end condition.
+  Reversible: drop revision 4.
+- **Landing order is dispatch order.** "In order" is read as the order the slices went out (S2, S3,
+  S5, S6, then S4, which was scheduled after S5 from the start), not their numbers: holding S5 and
+  S6 behind S4 would cost hours for nothing, since every lane touches different files. S5 still
+  waits for S3. A lane that is reviewed and only waiting to merge no longer counts toward the
+  three-lane limit, so S4 starts while S5 waits.
+
