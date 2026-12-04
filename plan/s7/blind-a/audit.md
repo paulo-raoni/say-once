@@ -284,3 +284,98 @@ Model: Sonnet 5.5 (`claude-sonnet-5-5`). Branch rebased onto main 1e646cf (one w
   scope's refuse-once); both were fixed before the run above.
 - **Gates.** Fast suite 393 OK; no-git OK (25 skipped); run-py39 OK (27 skipped); plugin validate
   passes; `./check` only the README FAIL, secrets PASS; no secret shapes in the diff.
+
+## Landing review, fix round
+
+Reviewer model: Opus 5.5 (`claude-opus-5-5`). I did not write this lane. I read Revision 3, the
+"Fix round" section and the diff from my last review to aae43ac, and I reran my own probes.
+
+**Verdict: land.** All five must-fix items are fixed, and my own probes show it. No regression
+against main. Every gate is green. The smaller items are listed under hardening below.
+
+### Findings
+
+1. **My must-fix probes, rerun on the branch.**
+   - Item 1, blocks the person struck: "nothing new in vendor/" and "never add files to
+     migrations/", each struck twice, now have check tool `Write`. Each refuses a Write of a new
+     file, a `cp` into the folder, an Edit of an untracked file already on disk, and a Write of the
+     tracked file.
+   - Item 2, a repository with no commits: "leave generated/ alone" gets 2 strikes, mode block,
+     and the next Edit is denied.
+   - Item 3, a gitignored `generated/`: 2 strikes, then block.
+   - Item 4, the `migrate:new` case: with a derived check (`Edit`) in block mode, an Edit of the new
+     untracked migration is allowed and an Edit of `001_init.sql` is denied.
+   - Item 5, "Use the generated client in api/, never hand-roll fetch": no check, 0 strikes, and
+     the third edit is allowed.
+2. **Cues, my original sets.**
+   - Ordinary prompts: 5 false strongs out of 37, down from 13 (main: 0). The five left are "Never
+     again will I use npm audit lol", "never got that output, what does it mean", "Never touched
+     that file, so it's not me", "Never once passed on my machine", "Always 500s on /users".
+   - Real rules: still 16 strong out of 22, so the failure-verb list lost none of them.
+   - Edge rules (17 new): every imperative stays strong, for example "Always run the linter before
+     you commit", "Never pass secrets in URLs" and "Never return null from a handler".
+   - Rules in the third person become weak, 12 of the 17. Examples: "always runs the linter before
+     you commit", "never passes secrets in URLs", "Never throws from a constructor", "Always returns
+     a Result, never throws", "never shows stack traces in prod".
+   - These are weak on main too (main has 1 strong rule in the whole set), so nothing is lost
+     against main. A weak cue still sends the nudge; it only does not arm the Stop backstop.
+     Hardening.
+3. **Derived checks, wording edges** (28 texts, 8 judged as misses):
+   - All 8 misses are rules that should get a check and now get none. A conditional word anywhere
+     in the text suppresses the check, even in a clause that does not soften the ban:
+     - "Never edit generated/ by hand; regenerate it after changing the schema";
+     - "Never edit migrations/ after they are applied";
+     - "... if they were already deployed";
+     - "Never edit vendor/; if it needs a fix, patch upstream";
+     - "Never edit proto/gen/, it is regenerated before each build";
+     - "Do not edit generated/ by hand, even if it looks wrong";
+     - "Never edit migrations/ by hand, always create a new one after the last".
+   - The passive "The generated files in api/gen must not be edited" also gets none.
+   - Every conditional that should get no check gets none: "unless you are the release manager",
+     "except through pnpm", "before a release", "after 5pm on Fridays", "without asking Ana".
+     Neither do the guidance rules.
+   - A miss falls back to main's behaviour: remind only, with a strike if Claude records one. So it
+     is safe. Hardening: look for the conditional only in the clause of the forbidding verb.
+4. **Do the tests prove the block?**
+   - `strike_twice` shows the rule with a Read and a Bash call before the probe.
+   - I printed the deny reasons in that setup: the Write and the `cp` are refused with "blocked by
+     rule ...". Without the show step, the first refusal is scope's "before this, the rule for ...".
+     So the tests do reach the block.
+   - They assert only `deny`, though. Hardening: also assert "blocked by rule".
+   - No test was weakened. The lines removed in the fix round are the switch from `cli` to the
+     in-process `fast`, and the expected tool changing from `Write` to `Edit`. The glob-only check
+     assertion became a full-dict equality, which is stronger. Test files outside `test_blind_a.py`
+     are unchanged against main.
+5. **Suite time, on clean archives** (`git archive`, no `__pycache__`), three runs each, alternated:
+   - base 1e646cf: 14.83, 15.12 and 15.09 s (363 tests);
+   - lane: 15.80, 15.65 and 15.89 s (393 tests).
+   - That is +0.77 s on average, under the 1.5 s budget.
+6. **Mutation (mine), a different line from the executor's `derived = True`.**
+   - Prediction, written first: drop the no-commit guard (`rev-parse --verify HEAD`) in
+     `_untracked`. Exactly `NewFiles.test_a_repository_with_no_commit_still_blocks_an_edit` fails;
+     every other test stays green.
+   - Result: exactly that one failure out of 393.
+   - Reverted with `git checkout -- solution/lib/say_once/enforce.py`; `git status --short` is
+     empty.
+7. **Gates.** All green:
+   - Suite: 393 OK.
+   - No-git run: OK, 25 skipped.
+   - `tests/run-py39`: OK, 27 skipped.
+   - `claude plugin validate solution`: passed with warnings.
+   - `./check`: only the README FAIL; secret scan PASS.
+   - Secret search over the added lines: only `gh_token()`, which builds a token at runtime.
+   - Merged tree with main 9adde98: `merge-tree` is clean, and the full suite passed on a throwaway
+     commit-tree worktree, which I then removed.
+   - `merge-tree` against `fix/blind-b` (791eab9): no conflicts.
+   - `merge-tree` against `fix/secrets-backstop`: no conflicts. That branch is at 9adde98, the same
+     commit as main, so the check adds nothing.
+
+### Hardening (not blocking)
+
+- `derive_check`: apply `_CONDITIONAL` only to the clause holding the forbidding verb. Cover the
+  passive "must not be edited".
+- Cues: decide whether rules in the third person ("never throws from a constructor") should arm
+  the backstop. Today they are weak, as on main.
+- The 5 remaining false strongs, and the broad broken-again cues ("every time", "has to stop"),
+  stand as in the first review.
+- `NewFiles` tests: assert the "blocked by rule" reason, not only `deny`.
