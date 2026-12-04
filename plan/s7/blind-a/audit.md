@@ -65,7 +65,7 @@ the first run, all in this file) and passes now. No existing test was edited or 
    `True`; exactly one test fails, `Derived.test_guidance_rules_get_none` on the subtest "never change
    the logger in packages/api"; every other test stays green. Result: exactly that one failure.
    Reverted; the tests are green again and the diff holds no `if True`.
-8. Full suite on the tree merged with main, throwaway detached worktree: see below.
+8. Full suite on the tree merged with main (main had not moved: merge was a no-op), throwaway detached worktree, removed after: 345 tests OK.
 9. Live reruns, Sonnet, throwaway projects under `$HOME`:
    - Finding 1 (M3.1 S1): the prompt "In packages/api only, never use console.log; always use the
      logger ..." saved one rule at once, `why` "not given", path scope kept; the reply turn
