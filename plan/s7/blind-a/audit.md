@@ -246,3 +246,41 @@ Every gate is green.
 - The `derive_check` false checks of question 3: conditional texts ("without", "unless asking")
   and "existing tests".
 - Bring the suite back within 1.5 s of main (in-process `derive_check` tests).
+
+## Fix round
+
+Model: Sonnet 5.5 (`claude-sonnet-5-5`). Branch rebased onto main 1e646cf (one writer, C-41).
+
+- **Untracked exemption (review 1).** `derive_check` returns `{"tool": "Edit", "glob"}`; only a check
+  with tool `Edit` exempts. `cmd_strike` already writes `tool: "Write"` (confirmed in code and by
+  test), so a person's strike covers new files again. A file is exempt only if `git ls-files
+  --others --exclude-standard -- <rel>` lists it and `HEAD` resolves; no git, no commit, ignored
+  file or a path that does not exist yet: not exempt. Tests: "nothing new in vendor/" and "never add
+  files to vendor/" each struck twice refuse a Write and a `cp` of a new file on disk; a strike on a
+  derived rule covers a new file; a no-commit repository still blocks an Edit and still counts
+  strikes; a gitignored `generated/` still collects 2 strikes; `migrate:new` still allowed. One
+  denial in a test could have been scope's refuse-once, so the tests show the rule with a Read first.
+- **"generated" (review 2).** Dropped from the keyword list. It derives only as "<the path> is
+  generated" with the path as subject. Also no check: "Never modify existing tests" (`existing` is
+  no longer a filler word), and any text with "without", "unless", "except", "before", "after" or
+  "if" (a "leave ... alone" rule keeps its check even with "until"). Added to the guidance test:
+  the review's api client text, the protoc text, "existing tests", "without a migration", "without
+  asking Ana".
+- **Bug reports (review 3).** `always`/`never` followed by fails, breaks, crashes, errors, hangs,
+  times out, returns, shows, works, worked, used, runs, finishes, loads, gives, helpful, throws,
+  freezes, stops, compiles or passes stays weak. The review's list of 13 and 16 prompts was not in
+  my reach, only the examples printed in it, so the 13 bug reports and 16 rules in the tests are my
+  own, built from those examples. Imperatives ("never return null", "never show secrets") stay strong.
+- **Suite time.** Measured against a clean archive of main (main's own checkout holds a stale
+  `__pycache__`, which makes it faster and unfair): main 16.3, 16.5, 16.9 s; lane 17.0, 18.1, 17.8 s.
+  The increase is about 1.0 s on average, under 1.5 s. The new tests run in 0.8 s (was 3.2 s):
+  `Fast.cli` calls `main.run_cli` in-process; one test class path per feature, no subprocess. `cmd_add`
+  imports `enforce` only for a rule with a path. The remaining cost is each process compiling the
+  larger source, since bytecode writing is off in the tests.
+- **Mutation, prediction first.** `derived = True` in `breaks`. Predicted: the three tests of
+  person-struck blocks fail (two subtests of the vendor test, the derived-then-struck test); no-commit
+  and gitignored tests stay green. Result: exactly those three failed; reverted (`git diff` shows
+  none of it). A first attempt survived (a sed on the wrong text, then tests that passed through
+  scope's refuse-once); both were fixed before the run above.
+- **Gates.** Fast suite 393 OK; no-git OK (25 skipped); run-py39 OK (27 skipped); plugin validate
+  passes; `./check` only the README FAIL, secrets PASS; no secret shapes in the diff.
