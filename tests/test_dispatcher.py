@@ -120,6 +120,26 @@ class EventShapes(DispatchCase):
         self.assertEqual(seen["sid"], "unknown")
 
 
+class ModuleOrder(DispatchCase):
+    def test_expire_runs_before_remember_recalls(self):
+        """Revision 5 item 9: a rule that has ended is marked before it is recalled."""
+        from say_once import guard, remember, store
+        st = store.Store(self.tmp, env_values=[])
+        ended = st.add({"text": "freeze the API until the launch", "said_by": "person",
+                        "until": {"date": "2020-01-01"}})
+        st.add({"text": "use make test", "said_by": "person"})
+
+        def on_SessionStart(payload, ctx):  # a stub of S5's expire module
+            st.update(ended["id"], {"status": "expired", "status_reason": "date passed"})
+        mods = {"guard": guard, "remember": remember,
+                "expire": fake(on_SessionStart=on_SessionStart)}
+        self.assertEqual(main.MODULES[:3], ("guard", "expire", "remember"))
+        _, out, _ = self.run_with(mods, "SessionStart", {"source": "startup"})
+        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("use make test", context)
+        self.assertNotIn("freeze the API", context)
+
+
 class FailOpen(DispatchCase):
     def test_attack11_dispatcher_exception(self):
         token = gh_token()

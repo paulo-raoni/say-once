@@ -15,7 +15,7 @@ import re
 import shlex
 import sys
 
-MODULES = ("guard", "remember", "scope", "failures", "enforce", "expire", "tidy")
+MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
           "PostToolUseFailure", "Stop")
 CONTEXT_MAX = 8000
