@@ -234,3 +234,46 @@ The worktree was removed afterwards; no branch was created.
   the full reason. Not proven live: that Claude Code shows that refusal to the model in a session;
   no run has made the model attempt the blocked write.
 - Cleanup: no `~/say-once-e2e-s4-*` sample, no transcript folder for it, no `claude -p` process.
+
+## Fixes
+
+Revision 3, the one fix round. Only `enforce.py` and `test_enforce.py` changed (commit "fix(enforce):
+judge redirects from say-once …"); the e2e was not rerun, as the revision says.
+
+1. **Redirects from a say-once segment (finding 1).** `breaks()` no longer skips the segment: the
+   CLI's own words are exempt (no prefix match, no writer operands), its redirect targets are judged
+   like any write. `say-once list > web/legacy/y`, the `>>` form and the
+   `"${CLAUDE_PLUGIN_ROOT}/bin/say-once"` form are denied; `say-once list > /tmp/x` passes.
+2. **Lifts however spelled (finding 2).**
+   - Each CLI argument is cut at its first `&`, `;`, `<`, `>`, `|`, `)` or backtick before the id is
+     read, so `<id>&` and `<id>>/dev/null` are seen.
+   - `lift_targets` returns `(verb, None)` when no literal id can be read: `unblock`, `forget` or
+     `supersede` whose first operand is not an id (`$I`, `xargs say-once unblock`), or an
+     `add --supersedes` whose value is not an id.
+   - Such a call is denied ("only the person can lift a block … names no rule id say-once can
+     read") for `unblock` always, and for the others when any rule is blocked, unless `unblock_ok`
+     is non-empty this turn.
+   - Judgement: `say-once unblock --why x <id>`, with an option before the id, is now also refused
+     without the person, since its first operand is not an id. Conservative; the slash command puts
+     the id first.
+3. **Missing tests (finding 4).** `test_pre_tool_use_never_counts` and
+   `test_secret_in_check_reaches_nothing` (a secret in a hand-edited check glob and check prefix,
+   on the deny and on the "maybe" context line). Both pass on the code as it was, so each was seen
+   failing under a mutation, predicted in writing first: counting inside PreToolUse failed exactly
+   the first; a raw `_scrubbed` failed exactly the second and the older attack test. Both
+   restored from a copy, checked with `cmp`.
+   The two behaviour tests (`test_redirect_from_a_say_once_segment_is_judged`,
+   `test_lift_spellings_need_the_person`) failed on the code before the fix, as asked.
+
+Not changed: finding 3 is this section; findings 7 and 8 and the hardening list are outside S4;
+`test_cli_calls_by_basename` keeps `supersede <id> --text y` (harmless, the revision says change
+nothing else).
+
+Gates after the fix:
+- Branch: 203 tests OK in 8.4 s; no-git 203 OK, 1 skipped; `tests/run-py39` 203 OK, 3 skipped;
+  `ast.parse(feature_version=(3, 9))` on `enforce.py` and `test_enforce.py` OK.
+- Merged with main (95473f8, S3, S5, S6 in), in a throwaway detached worktree, removed after:
+  305 OK in 12.4 s (over the 10 s ceiling, as the review found for main alone); no-git 305 OK,
+  20 skipped.
+- `claude plugin validate solution`: passed with warnings. `./check`: only the README FAIL;
+  "no secrets: 90 files looked at". Secret search over the added lines: zero hits.
