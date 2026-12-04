@@ -1,5 +1,6 @@
 """S3: learn from what went wrong. Signature, classifier, nudge, refusal, attack."""
 
+import datetime
 import glob
 import json
 import os
@@ -9,21 +10,28 @@ import unittest
 from support import UUID, ProjectCase, gh_token
 
 from say_once import failures
+from say_once import main
+from say_once import store as store_mod
 from say_once.failures import looks_unusable, matches, segments, signature
 
 NOT_FOUND = "Exit code 127\nsh: 1: jest: not found"
 
 
 def context(result):
+    if isinstance(result, dict) or result is None:
+        return (result or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
     if not result.stdout.strip():
         return ""
     return json.loads(result.stdout)["hookSpecificOutput"].get("additionalContext", "")
 
 
 def denial(result):
-    if not result.stdout.strip():
+    if isinstance(result, dict) or result is None:
+        out = (result or {}).get("hookSpecificOutput", {})
+    elif not result.stdout.strip():
         return ""
-    out = json.loads(result.stdout)["hookSpecificOutput"]
+    else:
+        out = json.loads(result.stdout)["hookSpecificOutput"]
     if out.get("permissionDecision") != "deny":
         return ""
     return out["permissionDecisionReason"]
@@ -49,6 +57,9 @@ class Signature(unittest.TestCase):
             "pytest 2>&1": "pytest",
             "go test ./...": "go test",
             "cd web\nnpm test": "npm test",
+            "timeout 120 npm test 2>&1 | tail -20": "npm test",
+            "timeout -s KILL 5m nice -n 5 time npm test": "npm test",
+            "nohup make test": "make test",
         }
         for command, want in cases.items():
             self.assertEqual(signature(command), want, command)
@@ -80,6 +91,7 @@ class Matcher(unittest.TestCase):
     def test_word_prefix(self):
         self.assertTrue(matches("npm test", ["npm", "test"]))
         self.assertTrue(matches("npm test", ["FOO=1", "npm", "test", "--", "--watch"]))
+        self.assertTrue(matches("npm test", ["timeout", "120", "npm", "test"]))
         self.assertFalse(matches("npm test", ["npm", "testing"]))
         self.assertFalse(matches("npm test", ["npm", "tes"]))
         self.assertFalse(matches("npm test", ["make", "test"]))
@@ -128,93 +140,183 @@ class Classifier(unittest.TestCase):
         self.assertFalse(failures.is_correction(None))
 
 
-class FailureHook(ProjectCase):
-    def fail(self, command, error=NOT_FOUND, **extra):
+class HookCase(ProjectCase):
+    """Calls failures' handlers in-process (the suite's time budget) through main.build_output;
+    a few tests still go through bin/say-once for the real contract."""
+
+    def ctx(self, session_id=UUID):
+        now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+        return main.Ctx(self.proj, os.path.join(self.data, "inproc"), session_id, now)
+
+    def run_hook(self, event, payload, session_id=UUID):
+        answer = getattr(failures, "on_" + event)(payload, self.ctx(session_id))
+        return main.build_output(event, [answer])
+
+    def lesson(self, text, *fails):
+        rule = store_mod.Store(self.proj).add({
+            "text": text, "why": "the npm script is broken", "said_by": "person",
+            "said_by_name": "", "source": {"session_id": UUID, "quote": "use make test"},
+            "scope": {"paths": [], "commands": [], "keywords": []}, "fails": list(fails),
+            "until": None, "anchors": [], "supersedes": []})
+        return rule["id"]
+
+    def failed(self, command, error=NOT_FOUND, **extra):
         payload = {"tool_name": "Bash", "tool_input": {"command": command}, "error": error,
                    "is_interrupt": False}
         payload.update(extra)
-        return self.hook("PostToolUseFailure", payload)
+        return self.run_hook("PostToolUseFailure", payload)
 
+    def ran(self, command, stdout="", stderr="", **extra):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command},
+                   "tool_response": {"stdout": stdout, "stderr": stderr, "interrupted": False}}
+        payload.update(extra)
+        return self.run_hook("PostToolUse", payload)
+
+    def pre(self, command, session_id=UUID):
+        return self.run_hook("PreToolUse", {"tool_name": "Bash",
+                                            "tool_input": {"command": command}}, session_id)
+
+
+class FailureHook(HookCase):
     def test_nudge_once_per_signature(self):
-        r = self.fail("npm test")
+        r = self.hook("PostToolUseFailure", {"tool_name": "Bash", "is_interrupt": False,
+                                             "tool_input": {"command": "npm test"},
+                                             "error": NOT_FOUND})
         self.assertEqual(r.returncode, 0, r.stderr)
         ctx = context(r)
         self.assertIn("`npm test` failed here", ctx)
         self.assertIn('--fails "npm test"', ctx)
         self.assertIn("npm test does not work here", ctx)
-        self.assertEqual(context(self.fail("npm test -- --watch")), "")
-        self.assertIn("`npm run build` failed here", context(self.fail("npm run build")))
+        self.assertIn("`npm test` failed here", context(self.failed("npm test")))
+        self.assertEqual(context(self.failed("npm test -- --watch")), "")
+        self.assertIn("`npm run build` failed here", context(self.failed("npm run build")))
 
     def test_ordinary_failures_give_nothing(self):
-        self.assertEqual(self.fail("npm test", "Exit code 1\n1 failed").stdout, "")
-        self.assertEqual(self.fail("grep -r nothing .", "Exit code 1").stdout, "")
-        self.assertEqual(self.fail("npm install", "Exit code 1\nETIMEDOUT").stdout, "")
+        self.assertIsNone(self.failed("npm test", "Exit code 1\n1 failed"))
+        self.assertIsNone(self.failed("grep -r nothing .", "Exit code 1"))
+        self.assertIsNone(self.failed("npm install", "Exit code 1\nETIMEDOUT"))
 
     def test_interrupt_and_other_tools_give_nothing(self):
-        self.assertEqual(self.fail("npm test", is_interrupt=True).stdout, "")
-        r = self.hook("PostToolUseFailure", {"tool_name": "Edit", "tool_input": {},
-                                             "error": NOT_FOUND})
-        self.assertEqual(r.stdout, "")
-        r = self.hook("PostToolUseFailure", {"tool_name": "Bash", "tool_input": "npm test",
-                                             "error": NOT_FOUND})
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assertIsNone(self.failed("npm test", is_interrupt=True))
+        self.assertIsNone(self.run_hook("PostToolUseFailure", {
+            "tool_name": "Edit", "tool_input": {}, "error": NOT_FOUND}))
+        self.assertIsNone(self.run_hook("PostToolUseFailure", {
+            "tool_name": "Bash", "tool_input": "npm test", "error": NOT_FOUND}))
 
     def test_failure_covered_by_a_lesson_gives_nothing(self):
-        self.add("Use make test; npm test does not work here", "--fails", "npm test")
-        self.assertEqual(self.fail("cd web && npm test").stdout, "")
+        self.lesson("Use make test; npm test does not work here", "npm test")
+        self.assertIsNone(self.failed("cd web && npm test"))
 
     def test_correction_hint_only_after_a_failure(self):
         prompt = {"prompt": "no, we use make test"}
-        self.assertNotIn("--fails", context(self.hook("UserPromptSubmit", prompt)))
-        self.fail("npm test")
+        self.assertIsNone(self.run_hook("UserPromptSubmit", prompt))
+        self.failed("npm test")
         self.assertIn('--fails "<the command that failed>"',
-                      context(self.hook("UserPromptSubmit", prompt)))
+                      context(self.run_hook("UserPromptSubmit", prompt)))
 
 
-class Refusal(ProjectCase):
-    def pre(self, command, **env):
-        return self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}},
-                         **env)
+NPM_MISSING = ('npm error Missing script: "test"\nnpm error\nnpm error To see a list of '
+               "scripts, run:\nnpm error   npm run\n")
+NPM_JEST = ("\n> sample-app@1.0.0 test\n> jest --config does-not-exist.js\n\n"
+            "sh: 1: jest: not found\n")
+MAKE_NO_RULE = "make: *** No rule to make target 'check'.  Stop.\n"
 
+
+class PipedFailure(HookCase):
+    """Revision 3: a pipe hides the exit code; the output still shows the command cannot run."""
+
+    def test_piped_missing_script_nudges_once(self):
+        ctx = context(self.ran("npm test 2>&1 | tail -20", NPM_MISSING))
+        self.assertIn("`npm test` failed here", ctx)
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -20", NPM_MISSING))
+        self.assertIsNone(self.failed("npm test"))
+
+    def test_piped_make_target(self):
+        ctx = context(self.ran("make check 2>&1 | tail", MAKE_NO_RULE))
+        self.assertIn("`make check` failed here", ctx)
+
+    def test_echo_exit_and_lifecycle_banner(self):
+        out = NPM_JEST + "EXIT=127\n"
+        ctx = context(self.ran('npm test 2>&1; echo "EXIT=$?"', out))
+        self.assertIn("`npm test` failed here", ctx)
+        ctx = context(self.ran("timeout 120 npm run build 2>&1 | tail -20",
+                               NPM_JEST.replace(" test\n", " build\n")))
+        self.assertIn("`npm run build` failed here", ctx)
+        ctx = context(self.ran("jest --ci | tail", "", "bash: line 1: jest: command not found"))
+        self.assertIn("`jest` failed here", ctx)
+        self.assertTrue(failures.output_says_unusable("done\nexited with 127\n"))
+        self.assertTrue(failures.output_says_unusable("exit code 127"))
+
+    def test_ordinary_output_gives_nothing(self):
+        tests_red = ("FAIL api/test_app.py\nAssertionError: 1 != 2\nFAILED (failures=1)\n"
+                     "EXIT=1\n")
+        self.assertIsNone(self.ran("make test 2>&1 | tail -40", tests_red))
+        self.assertIsNone(self.ran("python3 -m unittest 2>&1 | tail",
+                                   "ModuleNotFoundError: No module named 'requests'\nEXIT=1"))
+        self.assertIsNone(self.ran("npm install | tail", "npm error code ETIMEDOUT\n"
+                                   "npm error Missing script: \"install\""))
+        self.assertIsNone(self.ran("grep -r foo . | head", "foo: command not found"))
+        self.assertIsNone(self.ran("npm test | tail", "all 12 tests passed\n"))
+
+    def test_marker_must_name_exactly_one_segment(self):
+        self.assertIsNone(self.ran("npm run lint | tail; npm run lint -- --fix | tail",
+                                   'npm error Missing script: "lint"'))
+        self.assertIsNone(self.ran("make test | tail", MAKE_NO_RULE))
+        self.assertIsNone(self.ran("./run.sh | tail", "jest: command not found"))
+        self.assertIsNone(self.ran("npm test | tail", "EXIT=127\n"))
+
+    def test_covered_or_interrupted_gives_nothing(self):
+        self.assertIsNone(self.ran("npm test | tail", NPM_MISSING,
+                                   tool_response={"stdout": NPM_MISSING, "interrupted": True}))
+        self.assertIsNone(self.ran("npm test | tail", tool_response=NPM_MISSING + "x" * 5000))
+        self.lesson("Use make test; npm test does not work here", "npm test")
+        self.assertIsNone(self.ran("npm test | tail", NPM_MISSING))
+
+    def test_output_beyond_the_last_4000_characters_is_not_read(self):
+        self.assertIsNone(self.ran("npm test | tail", NPM_MISSING + "." * 4000))
+        self.assertIn("failed here", context(self.ran("npm test | tail",
+                                                      "." * 9000 + NPM_MISSING)))
+
+
+class Refusal(HookCase):
     def test_refused_once_with_the_lesson(self):
-        rule_id = self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        rule_id = self.lesson("Use make test; npm test does not work here", "npm test")
         self.assertEqual(denial(self.pre("npm testing")), "")
         self.assertEqual(denial(self.pre("make test")), "")
         self.assertEqual(denial(self.pre('git commit -m "fix; npm test"')), "")
-        r = self.pre("cd web && FOO=1 npm test -- --watch")
+        r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
+            "command": "cd web && FOO=1 npm test -- --watch"}})
         self.assertEqual(r.returncode, 0, r.stderr)
         reason = denial(r)
         self.assertIn("`npm test` does not work in this project: Use make test; npm test does "
                       "not work here (why: the npm script is broken; the person, ", reason)
         self.assertIn("id %s)" % rule_id, reason)
         self.assertIn("say-once forget %s" % rule_id, reason)
-        self.assertEqual(denial(self.pre("npm test")), "")
+        self.assertEqual(denial(self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
+            "command": "npm test"}})), "")
 
     def test_one_word_lesson(self):
-        self.add("Use make test; bare make does nothing here", "--fails", "make")
+        self.lesson("Use make test; bare make does nothing here", "make")
         self.assertEqual(denial(self.pre("make test")), "")
         self.assertIn("`make` does not work", denial(self.pre("make")))
 
     def test_say_once_never_refused(self):
-        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.lesson("Use make test; npm test does not work here", "npm test")
         r = self.pre('say-once add --text "npm test fails" --by claude --quote q; npm test')
         self.assertEqual(denial(r), "")
 
     def test_no_data_dir_never_denies(self):
-        self.add("Use make test; npm test does not work here", "--fails", "npm test")
-        from say_once.main import Ctx
-        ctx = Ctx(self.proj, None, UUID, None)
+        self.lesson("Use make test; npm test does not work here", "npm test")
+        ctx = main.Ctx(self.proj, None, UUID, None)
         payload = {"tool_name": "Bash", "tool_input": {"command": "npm test"}}
         self.assertIsNone(failures.on_PreToolUse(payload, ctx))
         self.assertIsNone(failures.on_PreToolUse(payload, ctx))
 
     def test_refused_again_in_another_session(self):
-        self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.lesson("Use make test; npm test does not work here", "npm test")
         self.assertNotEqual(denial(self.pre("npm test")), "")
-        other = dict(session_id="123e4567-e89b-42d3-a456-000000000001")
-        r = self.hook("PreToolUse", dict(tool_name="Bash", tool_input={"command": "npm test"},
-                                         **other))
-        self.assertNotEqual(denial(r), "")
+        other = "123e4567-e89b-42d3-a456-000000000001"
+        self.assertNotEqual(denial(self.pre("npm test", other)), "")
 
 
 class Attack(ProjectCase):
@@ -254,6 +356,32 @@ class Attack(ProjectCase):
         self.assertEqual(sorted(data), ["failed", "fails_refused"])
         for item in data["fails_refused"]:
             self.assertRegex(item, refusal_state)
+
+    def test_piped_output_secrets_go_nowhere(self):
+        token = gh_token()
+        env_value = "Plumvalue" + "qqq"
+        self.write(".env", "API_TOKEN=%s\n" % env_value)
+        outputs = []
+        for command, out in (
+                ("npm test 2>&1 | tail", 'npm error Missing script: "test" %s %s'
+                 % (token, env_value)),
+                ("deploy %s | tail" % token, "deploy: command not found %s" % token),
+                ("%s | tail" % env_value, "%s: command not found" % env_value)):
+            r = self.hook("PostToolUse", {
+                "tool_name": "Bash", "tool_input": {"command": command},
+                "tool_response": {"stdout": out, "stderr": "API_TOKEN=" + env_value}})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            outputs.append(r)
+        self.assertIn("`npm test` failed here", context(outputs[0]))
+        self.assertEqual((outputs[1].stdout, outputs[2].stdout), ("", ""))
+        for needle in (token, env_value):
+            self.assertNowhere(needle, *outputs)
+        for path in glob.glob(os.path.join(self.data, "*", "session-*.json")):
+            with open(path) as f:
+                data = json.load(f)
+            self.assertEqual(sorted(data), ["failed"])
+            for item in data["failed"]:
+                self.assertRegex(item, r"^[0-9a-f]{16}$")
 
 
 if __name__ == "__main__":

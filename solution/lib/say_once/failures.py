@@ -37,6 +37,8 @@ _SOURCE_EXT = re.compile(r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|rb|sh|go|rs|java|kt|php
                          r"toml|cfg|ini|txt|md)$")
 _MAX_WORDS = 4
 _ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
+_WRAPPER_FLAGS_WITH_VALUE = ("-s", "--signal", "-k", "--kill-after", "-n", "--adjustment")
+_DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 
 # Read-only commands (S2's list) and probes: a failure here is an answer, not a broken workflow.
 _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
@@ -118,17 +120,26 @@ def segments(command):
 
 
 def _strip_env(words):
-    """Drop leading NAME=value words and `env [flags] NAME=value ...`."""
+    """Drop leading NAME=value words, `env [flags] NAME=value ...` and wrappers such as
+    `timeout 120`, `time`, `nice -n 5`, `nohup` and `exec`."""
     words = list(words)
     while words:
         if _ASSIGNMENT.match(words[0]):
             words.pop(0)
-        elif words[0] == "env":
-            words.pop(0)
-            while words and words[0].startswith("-"):
+        elif words[0] in ("env", "timeout", "nice"):
+            wrapper = words.pop(0)
+            while words and words[0].startswith("-") and len(words[0]) > 1:
                 flag = words.pop(0)
-                if flag in _ENV_FLAGS_WITH_VALUE and words:
+                takes_value = (_ENV_FLAGS_WITH_VALUE if wrapper == "env"
+                               else _WRAPPER_FLAGS_WITH_VALUE)
+                if flag in takes_value and words:
                     words.pop(0)
+            if wrapper == "timeout" and words and _DURATION.match(words[0]):
+                words.pop(0)
+        elif words[0] in ("time", "nohup", "exec") and len(words) > 1:
+            words.pop(0)
+            while words and words[0] in ("-p", "-a", "-c", "-l"):
+                words.pop(0)
         else:
             break
     return words
@@ -199,21 +210,26 @@ def _first_segment(segs):
     return None
 
 
-def signature(command, env_values=()):
-    """The failed command's signature, or None. None too when scrubbing changed anything."""
-    segs = segments(command)
-    if not segs:
-        return None
-    words = _first_segment(segs)
-    if not words:
+def segment_signature(words, env_values=()):
+    """One segment's signature, or None. None too when scrubbing changed anything."""
+    words = _strip_env(words or [])
+    if not words or os.path.basename(words[0]) == "say-once":
         return None
     sig = " ".join(signature_words(words))
-    if not sig or os.path.basename(words[0]) == "say-once":
+    if not sig:
         return None
     clean, hits = secrets.scrub(sig, env_values=env_values)
     if hits or clean != sig:
         return None
     return sig
+
+
+def signature(command, env_values=()):
+    """The failed command's signature, or None. None too when scrubbing changed anything."""
+    segs = segments(command)
+    if not segs:
+        return None
+    return segment_signature(_first_segment(segs), env_values)
 
 
 def matches(prefix, words):
@@ -256,6 +272,82 @@ def looks_unusable(error):
     if _NETWORK.search(head):
         return False
     return bool(_UNUSABLE.search(head))
+
+
+_OUT_EXIT = re.compile(r"(?:\bexit(?:ed)?(?:[ _](?:code|status))?(?:\s+with)?\s*[=:]?\s*)"
+                       r"(12[67])\b", re.I)
+_NAMES = (
+    ("script", re.compile(r"missing script:?\s*[\"'`\u201c]?([\w:.@/-]+)", re.I)),
+    ("target", re.compile(r"no rule to make target [`'\"\u2018]([^`'\"\u2019\s]+)", re.I)),
+    ("module", re.compile(r"no module named ['\"]?([\w.]+)", re.I)),
+    ("command", re.compile(r"(?:^|\n)(?:[\w./-]+: (?:line )?\d+: )?([\w./+-]+): "
+                           r"(?:command )?not found\b")),
+    ("command", re.compile(r"command not found: ([\w./+-]+)")),
+)
+# npm/yarn/pnpm lifecycle banner: "> name@1.0.0 test" then "> jest --config ...".
+_BANNER = re.compile(r"(?:^|\n)> (?:\S+@\S+ )?([\w:.-]+)\n> ([\w./+-]+)")
+_NPM_LIKE = ("npm", "yarn", "pnpm", "bun")
+_OUTPUT_SCAN = 4000
+
+
+def output_text(response):
+    """The last 4,000 characters of a Bash tool_response, in memory only."""
+    if isinstance(response, str):
+        text = response
+    elif isinstance(response, dict):
+        text = "\n".join(v for v in (response.get("stdout"), response.get("stderr"))
+                         if isinstance(v, str))
+    else:
+        text = ""
+    return text[-_OUTPUT_SCAN:]
+
+
+def output_says_unusable(text):
+    if not isinstance(text, str) or not text or _NETWORK.search(text):
+        return False
+    return bool(_OUT_EXIT.search(text) or _UNUSABLE.search(text))
+
+
+def _names(text):
+    """(kind, name) pairs the cannot-run markers in `text` name."""
+    out = []
+    for kind, pattern in _NAMES:
+        out += [(kind, m.group(1)) for m in pattern.finditer(text)]
+    for script, first in _BANNER.findall(text):
+        if any(kind == "command" and name == first for kind, name in out):
+            out.append(("script", script))
+    return out
+
+
+def _names_segment(kind, name, words):
+    words = _strip_env(words)
+    if not words:
+        return False
+    first = os.path.basename(words[0])
+    sig = signature_words(words)
+    if kind == "command":
+        return first == name or words[0] == name
+    if kind == "script":
+        return first in _NPM_LIKE and name in sig[1:]
+    if kind == "target":
+        return first in ("make", "gmake") and name in words[1:]
+    if kind == "module":
+        return len(sig) == 3 and sig[1] == "-m" and sig[2] == name.split(".")[0]
+    return False
+
+
+def attribute(command, text):
+    """The one segment a cannot-run marker in `text` names, or None (none, or ambiguous)."""
+    if not output_says_unusable(text):
+        return None
+    segs = segments(command)
+    if not segs:
+        return None
+    names = _names(text)
+    hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
+    if len(hits) != 1 or is_read_only(hits[0]):
+        return None
+    return hits[0]
 
 
 def sig_hash(sig):
@@ -327,18 +419,39 @@ def on_PostToolUseFailure(payload, ctx):
             return None
         if not looks_unusable(payload.get("error")):
             return None
-        sig = signature(command, env_values=secrets.load_env_values(ctx.root))
-        if sig is None:
+        return _nudge(segment_signature(first, secrets.load_env_values(ctx.root)), ctx)
+    except Exception:
+        return None
+
+
+def _nudge(sig, ctx):
+    """The nudge for a signature that cannot run here: once per session, unless covered."""
+    if sig is None:
+        return None
+    sig_words = sig.split()
+    for rule in _lessons(ctx):
+        if any(matches(p, sig_words) for p in rule["fails"]):
             return None
-        sig_words = sig.split()
-        for rule in _lessons(ctx):
-            if any(matches(p, sig_words) for p in rule["fails"]):
-                return None
-        digest = sig_hash(sig)
-        if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
+    digest = sig_hash(sig)
+    if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
+        return None
+    state.add_item(ctx, FAILED, digest)
+    return {"context": NUDGE % (sig, sig, sig)}
+
+
+def on_PostToolUse(payload, ctx):
+    """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker."""
+    try:
+        command = _command(payload)
+        if command is None:
             return None
-        state.add_item(ctx, FAILED, digest)
-        return {"context": NUDGE % (sig, sig, sig)}
+        response = payload.get("tool_response")
+        if isinstance(response, dict) and response.get("interrupted") is True:
+            return None
+        words = attribute(command, output_text(response))
+        if words is None:
+            return None
+        return _nudge(segment_signature(words, secrets.load_env_values(ctx.root)), ctx)
     except Exception:
         return None
 

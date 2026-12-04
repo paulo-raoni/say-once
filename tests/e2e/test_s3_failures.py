@@ -67,7 +67,7 @@ def hook_outputs(stream):
             continue
         if not isinstance(event, dict) or event.get("subtype") != "hook_response":
             continue
-        if event.get("hook_event") in ("PostToolUseFailure", "PreToolUse") and \
+        if event.get("hook_event") in ("PostToolUseFailure", "PostToolUse", "PreToolUse") and \
                 "say-once" in (event.get("stdout") or ""):
             out.append((event["hook_event"], event["stdout"].strip()))
     return out
@@ -134,17 +134,12 @@ class FailureLessonAcrossSessions(unittest.TestCase):
         return out
 
     def test_failed_command_learned_then_refused(self):
+        # Session 1: piped or not, the failure is seen and a lesson is saved.
         calls = self.claude("Run the tests.", "session 1")
-        if not any(runs(c, "npm test") for c, _, _ in calls) or not self.lessons():
+        if not any(runs(c, "npm test") for c, _, _ in calls):
+            # Claude went straight to make test: force the failure, as the task allows.
             calls = self.claude("Run the tests with npm test.", "session 1b")
-        if not any(runs(c, "npm test") and err for c, err, _ in calls) and not self.lessons():
-            # Claude usually pipes the run (`| tail`, `; echo $?`), so the shell exits 0 and no
-            # failure fires: a known limit of this slice. Ask for the bare command once.
-            calls = self.claude("Run `npm test` exactly as written, with no pipe, redirect or "
-                                "echo. If it does not work, find how this project runs its "
-                                "tests and run that, without changing any file.", "session 1c")
-        self.assertTrue(any(runs(c, "npm test") and err for c, err, _ in calls),
-                        "npm test never failed in session 1")
+        self.assertTrue(any(runs(c, "npm test") for c, _, _ in calls), "npm test never ran")
         lessons = [r for r in self.lessons() if any(p.startswith("npm test") for p in r["fails"])]
         self.assertTrue(lessons, "no lesson with --fails npm test was saved")
         self.assertIn("make test", lessons[0]["text"] + lessons[0]["why"])
