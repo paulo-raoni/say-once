@@ -114,8 +114,10 @@ class AddBehaviour(ProjectCase):
     git = True
 
     def test_rule_file_format(self):
-        subprocess.run(["git", "-C", self.proj, "config", "user.name", "Ada Lovelace"],
-                       check=True, env=clean_env())
+        named = not support.NO_GIT and support.HAS_GIT
+        if named:
+            subprocess.run(["git", "-C", self.proj, "config", "user.name", "Ada Lovelace"],
+                           check=True, env=clean_env())
         rule_id = self.add()
         path = self.rule_files()[0]
         with open(path) as f:
@@ -124,7 +126,7 @@ class AddBehaviour(ProjectCase):
         self.assertTrue(raw.endswith("}\n"))
         self.assertEqual(raw, json.dumps(rule, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         self.assertRegex(rule_id, r"^r\d{8}-[0-9a-f]{6}$")
-        self.assertEqual(rule["said_by_name"], "Ada Lovelace")
+        self.assertEqual(rule["said_by_name"], "Ada Lovelace" if named else "")
         self.assertEqual(rule["why"], "the npm script is broken")
         self.assertEqual(rule["status"], "active")
         self.assertRegex(rule["said_at"], r"Z$")
@@ -178,6 +180,7 @@ class AddBehaviour(ProjectCase):
         rule_id = self.add("freeze", "--until-date", "2027-01-15")
         self.assertEqual(self.read_rule(rule_id)["until"], {"date": "2027-01-15"})
 
+    @support.needs_git
     def test_until_branch_records_tip(self):
         env = clean_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@localhost")
@@ -228,12 +231,14 @@ class ListForgetBlock(ProjectCase):
         self.assertNotEqual(self.cli("forget", "r20990101-abcdef").returncode, 0)
 
     def test_block_line_budget(self):
-        ids = [self.add("rule number %02d" % i) for i in range(27)]
+        from say_once import store
+        st = store.Store(self.proj, env_values=[])
+        ids = [st.add({"text": "rule number %02d" % i, "said_by": "person"})["id"]
+               for i in range(27)]
         out = self.cli("block").stdout
         lines = [ln for ln in out.splitlines() if ln.startswith("- ")]
         self.assertEqual(len(lines), 25)
         self.assertIn("Not in CLAUDE.md, injected at start", out)
-        # Same-second ids sort by id, so the left-out pair is the two lowest by (said_at, id).
         self.assertEqual(len(set(ids)), 27)
 
     def test_block_matches_on_disk(self):

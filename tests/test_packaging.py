@@ -109,6 +109,7 @@ class Files(unittest.TestCase):
                             self.assertNotIsInstance(ann, ast.BinOp)
 
 
+@unittest.skipUnless(shutil.which("git") and shutil.which("make"), "needs git and make")
 class MakeSample(unittest.TestCase):
     SCRIPT = os.path.join(REPO, "scripts", "make-sample")
 

@@ -26,7 +26,8 @@ def fake(**handlers):
 class DispatchCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="say-once-disp-")
-        os.makedirs(os.path.join(self.tmp, ".git"))
+        if not support.NO_GIT:
+            os.makedirs(os.path.join(self.tmp, ".git"))
         env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
         env["CLAUDE_PROJECT_DIR"] = self.tmp
         self.env = mock.patch.dict(os.environ, env, clear=True)

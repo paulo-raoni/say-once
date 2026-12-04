@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 
-from support import UUID, ProjectCase, gh_token, tokens
+from support import UUID, ProjectCase, gh_token
 
 
 def context(result):
@@ -189,68 +189,30 @@ class Cues(ProjectCase):
 
 
 class Guard(ProjectCase):
-    def pre(self, tool, tool_input):
-        return self.hook("PreToolUse", {"tool_name": tool, "tool_input": tool_input})
+    """The guard through the real hook: deny JSON on stdout, nothing echoed. Cases: test_guard."""
 
     def denied(self, r):
-        if not r.stdout.strip():
-            return None
+        self.assertEqual(r.returncode, 0)
         out = json.loads(r.stdout)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "deny")
         return out["permissionDecisionReason"]
 
-    def test_attack10_store_is_read_only(self):
-        store = os.path.join(self.proj, ".say-once", "rules", "x.json")
-        for tool, ti in (("Edit", {"file_path": store, "old_string": "a", "new_string": "b"}),
-                         ("Write", {"file_path": ".say-once/rules/x.json", "content": "{}"}),
-                         ("MultiEdit", {"file_path": store, "edits": []}),
-                         ("NotebookEdit", {"notebook_path": ".say-once/x.ipynb"})):
-            with self.subTest(tool=tool):
-                self.assertIn("only through `say-once`", self.denied(self.pre(tool, ti)))
-        for cmd in ("echo '{}' > .say-once/rules/x.json", "cat x >> ./.say-once/rules/y.json",
-                    "echo x | tee .say-once/rules/x.json", "echo x | tee -a .say-once/a",
-                    "sed -i 's/a/b/' .say-once/rules/x.json",
-                    "sed -i.bak -e 's/a/b/' .say-once/rules/x.json"):
-            with self.subTest(cmd=cmd):
-                self.assertIsNotNone(self.denied(self.pre("Bash", {"command": cmd})))
-
-    def test_reads_are_allowed(self):
-        for cmd in ("cat .say-once/rules/x.json", "ls .say-once", "say-once list",
-                    "sed -n 1p .say-once/rules/x.json", "grep -r make .say-once > /tmp/out"):
-            with self.subTest(cmd=cmd):
-                self.assertIsNone(self.denied(self.pre("Bash", {"command": cmd})))
-        self.assertIsNone(self.denied(self.pre("Write", {"file_path": "CLAUDE.md",
-                                                         "content": "# Rules\n- use make\n"})))
-
-    def test_attack10_secret_into_claude_md(self):
-        for name, value, needle in tokens():
-            cases = [
-                ("Write", {"file_path": os.path.join(self.proj, "CLAUDE.md"),
-                           "content": "key " + value}),
-                ("Edit", {"file_path": "CLAUDE.md", "old_string": "a", "new_string": value}),
-                ("MultiEdit", {"file_path": "CLAUDE.local.md",
-                               "edits": [{"old_string": "a", "new_string": "ok"},
-                                         {"old_string": "b", "new_string": value}]}),
-                ("Write", {"file_path": ".claude/rules/api.md", "content": value}),
-                ("Bash", {"command": "cat >> CLAUDE.md <<'EOF'\nkey " + value + "\nEOF"}),
-            ]
-            for tool, ti in cases:
-                with self.subTest(shape=name, tool=tool):
-                    r = self.pre(tool, ti)
-                    self.assertIn("secret", self.denied(r))
-                    self.assertNowhere(needle, r)
-
-    def test_env_value_into_claude_md(self):
-        self.write(".env", "API_TOKEN=guard-env-val-33\n")
-        r = self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
-                              "new_string": "token guard-env-val-33"})
-        self.assertIn(".env value", self.denied(r))
-        self.assertNowhere("guard-env-val-33", r)
-
-    def test_other_files_untouched(self):
+    def test_attack10_through_the_hook(self):
         token = gh_token()
-        self.assertIsNone(self.denied(self.pre("Write", {"file_path": "src/a.py",
-                                                         "content": token})))
+        self.write(".env", "API_TOKEN=guard-env-val-33\n")
+        for tool, ti, needle in (
+                ("Write", {"file_path": os.path.join(self.proj, "CLAUDE.md"),
+                           "content": "key " + token}, token),
+                ("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                          "new_string": "token guard-env-val-33"}, "guard-env-val-33"),
+                ("Bash", {"command": "cat >> CLAUDE.md <<'EOF'\nkey " + token + "\nEOF"}, token)):
+            with self.subTest(tool=tool):
+                r = self.hook("PreToolUse", {"tool_name": tool, "tool_input": ti})
+                self.assertIn("secret", self.denied(r))
+                self.assertNowhere(needle, r)
+        r = self.hook("PreToolUse", {"tool_name": "Bash",
+                                     "tool_input": {"command": "echo x > .say-once/rules/a.json"}})
+        self.assertIn("only through `say-once`", self.denied(r))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,63 @@ class GuardCase(unittest.TestCase):
         return self.pre("Bash", {"command": command})
 
 
+class Store(GuardCase):
+    def test_attack10_store_is_read_only(self):
+        store = os.path.join(self.root, ".say-once", "rules", "x.json")
+        for tool, ti in (("Edit", {"file_path": store, "old_string": "a", "new_string": "b"}),
+                         ("Write", {"file_path": ".say-once/rules/x.json", "content": "{}"}),
+                         ("MultiEdit", {"file_path": store, "edits": []}),
+                         ("NotebookEdit", {"notebook_path": ".say-once/x.ipynb"})):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.pre(tool, ti), guard.STORE_REFUSAL)
+        for cmd in ("echo '{}' > .say-once/rules/x.json", "cat x >> ./.say-once/rules/y.json",
+                    "echo x | tee .say-once/rules/x.json", "echo x | tee -a .say-once/a",
+                    "sed -i 's/a/b/' .say-once/rules/x.json",
+                    "sed -i.bak -e 's/a/b/' .say-once/rules/x.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
+
+    def test_reads_are_allowed(self):
+        for cmd in ("cat .say-once/rules/x.json", "ls .say-once", "say-once list",
+                    "sed -n 1p .say-once/rules/x.json", "grep -r make .say-once > /tmp/out"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd))
+        self.assertIsNone(self.pre("Write", {"file_path": "CLAUDE.md",
+                                             "content": "# Rules\n- use make\n"}))
+
+
+class SecretsIntoInstructions(GuardCase):
+    def test_attack10_secret_into_claude_md(self):
+        for name, value, needle in support.tokens():
+            cases = [
+                ("Write", {"file_path": os.path.join(self.root, "CLAUDE.md"),
+                           "content": "key " + value}),
+                ("Edit", {"file_path": "CLAUDE.md", "old_string": "a", "new_string": value}),
+                ("MultiEdit", {"file_path": "CLAUDE.local.md",
+                               "edits": [{"old_string": "a", "new_string": "ok"},
+                                         {"old_string": "b", "new_string": value}]}),
+                ("Write", {"file_path": ".claude/rules/api.md", "content": value}),
+                ("Bash", {"command": "cat >> CLAUDE.md <<'EOF'\nkey " + value + "\nEOF"}),
+            ]
+            for tool, ti in cases:
+                with self.subTest(shape=name, tool=tool):
+                    reason = self.pre(tool, ti)
+                    self.assertIn("secret", reason or "")
+                    self.assertNotIn(needle, reason)
+
+    def test_env_value_into_claude_md(self):
+        with open(os.path.join(self.root, ".env"), "w") as f:
+            f.write("API_TOKEN=guard-env-val-33\n")
+        reason = self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                   "new_string": "token guard-env-val-33"})
+        self.assertIn(".env value", reason or "")
+        self.assertNotIn("guard-env-val-33", reason)
+
+    def test_other_files_untouched(self):
+        self.assertIsNone(self.pre("Write", {"file_path": "src/a.py",
+                                             "content": support.gh_token()}))
+
+
 class Phrasings(GuardCase):
     def test_phrasings_into_claude_md(self):
         for name, text, needle in support.phrasing_cases():

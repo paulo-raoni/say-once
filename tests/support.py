@@ -22,6 +22,16 @@ if LIB not in sys.path:
 
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 
+# SAY_ONCE_TEST_NO_GIT=1: every test project is a bare folder, no .git and no CLAUDE.md.
+NO_GIT = os.environ.get("SAY_ONCE_TEST_NO_GIT") == "1"
+# The git binary itself can be missing too (the python:3.9-slim image has none).
+HAS_GIT = shutil.which("git") is not None
+
+
+def needs_git(test):
+    """Skip a test that needs a real git repository (no-git mode, or no git binary)."""
+    return unittest.skipIf(NO_GIT or not HAS_GIT, "needs a git repository")(test)
+
 
 def tokens():
     """(name, value, needle): needle is the part that must never appear anywhere."""
@@ -66,7 +76,9 @@ class ProjectCase(unittest.TestCase):
         self.proj = os.path.join(self.tmp, "proj")
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(self.proj)
-        if self.git:
+        if NO_GIT:
+            pass
+        elif self.git and HAS_GIT:
             subprocess.run(["git", "init", "-q", self.proj], check=True, env=clean_env())
         else:
             os.makedirs(os.path.join(self.proj, ".git"))
