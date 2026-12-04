@@ -504,3 +504,175 @@ is still scrubbed.
   it. Removing it takes one command: `docker rmi python:3.9-slim`.
 - **Cleanup:** a stray `__pycache__` from one of my own commands (run without `-B`) was removed.
   It was never committed.
+
+## Review of fixes
+
+Independent review of the Revision 4 fixes (`git diff bbcda94..HEAD`, 12 commits), against items 1
+to 10 of Revision 4 in `plan/s1/TASK.md` (main checkout). The reviewer did not write the code and
+did not do the first review. Every probe value below was built at runtime; no token was written
+into a file of the repository.
+
+### Verdict: land after fixes
+
+Items 2 and 4 to 10 are done as specified and tested. Items 1 and 3 are done for every form they
+name, with attack tests. The guarantee still has one common gap: a secret value written in quotes
+after "password is" is saved verbatim (finding 1). Fix findings 1 to 3 before landing. Finding 4
+is a question for the owner, because it concerns the owner's item 8 rule.
+
+### Items, checked against the diff and the tests
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| 1 Secret phrasings | Done for every named form, tested in the scrubber, the store and the guard | `tests/test_secrets.py` `Phrasings`, `test_store_state` `test_phrasings_never_stored`, `test_guard` `Phrasings` and `test_phrasings_in_heredoc`. Gap: finding 1 |
+| 2 Re-scan write-back | Done as written, both cases tested (`test_rescan_writes_back_skipped_files`) | Gap: finding 2 |
+| 3 Bash guard | Done: every named form is refused, and the entropy step runs on Bash with SHA and UUID exempt | `BashIntoInstructions`, `BashIntoStore`. Gaps outside the named forms: findings 3 and 7 |
+| 4 CLI error path | Done, tested (`test_cli` `test_command_that_raises`) | |
+| 5 "Block differs" line | Done in the task's exact words, at most once per block hash, tested across startup, resume, compact and a second session | `test_block_differs_said_once_per_block` |
+| 6 Lists in state | Done: lists of up to 500 strings of up to 64 characters, `add_item`, `has_item`, compact resets the three keys | `test_lists`, `test_list_limits`, `test_compact_resets_shown`. See note 9 |
+| 7 Testing levels | Done: fast set 7.1 s, no-git mode, `tests/run-py39`, `tests/e2e/` | Gate results below |
+| 8 `.env` rule | Done as the owner worded it, the secret-name list is shared with the assignment rule, every named attack case is tested | `test_owner_rule_for_env_values`, `test_env_rule_in_claude_md_edits`. Consequences: findings 4 and 10 |
+| 9 State lock | Done: `flock` on `session-<id>.lock` around `set`, `add_item` and `reset`; the 20-process test exists | This review's mutation below |
+| 10 Protocol scope | Done, 460 characters, tested (`test_protocol_is_short`) | |
+
+### Findings, by severity
+
+1. **High: a quoted value after a prose keyword is saved verbatim, and so are "is set to" and
+   "was".** Three rules were added through `say-once add`, with a 14-character random value. The
+   value landed in all three rule files and in the printed CLAUDE.md block:
+   - `The staging password is "<value>"` (also with single quotes);
+   - `The staging db password is set to <value>`;
+   - `The admin password was <value>`.
+
+   The same texts are allowed by the guard into a CLAUDE.md Edit. Related phrasings that also pass:
+   "password is stored as <value>", "the password is the <value>", "api key (<value>)",
+   "--password <value>", "mysql -p<value>", "Bearer <value>" under 20 characters,
+   "user:<value>@host" without a scheme.
+   - Where: `solution/lib/say_once/secrets.py:50-53`. The value group `[^\s,;"'\\]+` cannot start
+     with a quote. The executor's own stop-list (`:55-60`, used at `:206`) treats "set",
+     "stored", "the" and others as "not a value" and so lets the next word through. The prose
+     rule knows only "is", ":" and "=", not "was".
+   - Fix: allow an optional opening quote before the value and redact up to the closing quote.
+     When the first word is a stop-list word, judge the next word too ("set to X", "stored as X")
+     rather than stopping. Add "was" beside "is". Add an attack test for each phrasing above, seen
+     failing first.
+2. **Medium: a rule file the re-scan skips keeps a secret that only the entropy step catches.** A
+   rule file with `status: "bogus"`, and one named `notes.json`, each held a 40-character random
+   key in `text` with no keyword. After `Store.rescan()` both were named as skipped, and the key
+   was still on disk. A valid file with the same text was cleaned.
+   - Where: `solution/lib/say_once/store.py:545` (the raw pass runs with `use_entropy=False`) and
+     `:558-561` (`skip()` writes back that text).
+   - Fix: the system fields valid by format are now set aside before the raw pass, which was the
+     reason for skipping the entropy step. So run the raw pass with `use_entropy=True`, or at least
+     re-scrub with entropy before `skip()` writes. Add the entropy case to the write-back test.
+3. **Medium: a `.env` value can still be copied into CLAUDE.md by forms outside the named list.**
+   These commands were all allowed:
+   - `cat .env* >> CLAUDE.md`, `cat ?env >> CLAUDE.md`, `cat .e''nv >> CLAUDE.md`;
+   - ``cat `echo .env` >> CLAUDE.md``;
+   - `printenv API_TOKEN >> CLAUDE.md`, `env | grep TOKEN >> CLAUDE.md`;
+   - `python3 -c` that opens CLAUDE.md for append and writes `open('.env').read()` or
+     `os.environ[...]`.
+
+   Unlike the store, CLAUDE.md has no start-up re-scan, so nothing cleans a leak afterwards. The
+   first form, a `.env*` glob, is arguably inside item 3's "`cat`/`cp` of a `.env*` file".
+   - Where: `solution/lib/say_once/guard.py:28` (`_ENV_FILE` needs a delimiter after the name, so a
+     glob or a quote trick slips by) and `:32` (`_WRITE_INSTRUCTION` does not cover a script
+     one-liner).
+   - Fix: also treat as a secret source `.env` followed by a glob character, a backtick
+     substitution, and `printenv` or a bare `env` before a write. Treat a `python`, `node`,
+     `perl` or `ruby` one-liner that names an instruction file as a write. Add one attack test per
+     form.
+4. **Medium, a question for the owner: under the item 8 rule, the guard refuses ordinary CLAUDE.md
+   edits rather than making them uglier.** The owner's premise was that "redacting too much only
+   makes a rule uglier". For the store that holds; for the guard it does not, because the guard
+   denies the edit. With `SESSION_SECURE=true` and `AUTH_ENABLED=1` in `.env`, these CLAUDE.md
+   Edits were all refused:
+   - "Keep strict mode true in tsconfig";
+   - "Step 1: run make";
+   - "Use Node 18.1 for builds";
+   - "construe it" (the 4-character "true" is matched inside the word).
+
+   Flags and small numbers under secret-looking keys are common (`*_SECURE`, `*_ENABLED`,
+   `SESSION_TTL`). The executor named the wider redaction, but not that the guard turns it into a
+   refusal. One plain question for the owner: should a `true`/`false` or a short number under a
+   secret-looking key also count as harmless? Otherwise CLAUDE.md edits that contain such a word
+   are blocked in those projects. This is not changed here (O-05).
+5. **Low: colon assignments over-redact prose, and the guard then refuses the edit.** "monkey:
+   banana", "authors: list them in AUTHORS.md", "tokenizer: use tiktoken2" and "key: value pairs
+   in YAML must be sorted" are redacted, and each is refused as a CLAUDE.md Edit. The cause is that
+   the secret-name list matches inside words such as `monKEY` and `AUTHors`.
+   - Where: `secrets.py:30` used by the assignment rule.
+   - Fix: in the `:` form, match the secret word as a component of the name, split on `_`, `-`,
+     `.` and camel case (`api_key`, `authToken`, `DB_PASSWORD`), not as any substring. Whether
+     the `=` form should follow (`AuthorName=Paulo` is redacted today) is the owner's item 8 list,
+     so leave it.
+6. **Low: the `[secret]` marker re-triggers the prose rule.** After an `.env` value is replaced, a
+   following colon makes "secret" a prose keyword, so the next word is eaten too. "Step 1: run
+   make" became "Step [secret]: [secret] make".
+   - Where: `secrets.py:50`, where the look-behind accepts `[`.
+   - Fix: add `\[` to the look-behind.
+7. **Low, can wait: the store guard misses forms outside the named list.** All of these were
+   allowed: `sudo -u x rm -rf .say-once` (the option after sudo stops the prefix strip),
+   `\rm -rf .say-once`, `bash -c 'rm -rf .say-once'`, `find .say-once -delete`, `truncate`,
+   `unlink`, `touch`, `git checkout -- .say-once`, `git clean -fdx .say-once`, and
+   `D=.say-once; rm -rf $D`. The re-scan backstop covers content written there, though not a
+   deletion. This is a speed bump, as the first review said.
+   - Where: `guard.py:25` and `bash_writes_store`.
+8. **Low: the re-scan can truncate a rule file when it holds a private-key header.** An otherwise
+   valid rule file was given an unknown field holding `-----BEGIN RSA PRIVATE KEY-----` and a
+   value. The private-key pattern runs to the end of the text, so the scrubbed JSON no longer
+   parses, and `skip()` wrote back a fragment with no `id` and no `said_at`. The secret is gone,
+   but so is the rule.
+   - Where: `store.py:558-561` together with the `\Z` branch of the private-key pattern.
+   - Fix: scrub the parsed record's string values one by one, so the JSON always survives, and
+     use the raw text only when the file does not parse.
+9. **Note for S2: a full list raises.** `add_item` on a list of 500 raises `ValueError`
+   (`state.py:88`). The hook fails open, but the item is lost without a word. S2's caller should
+   cap or rotate the list.
+10. **Judgement on short `.env` values (the executor's disagreement).** A value under 4 characters
+    is matched only as a whole token. Probe with `DB_PASS=x7k`: "- x7k" was refused and redacted,
+    but "the code is PINx7k" was allowed, because the value is glued to letters.
+    - It keeps a secret safe wherever the secret is written as itself. It fails only when the
+      value is glued to other letters or digits, which for a 1 to 3 character value is hard to
+      tell from coincidence.
+    - Substring matching would redact every "1" in "18.1" or "v1" for `AUTH_ENABLED=1` and refuse
+      those CLAUDE.md edits (finding 4, made worse).
+    - The reviewer would keep the executor's choice. It departs from the owner's words "wherever it
+      occurs", so the owner confirms it.
+
+### Mutation
+
+The prediction was written at 2026-12-04T19:56:13Z, before mutating.
+
+- **Line:** `solution/lib/say_once/state.py:36`, `fcntl.flock(fd, fcntl.LOCK_EX)`, replaced with
+  `pass`. The executor did not mutate it.
+- **Predicted to fail:** only
+  `test_store_state.State.test_concurrent_add_item_keeps_every_item`.
+- **Predicted to stay green:** the other 113 tests.
+- **Outcome:** the suite was run three times on the mutant. Each run had exactly that one failure,
+  and the other 113 passed, as predicted.
+- **Revert:** `git checkout -- solution/lib/say_once/state.py`. After that, `git status --short`
+  was empty, `git diff` was 0 lines, and the suite was green again.
+
+### Gates, run by the reviewer
+
+1. `python3 -B -m unittest discover -s tests`: 114 tests, OK. The suite reported 7.12 s; wall time
+   was 7.20 s.
+2. `SAY_ONCE_TEST_NO_GIT=1`: 114 tests, OK, 1 skipped.
+3. `tests/run-py39` (docker, `python:3.9-slim`): 114 tests, OK, 3 skipped, 19.7 s wall.
+4. `claude plugin validate solution`: passed with warnings: `bin/` is refused by claude.ai, and
+   `ICON_MISSING`. `claude plugin validate .`: passed, with one advice item (README has no install
+   line).
+5. `sh -n` on `solution/bin/say-once`, `tests/run-py39` and `scripts/make-sample`: OK.
+6. `./check`:
+   - PASS: plugin valid, plugin has content, no secrets (51 files).
+   - FAIL: README is still the challenge brief, expected.
+   - WARN: no `.worklog/` entries in this worktree, expected.
+7. `./check`'s secret pattern over `git diff main...HEAD`: 0 hits.
+8. E2E, `SAY_ONCE_E2E=1 python3 -B -m unittest discover -s tests/e2e`: 1 test, OK, 12.9 s.
+   `~/.claude/projects`, `~/.claude/plugins/data` (recursive), `/tmp` and the home folder were
+   listed before and after; all four listings were identical. No `claude -p` process was left.
+
+### Housekeeping
+
+The probe scripts and the sample project were created in the session scratchpad and removed. No
+`__pycache__` was left in the worktree. Nothing was pushed.
