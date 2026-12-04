@@ -1,0 +1,130 @@
+"""The store's schema and system fields, and the session-state API."""
+
+import datetime
+import os
+import shutil
+import tempfile
+import unittest
+
+import support  # noqa: F401
+from support import UUID
+
+from say_once import state, store
+from say_once.main import Ctx
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="say-once-store-")
+        self.now = datetime.datetime(2026, 12, 4, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        self.store = store.Store(self.root, now=self.now, env_values=[])
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def base(self, **extra):
+        fields = {"text": "use make test", "said_by": "person",
+                  "source": {"session_id": UUID, "quote": "q"}}
+        fields.update(extra)
+        return fields
+
+    def test_attack13_system_fields_survive(self):
+        rule = self.store.add(self.base(until={"branch": {"name": "feat/x", "tip": SHA}}))
+        self.assertEqual(rule["source"]["session_id"], UUID)
+        self.assertEqual(rule["until"]["branch"]["tip"], SHA)
+        self.assertEqual(self.store.get(rule["id"]), rule)
+        kinds, skipped, unknown = self.store.rescan()
+        self.assertEqual((kinds, skipped, unknown), ([], [], 0))
+        self.assertEqual(self.store.get(rule["id"])["source"]["session_id"], UUID)
+
+    def test_free_text_sha_is_redacted_by_entropy(self):
+        rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
+        self.assertIn("[secret]", rule["text"])
+
+    def test_unknown_keys_refused(self):
+        with self.assertRaises(store.RuleError):
+            self.store.add(self.base(notes="x"))
+        with self.assertRaises(store.RuleError):
+            self.store.add(self.base(scope={"paths": [], "commands": [], "keywords": [], "x": []}))
+        with self.assertRaises(store.RuleError):
+            self.store.add(self.base(id="r20261204-abcdef"))
+
+    def test_formats_validated(self):
+        bad = [
+            {"source": {"session_id": "not a uuid", "quote": ""}},
+            {"until": {"branch": {"name": "x", "tip": "abc"}}},
+            {"until": {"date": "next week"}},
+            {"until": {"date": "2026-01-01", "text": "x"}},
+            {"supersedes": ["r1"]},
+            {"mode": "shout"},
+            {"strikes": -1},
+            {"said_by": "someone"},
+            {"check": {"tool": "Bash", "prefix": "a", "glob": "b"}},
+            {"text": "x" * 301},
+        ]
+        for extra in bad:
+            with self.subTest(extra=list(extra)):
+                with self.assertRaises(store.RuleError) as cm:
+                    self.store.add(self.base(**extra))
+                self.assertNotIn("not a uuid", str(cm.exception))
+        self.assertEqual(self.store.files(), [])
+
+    def test_full_schema_round_trip(self):
+        rule = self.store.add(self.base(
+            why="it is broken", said_by_name="Ada",
+            scope={"paths": ["api/**"], "commands": ["npm test"], "keywords": ["tests"]},
+            fails=["npm test"], until={"text": "the npm script is fixed"}, anchors=["Makefile"],
+            check={"tool": "Bash", "prefix": "npm test"}, mode="block", strikes=2))
+        self.assertEqual(sorted(rule), sorted(store.FIELDS))
+        self.assertEqual(rule["id"][:10], "r20261204-")
+        self.assertEqual(rule["said_at"], "2026-12-04T12:00:00Z")
+        self.assertEqual(rule["check"], {"tool": "Bash", "prefix": "npm test"})
+        updated = self.store.update(rule["id"], {"status": "expired",
+                                                 "status_reason": "date passed"})
+        self.assertEqual(updated["status"], "expired")
+        self.assertEqual(self.store.list("active"), [])
+        self.assertEqual(len(self.store.list()), 1)
+
+    def test_atomic_write_leaves_no_temp(self):
+        self.store.add(self.base())
+        names = os.listdir(os.path.join(self.root, ".say-once", "rules"))
+        self.assertEqual(len(names), 1)
+        self.assertFalse(names[0].startswith(".tmp"))
+
+
+class State(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="say-once-state-")
+        self.ctx = Ctx("/p", os.path.join(self.tmp, "d"), UUID, None)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_get_set_reset(self):
+        self.assertIsNone(state.get(self.ctx, "pending"))
+        state.set(self.ctx, "pending", 3)
+        state.set(self.ctx, "shown", "r20261204-abcdef")
+        self.assertEqual(state.get(self.ctx, "pending"), 3)
+        state.reset(self.ctx, "pending")
+        self.assertIsNone(state.get(self.ctx, "pending"))
+        self.assertEqual(state.get(self.ctx, "shown"), "r20261204-abcdef")
+        self.assertEqual(os.listdir(os.path.join(self.tmp, "d")), ["session-%s.json" % UUID])
+
+    def test_values_are_small(self):
+        with self.assertRaises(ValueError):
+            state.set(self.ctx, "x", "a" * 65)
+        with self.assertRaises(ValueError):
+            state.set(self.ctx, "x", ["list"])
+        state.set(self.ctx, "x", "a" * 64)
+
+    def test_no_data_dir_is_noop(self):
+        ctx = Ctx("/p", None, UUID, None)
+        state.set(ctx, "pending", 1)
+        self.assertIsNone(state.get(ctx, "pending"))
+        state.reset(ctx, "pending")
+
+
+if __name__ == "__main__":
+    unittest.main()

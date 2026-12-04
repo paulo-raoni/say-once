@@ -1,11 +1,14 @@
 {
-  "name": "never-say-it-twice",
-  "owner": { "name": "Your name" },
+  "name": "say-once",
+  "owner": {
+    "name": "paulo-raoni"
+  },
+  "description": "say-once: a Claude Code plugin that remembers what was agreed in a project, and why.",
   "plugins": [
     {
-      "name": "never-say-it-twice",
+      "name": "say-once",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "Remembers what was agreed in a project, and why, so nobody has to say it twice."
     }
   ]
 }

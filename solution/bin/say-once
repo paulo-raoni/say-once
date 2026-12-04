@@ -1,0 +1,45 @@
+#!/bin/sh
+# say-once: runtime wrapper. Finds a Python 3.9+ and runs the say-once entry point.
+# Runs from hooks (by full path) and from Claude's Bash (bin/ on PATH, no CLAUDE_PLUGIN_ROOT).
+# A hook must never fail the session: without Python, every call exits 0.
+
+PYTHONDONTWRITEBYTECODE=1
+export PYTHONDONTWRITEBYTECODE
+
+# Our own folder, from $0.
+case "$0" in
+  */*) here=$(dirname -- "$0") ;;
+  *) here=$(command -v -- "$0" 2>/dev/null) && here=$(dirname -- "$here") || here=. ;;
+esac
+root=$(cd -- "$here/.." 2>/dev/null && pwd -P) || root=
+
+# good PY: true when PY runs and is 3.9 or newer.
+good() {
+  "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1
+}
+
+py=
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+  # Never touch the /usr/bin/python3 shim unless the Command Line Tools are installed:
+  # without them it opens an install dialog.
+  for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -x "$c" ] && good "$c"; then py=$c; break; fi
+  done
+  if [ -z "$py" ] && [ -x /usr/bin/python3 ] && [ -x /usr/bin/xcode-select ] &&
+    /usr/bin/xcode-select -p >/dev/null 2>&1 && good /usr/bin/python3; then
+    py=/usr/bin/python3
+  fi
+else
+  c=$(command -v python3 2>/dev/null) && good "$c" && py=$c
+fi
+
+if [ -z "$py" ] || [ -z "$root" ] || [ ! -f "$root/lib/say_once_run.py" ]; then
+  if [ "${1-}" = hook ] && [ "${2-}" = SessionStart ]; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"say-once is off: Python 3.9+ not found"}}'
+  fi
+  exit 0
+fi
+
+# -s: no user site-packages; -E: no PYTHON* variables; -B: no bytecode. Run as a script, so the
+# current folder never lands on sys.path.
+exec "$py" -s -E -B "$root/lib/say_once_run.py" "$@"

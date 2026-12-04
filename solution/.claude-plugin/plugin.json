@@ -1,5 +1,7 @@
 {
-  "name": "never-say-it-twice",
+  "name": "say-once",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Remembers what was agreed in a project, and why, so nobody has to say it twice.",
+  "license": "MIT",
+  "author": { "name": "paulo-raoni" }
 }
