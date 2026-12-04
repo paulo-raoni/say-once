@@ -201,6 +201,12 @@ class EnvFiles(unittest.TestCase):
         self.assertIn("session [secret]", clean)
         self.assertIn(".env value", hits)
 
+    def test_marker_is_not_a_keyword(self):
+        """Revision 5 item 6: "[secret]" never reads as the keyword "secret"."""
+        self.put(".env", "AUTH_ENABLED=1\n")
+        values = secrets.load_env_values(self.root)
+        self.assertEqual(scrub("Step 1: run make", values)[0], "Step [secret]: run make")
+
     def test_short_values_match_whole_tokens(self):
         self.put(".env", "SESSION_TTL=30\n")
         values = secrets.load_env_values(self.root)
