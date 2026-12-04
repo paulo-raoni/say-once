@@ -112,6 +112,92 @@ def _secret_kinds(texts, root, use_entropy):
     return sorted(kinds)
 
 
+def _spans_of(text, clean):
+    """Where `scrub` replaced something: (start, end) offsets in `text`, found by walking the
+    pieces of `clean` between its [secret] marks. None when the pieces cannot be placed."""
+    pieces = clean.split(secrets.SECRET)
+    if len(pieces) == 1 or clean == text:
+        return []
+    if not text.startswith(pieces[0]) or not text.endswith(pieces[-1]):
+        return None
+    limit = len(text) - len(pieces[-1])
+    pos, spans = len(pieces[0]), []
+    for piece in pieces[1:-1]:
+        idx = text.find(piece, pos + 1)
+        if idx < 0 or idx > limit:
+            return None
+        spans.append((pos, idx))
+        pos = idx + len(piece)
+    if pos >= limit:
+        return None
+    spans.append((pos, limit))
+    return spans
+
+
+def _normalise_ids(text):
+    """`text` with every commit hash and UUID turned into "ID", and the segments that map an
+    offset in the result back to `text`."""
+    out, segments, pos, npos = [], [], 0, 0
+    for m in _IDS.finditer(text):
+        if m.start() > pos:
+            out.append(text[pos:m.start()])
+            segments.append((npos, pos, m.start() - pos, m.start() - pos))
+            npos += m.start() - pos
+        out.append("ID")
+        segments.append((npos, m.start(), 2, m.end() - m.start()))
+        npos += 2
+        pos = m.end()
+    out.append(text[pos:])
+    segments.append((npos, pos, len(text) - pos, len(text) - pos))
+    return "".join(out), segments
+
+
+def _to_original(segments, offset, is_end):
+    for nstart, ostart, nlen, olen in segments:
+        if nstart <= offset < nstart + nlen or (is_end and offset == nstart + nlen):
+            if nlen == olen:
+                return ostart + offset - nstart
+            return ostart + olen if is_end else ostart
+    return segments[-1][1] + segments[-1][3]
+
+
+def _merge(spans):
+    merged = []
+    for a, b in sorted(spans):
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def judge_text(text, env_values=()):
+    """The one judgement of raw text (a Bash command, an instruction file): (kinds, spans).
+
+    kinds are the hit kinds, sorted, never values. spans are (start, end) offsets in `text` of what
+    was judged secret, or [] when a hit cannot be placed. The .env values and the token shapes
+    are matched on the raw text first: a hex or UUID value would otherwise be turned into "ID"
+    before it could match. Only the entropy step sees the id-normalised text.
+    """
+    kinds = set()
+    clean, hits = secrets.scrub(text, env_values, use_entropy=False)
+    kinds.update(hits)
+    spans = _spans_of(text, clean) if hits else []
+    placed = spans is not None
+    spans = spans or []
+    normal, segments = _normalise_ids(text)
+    clean, hits = secrets.scrub(normal, (), use_entropy=True)
+    kinds.update(hits)
+    if hits:
+        found = _spans_of(normal, clean)
+        if found is None:
+            placed = False
+        else:
+            spans.extend((_to_original(segments, a, False), _to_original(segments, b, True))
+                         for a, b in found)
+    return sorted(kinds), (_merge(spans) if placed else [])
+
+
 def _secret_refusal(kinds, where):
     return ("say-once: this would put a secret (%s) into %s. Leave the value out and write where "
             "it lives instead (for example: \"the token is in .env as API_TOKEN\")."
@@ -282,9 +368,7 @@ def on_PreToolUse(payload, ctx):
             # The .env values are matched on the raw command first: a hex or UUID value would
             # otherwise be turned into "ID" before it could match. Only the entropy step sees
             # the id-normalised text.
-            kinds = set(_secret_kinds([command], ctx.root, use_entropy=False))
-            kinds.update(_secret_kinds([_IDS.sub("ID", command)], None, use_entropy=True))
-            kinds = sorted(kinds)
+            kinds, _ = judge_text(command, secrets.load_env_values(ctx.root) if ctx.root else [])
             if kinds:
                 return {"deny": _secret_refusal(kinds, "an instruction file")}
     return None
