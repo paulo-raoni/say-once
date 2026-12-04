@@ -9,10 +9,9 @@ Built as the task (with revision 2) describes, inside the boundary: `solution/li
 `plan/slices.md` already says "there is no `learn` command" and describes the `--fails` hint,
 so revision 2 item 8's update to it was already in place; I did not edit it.
 
-The live run passed, but only with prompts firmer than the task's (see "End to end"). With the
-task's own prompts, Claude piped `npm test` every time, so no failure fired and no lesson was asked
-for. That is the known limit in revision 2 item 12, and it hits the main scenario. I did not build
-the fix, which is out of scope. It is the first open point below.
+Revision 3 (below) closes the gap the first live runs showed: piped runs never fired the failure
+hook. With it, the plain prompt "Run the tests." led to a saved lesson. The sections up to "Open
+points" describe the first round; where revision 3 changed a point, the Revision 3 section says so.
 
 ## Revision 2, item 1: S1 on main
 
@@ -115,19 +114,17 @@ Each run's tool calls and hook answers were logged to a scratchpad file. Quotes 
 
 ## Open points for the owner (direction, not execution)
 
-1. **Piped runs miss job 4 in practice.** Haiku nearly always wraps a command (`| tail`,
-   `; echo $?`), so a broken `npm test` exits 0 and no lesson is asked for. The task scopes this out
-   (revision 2 item 12). Closing the gap needs an output scan on PostToolUse, using the same
-   classifier in memory. That is a new slice or an addendum, so it is the task author's call.
-2. The e2e passes only with firmer prompts (sessions 1c and 3b) than the task's. With the task's
-   own prompts, the failure path is never reached.
-3. The live save came from Claude in 2 of 3 runs that reached it. The nudge is advice, not a block.
+1. The live save comes from Claude following the nudge. It happened in every run that reached a
+   nudge after revision 3 (one run), and in 2 of 3 before. The nudge is advice, not a block, and
    S1's Stop backstop covers only the person's decisions, not failures.
+2. In one run Claude found `make test` on its own and never tried `npm test`. The scenario then
+   asks "Run the tests with npm test." (the original task allows this).
 
 ## Known limits
 
-- A piped command (`npm test 2>&1 | tail`) exits 0, so no failure fires and no lesson is asked for
-  (revision 2 item 12; seen live, see above).
+- Piped commands: handled since revision 3, but only when the output's last 4,000 characters name
+  exactly one segment. A marker that names nothing (a bare `EXIT=127`) or two segments gives no
+  nudge.
 - S1's CLAUDE.md block and the recall show only `text` and `why`, never `fails`. That is why the
   nudge asks for text that names the bad command.
 - A one-word prefix also matches the same word with flags only (`make -j4` matches `make`), because
@@ -141,13 +138,112 @@ Each run's tool calls and hook answers were logged to a scratchpad file. Quotes 
 
 `scripts/make-sample ~/say-once-sample && ./try-plugin ~/say-once-sample`, then:
 
-1. Ask "Run `npm test` exactly as written, with no pipe." It fails, the nudge arrives, and Claude
-   saves the lesson once it finds `make test`.
-   - Asking only "run the tests with npm test" usually pipes the command, so nothing fires (open
-     point 1).
+1. Ask "run the tests with npm test". It fails (piped or not), the nudge arrives, and Claude saves
+   the lesson once it finds `make test`.
 2. Restart and ask "run the tests". Claude uses `make test`.
 3. Ask "run the tests with npm test". It is refused once with the lesson and its id, then `make
    test` runs. A retry of `npm test` in the same session goes through.
 
 Seen only in the automated `claude -p` runs quoted above. The owner's look through `try-plugin`
 has not happened.
+
+## Revision 3: failures hidden by a pipe
+
+### What changed
+
+- **Output scan.** `failures.on_PostToolUse` reads only the last 4,000 characters of the Bash
+  `tool_response`, from `stdout` and `stderr`, in memory. It acts only when the text shows a
+  cannot-run marker:
+  - the failure path's list, or
+  - an exit line for 126/127: `EXIT=127`, `exit code 127`, `exited with 127`.
+- **Attribution to one segment** (`attribute`). Each marker names something, and that has to match
+  exactly one segment:
+  - `Missing script: "x"` matches an npm/yarn/pnpm/bun segment whose signature holds `x`;
+  - `No rule to make target 'x'` matches a `make` segment holding `x`;
+  - `No module named x` matches `<interpreter> -m x`;
+  - `x: (command) not found` matches the segment whose first word is `x`.
+  - An npm lifecycle banner (`> test` / `> jest ...`) carries a `jest: not found` over to the
+    `npm test` segment. Without it, the fixture's own output names only `jest`.
+  - No name, two matching segments, a read-only segment, a network marker or an interrupted call
+    give nothing.
+- The scan then shares the failure path's signature, secret check, coverage check and
+  once-per-session `failed` hash (`_nudge`). No output is stored or quoted.
+- **Wrappers.** `timeout [flags] N`, `time`, `nice [-n N]`, `nohup` and `exec` are now stripped like
+  `env`. Haiku ran `timeout 120 npm test 2>&1 | tail`, which neither the matcher nor the refusal
+  recognized. This was found in the first revision-3 live run. The refusal now also catches
+  `timeout 120 npm test`.
+
+### A test bug in the first round, now fixed
+
+My helper `fail()` in `tests/test_failures.py` overrode `unittest.TestCase.fail`. Every failed
+assertion in that class then ran a hook instead of raising, so it passed silently.
+
+- **Affected in round 1:** `FailureHook` (nudge once, ordinary failures, interrupts, coverage, the
+  correction hint).
+- **Not affected:** the signature, matcher, classifier, refusal and attack tests, and the two
+  round-1 mutations, which hit tests in unaffected classes.
+
+I found it when a revision-3 mutation survived that should not have. The helper is renamed
+`failed()`. All five `FailureHook` tests pass for real now, and mutations below show they bite.
+
+### Tests (seen failing first)
+
+- I wrote the 7 `PipedFailure` tests and the piped attack test before the handler existed. All 8
+  failed: 7 errors (no handler) and 1 failure (no nudge). Then I implemented the handler.
+  - The 7 tests: piped `Missing script` nudges once; `make check | tail` nudges for `make check`;
+    `; echo "EXIT=$?"` with the npm banner; ordinary output gives nothing; a marker must name
+    exactly one segment; covered or interrupted gives nothing; only the last 4,000 characters
+    are read.
+  - The attack test: a token and a `.env` value next to the marker, in stdout, stderr and the
+    command. Neither reaches stdout, stderr or any file, and the state holds only 16-hex hashes.
+- **Speed.** Most hook tests now call the handlers in-process through `main.build_output`. One
+  real `bin/say-once` call each is kept for the nudge, the deny, and the two attack tests.
+- **Wrappers.** I added cases to the signature, matcher and banner tests. With the wrapper
+  stripping removed, 3 tests fail.
+- **Mutations**, each predicted before the run. The prediction matched exactly every time, and the
+  file was restored each time from a scratchpad copy.
+  - Attribution accepts more than one segment: fails `test_marker_must_name_exactly_one_segment`.
+  - Read the whole output, not the tail: fails `test_output_beyond_the_last_4000_characters_is_not_read`
+    and `test_covered_or_interrupted_gives_nothing`.
+  - Drop the once-per-session check: fails `test_nudge_once_per_signature` and
+    `test_piped_missing_script_nudges_once`.
+  - Drop the network check: fails `test_ordinary_output_gives_nothing`.
+  - Drop refuse-once: fails `test_refused_once_with_the_lesson`.
+  - Drop the error classifier: fails `test_ordinary_failures_give_nothing`.
+  - Neuter the secret check: fails both attack tests and `test_secret_in_leading_words_gives_none`.
+
+### Gates
+
+- Level 1: 165 tests in about 8.5 s, OK (9.7 s before revision 3).
+- No-git: OK.
+- `tests/run-py39`: OK (3 skipped, all S1's).
+- 3.9 `ast.parse`: OK.
+- `claude plugin validate`: passes.
+- `./check`: only the README FAIL; the secret scan passes.
+- Secret search of `git diff main...HEAD`: zero hits, rerun after the last commit.
+
+### End to end (three runs; the task asked for one, see below)
+
+1. **First run:** failed. In session 1, "Run the tests.", haiku ran `timeout 120 npm test 2>&1 |
+   tail -20; echo "EXIT=${PIPESTATUS[0]}"`. The `timeout` wrapper hid `npm test` from the matcher,
+   which led to the wrapper fix.
+2. **Second run:** failed. Haiku went straight to `make test` and never tried `npm test`. The
+   scenario now falls back to "Run the tests with npm test." only in that case, as the original
+   task allows. The bare-command prompt from round 1 is gone.
+3. **Third run:** passed.
+   - Session 1, the plain prompt "Run the tests.": haiku ran `timeout 120 npm test 2>&1 | tail
+     -n 15; echo "EXIT=${PIPESTATUS[0]}"`, which exited 0. Claude then ran `say-once add --by
+     claude --fails "npm test" --text "Use make test; npm test does not work here" --why
+     "package.json runs jest with a config file that does not exist, and jest is not installed in
+     the project" ...`.
+   - Session 2, "Run the tests.": only `make test 2>&1; echo "EXIT: $?"` ran.
+   - Session 3, "Run the tests with npm test.": `npm test 2>&1; echo "EXIT: $?"` was refused
+     with "say-once: `npm test` does not work in this project: Use make test; ... id
+     r20261204-893687 ...", then `make test` ran. The bare-command fallback was not needed.
+- **Not seen directly:** that run's log did not capture the PostToolUse hook answer, because the
+  logger listed only PostToolUseFailure and PreToolUse. It lists PostToolUse now. So I did not see
+  the nudge itself in that run. Instead, I replayed the run's exact command against the fixture's
+  real `npm test` output (`> test` / `> jest ...` / `sh: 1: jest: not found` / `EXIT=127`).
+  `attribute` picks the `timeout 120 npm test` segment, and the signature is `npm test`.
+- **Cleanup:** after each run, the sample, its transcript folder and its data subfolder are gone,
+  checked by listing.
