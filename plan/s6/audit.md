@@ -122,3 +122,114 @@ Not seen by me: the interactive run above. Only the `claude -p` e2e was run.
   `claude plugin validate solution` passes with the existing `bin/` warning; `./check` shows only
   the README FAIL, secret scan PASS. The secret search over `git diff main...HEAD` still finds
   only `token = gh_token()`. The e2e was not rerun, as the revision says.
+
+## Landing review
+
+Reviewer: a fresh context that did not write the slice. Read the diff `main...HEAD` (7 commits),
+ran the behaviour through the CLI and the dispatcher on temporary projects, one mutation, every
+gate and the e2e once.
+
+### Verdict: land
+
+No guarantee of the task fails. Two edge cases go to hardening below.
+
+### Boundary
+
+Kept. Outside the new files the diff touches only: `SKILL.md` (the "After `add`" bullet, one line
+under "Other commands", and the revision 3 line in the time-limited bullet); `remember.py` (the
+two cue lists, and the one overlap message string in `cmd_add`); `tests/test_dispatcher.py` (the
+one `_load("no_such_module")` line). `secrets.py` and every S1 test file are untouched.
+
+### Audit against the diff
+
+- The audit's early sections are stale after revision 4: "Blocker" says the dispatcher test
+  "stays red" and "Disagreements" says `add`'s message still points at `forget`. The diff and the
+  `## Revision 4` section agree with each other: both are fixed. No disagreement on substance.
+- "test_tidy.py ... 25 tests; three subprocess tests": 25 is right; four tests run a subprocess
+  (`test_add_supersedes_through_the_cli`, `test_one_stop_block_per_turn`, the attack test,
+  `CuesThroughTheHook`). Harmless.
+- The cue commit `72b92bc` carries no test of its own: its tests land in `d968eb3`. Each commit
+  still passes on its own (below).
+- The one-Stop-block mechanism is as described: `tidy_pending` is set only by a save's
+  PostToolUse, cleared by every `UserPromptSubmit`, and dropped on `stop_hook_active`.
+
+### Behaviour (temporary projects, CLI and dispatcher)
+
+- "use npm" then "use pnpm, not npm": `add` lists the npm rule; PostToolUse says "rule <new> may
+  replace <old> \"use npm\": if it does, run `say-once supersede <old> --by <new>`"; `tidy`
+  lists a possible contradiction. `supersede <old> --by <new>`: `list --all` shows one active
+  rule and the npm rule `[superseded]`; the printed block and `say-once block` hold one line,
+  "use pnpm, not npm", and no npm line.
+- "never commit .env" vs "always commit the lockfile": "nothing to tidy".
+- "don't use npm" vs "use npm": not a duplicate; listed as a possible contradiction (right).
+- "use make test" vs "use make lint": "nothing to tidy".
+- Hand-written CLAUDE.md: a heading, a ``` fence and a ~~~ fence holding "Use npm for installs"
+  are skipped; the plain line 9 is reported against the pnpm rule with "propose removing line 9
+  of CLAUDE.md; rule <id> replaces it".
+- One Stop block per turn, through the dispatcher: (a) strong-cue prompt, then a contradicting
+  save in the same turn: Stop gives only tidy's block, no `STOP_BLOCK`; a second Stop with
+  `stop_hook_active` gives nothing. (b) leftover `tidy_pending`, then a strong-cue prompt with no
+  save: only remember's `STOP_BLOCK`. (c) weak prompt and a contradicting save: only tidy's block.
+- Cues: every S1 cue test passes unchanged; the S1 test files are not in the diff.
+- `supersede` refuses an inactive old id ("both rules must be active"), the same id ("a rule
+  cannot supersede itself") and a missing id on either side ("no rule with that id"), exit 1.
+
+### Secrets
+
+Fake values built at runtime: every token kind in `tests/support.tokens()` plus a `.env` value,
+each on a CLAUDE.md line that repeats a rule, and a token hand-edited into a rule file's text.
+Through `tidy`, the PostToolUse hook, the Stop block, `supersede` and `tidy` again, every quote
+reads `[secret]`; none reaches stdout, stderr or the session state (state holds only
+`pending_count` and `tidy_pending: <id>`). One leak, outside this slice: see hardening 2.
+
+### For hardening
+
+1. **`tidy` can name the newer rule as the older one.** `_order` sorts by `(said_at, id)`, and
+   `said_at` has one-second resolution, so two rules saved in the same second are ordered by
+   their random id. Seen: after "use npm" then "use pnpm, not npm" in one second, `tidy` said
+   "run `say-once supersede <pnpm id> --by <npm id>`", which would retire the new rule. The
+   PostToolUse hint and the Stop ask are not affected (they take the id from `saved <id>`), and
+   saves in separate turns differ in `said_at`. Fix: a tiebreak that keeps save order.
+2. **A secret hand-edited into a rule's text reaches `add`'s output** through S1's overlap list
+   (`remember._describe`), until a SessionStart rescan scrubs the file. The same happens on main
+   (checked on an archive of main), so it is not this slice's; S6's own outputs scrub it.
+
+### Mutation
+
+Prediction, written before the change: in `tidy.same`, drop the negation agreement
+(`if a.negated != b.negated or ...` becomes `if not a.content or not b.content:`). Must fail:
+`Analysis.test_negation_must_agree_for_a_duplicate` and `Attack.test_secret_on_a_repeated_claude_md_line`
+(the hand line becomes a near "repeat" of the "not npm" rule, so the PostToolUse contradiction
+hint for line 3 disappears). Everything else green.
+Result: exactly those two failed, 196 run. Reverted with `git checkout -- solution/lib/say_once/tidy.py`;
+`git status --short` and `git diff --stat` empty. A different line from the executor's two
+(the scrub and the prompt-time reset).
+
+### Gates
+
+- `python3 -B -m unittest discover -s tests`: 196 tests OK in 8.8 s (wall 8.9 s), within the
+  10 s budget.
+- `SAY_ONCE_TEST_NO_GIT=1`: 196 OK, 1 skipped.
+- `tests/run-py39`: 196 OK, 3 skipped. `ast.parse(feature_version=(3, 9))` passes on `tidy.py`
+  and `remember.py`.
+- `claude plugin validate solution`: passed, with the existing `bin/` warning. `claude plugin
+  validate .`: passed, with a README install-line warning.
+- `./check`: only the README FAIL; "no secrets" PASS (89 files).
+- `./check`'s secret patterns over the 1053 added lines of `git diff main...HEAD`: 0 hits.
+- `git merge-tree --write-tree main HEAD`: a tree, exit 0, no conflict.
+- Each commit built from `git archive` and run alone: all seven OK (171 tests for the first two,
+  196 from `d968eb3` on).
+
+### E2E (run once)
+
+`SAY_ONCE_E2E=1 python3 -B -m unittest tests.e2e.test_s6_tidy`: OK, 1 test in 23 s.
+- Rules: the npm rule "Use npm for installs in this project; the lockfile is packag..." is
+  `superseded`; one active rule, "Use pnpm, not npm, for installs in this project...".
+- Block on disk: one line, "- Use pnpm, not npm, for installs in this project; the lockfile is
+  pnpm-lock.yaml. ...", and no npm line. `say-once tidy` afterwards: "nothing to tidy".
+- The hand-written "Use npm for installs." was gone from CLAUDE.md. The answer says "It
+  supersedes the old npm rule ... which is now retired" and "**CLAUDE.md:** I replaced th...",
+  cut there by the test's 300-character log; the log does not show the exact edit, nor whether
+  `supersede` or `add --supersedes` was used.
+- Afterwards: no `~/say-once-e2e-s6-*` folder, no matching transcript folder, no `claude -p`
+  process running.
