@@ -225,17 +225,37 @@ def _scrub_free_text(rec, env_values, hits):
     rec["status_reason"] = s(rec["status_reason"])
 
 
-def _pop_system(rec):
-    """Remove the system fields (validated by format) and return them."""
+def _is_env_value(value, env_values):
+    """True when `value` equals a .env value, in any letter case."""
+    if not isinstance(value, str) or not env_values:
+        return False
+    low = value.lower()
+    return any(isinstance(v, str) and v.lower() == low for v in env_values)
+
+
+def _pop_system(rec, env_values=(), hits=None):
+    """Remove the system fields (validated by format) and return them.
+
+    A session id or a branch tip that equals a .env value is replaced (unknown, null) and
+    counted as a hit: the format check alone cannot tell a UUID key from a session id.
+    """
     system = {k: rec.pop(k) for k in
               ("id", "said_at", "said_by", "mode", "strikes", "status", "supersedes",
                "superseded_by")}
     system["session_id"] = rec["source"].pop("session_id")
+    if _is_env_value(system["session_id"], env_values):
+        system["session_id"] = "unknown"
+        if hits is not None:
+            hits.add(".env value")
     until = rec.get("until") or {}
     if "date" in until:
         system["until_date"] = until.pop("date")
     if "branch" in until:
         system["tip"] = until["branch"].pop("tip")
+        if _is_env_value(system["tip"], env_values):
+            system["tip"] = None
+            if hits is not None:
+                hits.add(".env value")
     return system
 
 
@@ -255,7 +275,7 @@ def scrub_record(rec, env_values):
     hits = set()
     rec = copy.deepcopy(rec)
     _scrub_free_text(rec, env_values, hits)
-    system = _pop_system(rec)
+    system = _pop_system(rec, env_values, hits)
     text = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False)
     clean, found = secrets.scrub(text, env_values, use_entropy=False)
     if found:
@@ -467,11 +487,12 @@ class Store(object):
             raise
 
     @staticmethod
-    def _take_system(rec):
+    def _take_system(rec, env_values=(), hits=None):
         """Remove the system fields that are valid by format from a raw record; return them.
 
-        Those are never scrubbed (a session id is a UUID by design). A system field that fails
-        its format stays in the record and is scrubbed like any text.
+        Those are never scrubbed (a session id is a UUID by design), except that a session id
+        or a tip equal to a .env value is replaced by unknown or null. A system field that
+        fails its format stays in the record and is scrubbed like any text.
         """
         def take(container, key, ok):
             if isinstance(container, dict) and key in container and ok(container[key]):
@@ -497,11 +518,19 @@ class Store(object):
             if value is not _MISSING:
                 out["plain"][key] = value
         out["session_id"] = take(rec.get("source"), "session_id", is_str(SESSION_RE))
+        if out["session_id"] is not _MISSING and _is_env_value(out["session_id"], env_values):
+            out["session_id"] = "unknown"
+            if hits is not None:
+                hits.add(".env value")
         until = rec.get("until") if isinstance(rec.get("until"), dict) else None
         out["until_date"] = take(until, "date", is_str(DATE_RE))
         branch = until.get("branch") if until else None
         out["tip"] = take(branch, "tip", lambda v: v is None or (isinstance(v, str)
                                                                   and bool(SHA_RE.match(v))))
+        if out["tip"] is not _MISSING and _is_env_value(out["tip"], env_values):
+            out["tip"] = None
+            if hits is not None:
+                hits.add(".env value")
         return out
 
     @staticmethod
@@ -585,8 +614,8 @@ class Store(object):
             # System fields valid by format are set aside, so the entropy step cannot take a
             # session id or a commit for a secret; every other string, unknown keys included,
             # is scrubbed one by one, so the record always stays valid JSON.
-            system = self._take_system(parsed)
             hits = set()
+            system = self._take_system(parsed, self.env_values, hits)
             rec = self._scrub_strings(parsed, hits)
             self._put_back_system(rec, system)
             kinds.update(hits)
