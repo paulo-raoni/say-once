@@ -1,0 +1,140 @@
+# say-once: slices and process
+
+Design: `plan/plan.md` (sections 7 and 8 supersede what they contradict above them).
+Critique of the design: `plan/critique.md`.
+
+## Owner decisions (2026-12-04)
+
+- `.say-once/` is committed in the projects that use the plugin.
+- `plan/` is committed: plan, critique, task files, audit files. For this repo this overrides the
+  owner's global rule that task and audit files stay out of git.
+- The plugin is `say-once` in both manifests; the marketplace owner is `paulo-raoni`.
+- Refuse once, narrowly: a scoped rule is shown when Claude reads or searches a file in its scope.
+  A write or command in a rule's scope is refused once only if that rule has not been shown yet this
+  session. A command known to fail is refused once with its lesson. Every refusal gives the rule and
+  its why.
+- Stop backstop: at most once per turn, only when a strong decision cue fired and nothing was saved
+  that turn, never when `stop_hook_active` is set. Weak cues only nudge (decided later the same day).
+- Scoped rules live only in `.say-once/`, never as `.claude/rules` files.
+- Git: never squash, rebase or force-push in this repo; this challenge rule wins over the owner's
+  global rules. Each slice lands through its own GitHub pull request, merged with a merge commit,
+  never a squash or rebase merge.
+- `./check` never shows a FAIL that the work caused. Every work-log entry and every plan file is
+  checked against `./check`'s secret patterns before it lands. Task files are named `TASK.md`
+  ("task-" followed by a long name matches the `sk-` key pattern).
+
+## Process for this repo
+
+- Each slice has a folder `plan/sN/`: `TASK.md` (written, then critiqued into `critique.md`, before
+  dispatch) and `audit.md` (written by the executor in its lane and committed with the work). One
+  lane per slice: worktree `.worktrees/sN` on branch `feat/sN-<name>`, `TASK.md` copied to the
+  worktree root (gitignored there).
+- Review: a context other than the executor reads the diff, runs the gates, makes its own mutation,
+  and appends a `## Review` section to the audit (the audit is kept, not deleted, because plan/ is
+  committed; the review section is the receipt). Then the lander pushes the lane branch, opens the
+  pull request (body from `plan/workflow.md`), and merges it with a merge commit once it is green.
+- Lanes in flight at once: at most three, file-disjoint. Shared files (`solution/hooks/hooks.json`,
+  `bin/say-once`, the dispatcher `main.py` with its module contract and CLI registry, `store.py`,
+  `secrets.py`, `guard.py`, `state.py`) are written in slice 1 only; later lanes add their own
+  module and tests and do not edit those, or the edit is called out in their task file.
+- Every smoke test that involves CLAUDE.md or rules runs in a project outside this repo and outside
+  any Claude scratchpad folder (Claude Code loads no CLAUDE.md from a scratchpad).
+- Every slice is shown with `./try-plugin` on the sample project (made by `scripts/make-sample`,
+  outside this repo). Solo repo: the owner looks at the results in batches; the next slice may land
+  before the look.
+
+## Calendar (CET)
+
+Ambitious on purpose: all seven slices done by Monday morning, so Monday and Tuesday are for
+testing on fresh projects. At most three lanes run at once.
+
+| When | What |
+|---|---|
+| Fri 4 night – Sat 5 morning | S1 (alone: it writes every shared file) |
+| Sat 5 | S2 and S3 in parallel |
+| Sun 6 | S5 from the morning; S4 only after S2 has landed (a break counts only if the rule was shown, which S2 provides); S6 |
+| Sun 6 night | S7: all six jobs end to end on a fresh sample project; testing and fixing begins |
+| Mon 7 morning | all seven slices landed |
+| Mon 7 – Tue 8 | testing on fresh projects, fixes, extensions (only once S7 passed), README, demo video |
+| **Tue 8, 23:00** | **freeze**: no plugin changes after this |
+| Wed 9, before 09:00 | `./check`, final push, submit |
+
+## Slices
+
+Each slice carries every layer it needs (hook routing, module, store use, skill/command text,
+tests, sample-project content) and ends in something the owner can see with `./try-plugin`.
+
+### S1: one write path, secret guard, remember and recall (J1)
+
+The base every other slice stands on, and job 1 end to end.
+- Manifests renamed to `say-once`, marketplace owner `paulo-raoni`.
+- `hooks/hooks.json` registering every event the plan uses, each calling `bin/say-once hook <Event>`;
+  the dispatcher routes to the job modules that exist and merges their answers.
+- The store: one JSON file per rule in `.say-once/rules/`, full schema for all jobs, the only
+  writer; the scrubber on every field and on the whole record; guard on direct edits of the store,
+  CLAUDE.md and `.claude/rules`.
+- J1: cue nudge on prompt submit, `say-once add` from Claude, recall at session start, the managed
+  CLAUDE.md block for always-on rules, Stop backstop.
+- `rules` and `forget` commands for the person; one skill for Claude.
+- Sample project and `scripts/make-sample`.
+**Visible:** say "from now on … because …" in a session; it is saved with who, when, why and the
+quote; a new session states it back; CLAUDE.md shows the block; a token typed into a decision is
+stored as `[secret]`.
+
+### S2: only where it belongs (J3)
+
+`lib/scope`: match Read, Glob, Grep, NotebookEdit and paths inside Bash commands against a rule's
+path globs (own `**` glob matcher, Python 3.9); keywords against the prompt; show once per session
+(reset on compaction); refuse once a write or command in scope whose rule was not shown yet.
+**Visible:** a rule for `api/` comes up when Claude opens a file in `api/`, never in `web/`; a first
+write into `api/` without having read there is refused once with the rule and its why.
+
+### S3: learn from what went wrong (J4)
+
+`lib/failures` (uses the store's `fails` field): on a failed command, keep only its signature (leading `NAME=value` stripped, literal
+prefix, scrubbed) and tell Claude to save how it really works once it finds out (`say-once learn`);
+correction cues from the person ("no,", "actually", "we use") nudge the same; next session the
+known-bad command is refused once with the lesson.
+**Visible:** in session 1 `npm test` fails and the lesson "this project runs tests with `make test`"
+is saved; in session 2 `npm test` is refused once with that lesson and Claude runs `make test`.
+
+### S4: stop a rule being broken again (J6)
+
+`lib/enforce`: a rule with a `check` (literal command prefix or path glob) is shown up front at
+session start and on prompt match; a strike counts only when the rule was already in context or the
+person says it was broken ("again", "I told you"); at 2 strikes it becomes a block, announced once;
+the refusal gives the rule, who, when, why, and how to lift it (`say-once unblock <id>`); a broken
+hand-written CLAUDE.md rule is imported with one strike.
+**Visible:** a rule broken twice; the third attempt is refused with its why; `unblock` lifts it.
+
+### S5: know when a rule stops applying (J2)
+
+`lib/expire`: `until` evaluated at session start, on prompt submit when HEAD moved, and before a
+rule is shown: date passed, path exists or is gone, branch merged (tip SHA ancestor of the default
+branch, or the branch is gone); free-text conditions asked once; no git means not evaluable, not an
+error. Anchors: a path the rule names that no longer exists marks it stale and Claude asks the
+person to update or retire it; the same path check over the project's CLAUDE.md lines.
+**Visible:** "leave `web/checkout` alone until `redesign` is merged" ends when the branch merges;
+renaming a file named in CLAUDE.md is flagged in the next session.
+
+### S6: keep the instructions clean (J5)
+
+`lib/tidy` (S1 already owns: `add` listing overlapping rules, the block's line budget, not
+re-injecting rules already in the block): supersede retires the old rule and the rendered block
+replaces its line, tested end to end; `say-once tidy` lists duplicate and near-duplicate rules and
+CLAUDE.md lines outside the block that repeat a rule, for Claude to merge; the skill's supersede
+guidance is tuned on real contradictions (npm vs pnpm).
+**Visible:** "we use pnpm now, not npm" replaces the npm line in CLAUDE.md; the block stays within
+budget with no duplicate.
+
+### S7: all six end to end
+
+A scripted walk-through of the six jobs on a fresh copy of the sample project with `./try-plugin`
+(headless where possible), recorded in `plan/s7/audit.md`; every failure becomes a fix before the
+freeze. Then the README (what it does, install, what it writes where, no network calls).
+**Visible:** the walk-through log, and the same walk-through is the demo video's script.
+
+### After S7, only if it passed: extensions
+
+Candidates: retire rules that never matter (never shown in N sessions); back a rule with a check
+(test or lint) where one fits; turn a command that keeps failing into an instruction.
