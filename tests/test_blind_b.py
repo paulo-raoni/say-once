@@ -143,5 +143,38 @@ class Signatures(unittest.TestCase):
         self.assertEqual(failures.signature("npm exec admin:pw"), "npm exec")
 
 
+# ---------------------------------------------------------------- Revision 1 item 7: the way on
+
+class WayOn(HookCase):
+    def reason(self, text, *fails, command=None):
+        self.lesson(text, *fails)
+        return denial(self.pre(command or fails[0]))
+
+    def test_backticked_command(self):
+        r = self.reason("Run `make test` instead; npm test cannot find the dist folder",
+                        "npm test")
+        self.assertTrue(r.endswith("Run `make test` instead and carry on."), r)
+
+    def test_known_command_from_the_text(self):
+        r = self.reason("Use make test; npm test does not work here", "npm test")
+        self.assertTrue(r.endswith("Run `make test` instead and carry on."), r)
+
+    def test_the_alternative_is_never_the_failing_command(self):
+        r = self.reason("npm test does not work here; use npm test", "npm test")
+        self.assertTrue(r.endswith("Do what the lesson says instead and carry on."), r)
+        r = self.reason("Run `npm test` first; it does not work", "npm test")
+        self.assertTrue(r.endswith("Do what the lesson says instead and carry on."), r)
+
+    def test_no_command_in_the_text(self):
+        r = self.reason("The build must run before the tests", "npm test")
+        self.assertTrue(r.endswith("Do what the lesson says instead and carry on."), r)
+
+    def test_an_env_prefixed_alternative(self):
+        r = self.reason("Run tests with: APP_ENV=test python3 -m unittest; pytest is absent",
+                        "pytest")
+        self.assertTrue(r.endswith("Run `APP_ENV=test python3 -m unittest` instead and carry "
+                                   "on."), r)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -69,6 +69,7 @@ _NETWORK = re.compile(
     r"temporary failure in name resolution|\b(?:401|403|404|5\d\d)\b.{0,20}(?:not found|"
     r"forbidden|unauthorized|error))")
 _ERROR_SCAN = 4096
+_BACKTICK = re.compile(r"`([^`\n]+)`")
 
 _CORRECTION = re.compile(
     r"\bno,|\bactually\b|\bwe use\b|\binstead\b|\buse\b[^.!?\n]{1,60}?\bnot\b", re.I)
@@ -81,7 +82,18 @@ NUDGE = ("say-once: `%s` failed here. If it does not work in this project at all
          "copy the error>\"`.")
 
 DENY = ("say-once: `%s` does not work in this project: %s (why: %s; %s, %s; id %s). If this has "
-        "been fixed, retire the lesson with `say-once forget %s`.")
+        "been fixed, retire the lesson with `say-once forget %s`. %s")
+WAY_ON = "Run `%s` instead and carry on."
+WAY_ON_NONE = "Do what the lesson says instead and carry on."
+_KNOWN = ("make", "gmake", "npm", "npx", "yarn", "pnpm", "bun", "node", "python", "python3",
+          "pip", "pip3", "pytest", "uv", "poetry", "cargo", "go", "gradle", "./gradlew", "mvn",
+          "dotnet", "bundle", "rake", "docker", "docker-compose", "bash", "sh", "just", "task",
+          "deno", "composer", "php", "ruby", "tox", "nox", "git")
+_CMD_IN_TEXT = re.compile(
+    r"(?<![\w./-])((?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:%s)\b[^;.,\n`]*)" %
+    "|".join(re.escape(k) for k in _KNOWN))
+_CMD_END = re.compile(r"\s+(?:instead|rather|not|because|since|when|as|does|doesn't|do|is|fails|"
+                      r"cannot|can't|never|which|but|and then|so)\b.*$", re.I)
 
 CORRECTION_HINT = ("say-once: a command failed earlier in this session. If this corrects how a "
                    "command works here, save it with `say-once add ... --fails \"<the command "
@@ -406,6 +418,29 @@ def attribute(command, text):
     return hits[0]
 
 
+def way_on(text, fails):
+    """The line that leads on from a refusal: the lesson's working command, in backticks.
+
+    It is the first backticked span, or the first known command in the lesson's text, that does
+    not run any of the lesson's own failing prefixes. None of them, and the line is general.
+    """
+    def own(cmd):
+        try:
+            words = shlex.split(cmd)
+        except ValueError:
+            return True
+        return not words or any(matches(p, words) for p in fails)
+
+    candidates = [m.strip() for m in _BACKTICK.findall(text or "")]
+    for m in _CMD_IN_TEXT.finditer(text or ""):
+        candidates.append(_CMD_END.sub("", m.group(1)).strip())
+    for cmd in candidates:
+        cmd = " ".join(cmd.split())
+        if cmd and len(cmd) <= 120 and "`" not in cmd and not own(cmd):
+            return WAY_ON % cmd
+    return WAY_ON_NONE
+
+
 def sig_hash(sig):
     return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
 
@@ -544,7 +579,8 @@ def on_PreToolUse(payload, ctx):
                 return None
             return {"deny": _scrubbed(ctx, DENY % (
                 _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
-                rule["said_at"][:10], rule["id"], rule["id"]))}
+                rule["said_at"][:10], rule["id"], rule["id"],
+                way_on(_flat(rule["text"]), rule["fails"])))}
         return None
     except Exception:
         return None
