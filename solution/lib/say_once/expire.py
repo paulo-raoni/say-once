@@ -10,6 +10,8 @@ Hooks:
   no longer exist. Never edits CLAUDE.md.
 - UserPromptSubmit: the same ending check, only when git HEAD or the default branch moved; and a
   one-line nudge when the prompt says a rule's condition happened.
+- PostToolUse: after `say-once add`, one line when the saved rule's text says when it ends but no
+  end condition was saved.
 
 Fails open: any error means "applies", or no answer. Every outgoing line passes the scrubber.
 The session state holds rule ids and salted hashes only.
@@ -255,9 +257,34 @@ def _branch(rule, ctx):
     return False, "", tip
 
 
+_UNTIL_IN_TEXT = re.compile(r"(?i)\buntil\s+(.+)")
+_ENDS_IN_TEXT = re.compile(r"(?i)\b(?:until|once|after)\s+(.+)")
+_CLAUSE_END = re.compile(r"[,;!?]|\.(?:\s|$)|\s+because\b", re.I)
+
+
+def _clause(text, pattern):
+    """The condition after the first match of `pattern`, cut at the end of its clause."""
+    m = pattern.search(text or "")
+    if not m:
+        return None
+    rest = m.group(1)
+    end = _CLAUSE_END.search(rest)
+    cond = (rest[:end.start()] if end else rest).strip()
+    return cond or None
+
+
+def _condition_text(rule):
+    """The text condition to read: `until.text`, or, with no `until` saved, the words after
+    "until" in the rule's own text (revision 4; read only for a branch phrasing)."""
+    until = rule.get("until")
+    if until is None:
+        return _clause(rule.get("text"), _UNTIL_IN_TEXT)
+    return (until or {}).get("text")
+
+
 def _text_branch(rule, ctx):
     """The local branch a text condition names ("the redesign branch is merged"), or None."""
-    text = (rule.get("until") or {}).get("text")
+    text = _condition_text(rule)
     if not isinstance(text, str):
         return None
     candidates = []
@@ -314,7 +341,7 @@ def _evaluate(rule, ctx):
         if tip != until["branch"].get("tip"):
             changes = {"until": {"branch": {"name": until["branch"]["name"], "tip": tip}}}
         return met, reason, changes
-    if "text" in until:
+    if "text" in until or rule.get("until") is None:
         name = _text_branch(rule, ctx)
         if name:
             # Read as a branch condition with no recorded tip; the rule file is not rewritten,
@@ -416,7 +443,7 @@ def _end_rules(ctx, store):
     lines, ended = [], set()
     for rule in store.list("active"):
         until = rule.get("until") or {}
-        if not until:
+        if not until and not _clause(rule.get("text"), _UNTIL_IN_TEXT):
             continue
         try:
             met, reason, changes = _evaluate(rule, ctx)
@@ -789,5 +816,43 @@ def on_UserPromptSubmit(payload, ctx):
             lines += ended_lines
         lines += _nudges(ctx, store, payload.get("prompt"))
         return _answer(ctx, lines)
+    except Exception:
+        return None
+
+
+_SAY_ONCE_ADD = re.compile(r"(?:^|[\s;&|/])say-once\s+add\b")
+_SAVED = re.compile(r"^saved (r\d{8}-[0-9a-f]{6})\s*$", re.M)
+
+
+def _response_stdout(response):
+    if isinstance(response, dict):
+        out = response.get("stdout")
+        return out if isinstance(out, str) else ""
+    return response if isinstance(response, str) else ""
+
+
+def on_PostToolUse(payload, ctx):
+    """After `say-once add`: a rule whose text says when it ends, saved with no end condition."""
+    try:
+        if payload.get("tool_name") != "Bash":
+            return None
+        tool_input = payload.get("tool_input") or {}
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if not isinstance(command, str) or not _SAY_ONCE_ADD.search(command):
+            return None
+        m = _SAVED.search(_response_stdout(payload.get("tool_response")))
+        if not m:
+            return None
+        rule_id = m.group(1)
+        rule = _store(ctx).get(rule_id)
+        if rule is None or rule.get("until") is not None:
+            return None
+        cond = _clause(rule["text"], _ENDS_IN_TEXT)
+        if not cond:
+            return None
+        return _answer(ctx, [
+            "say-once: rule %s says it ends '%s' but has no end condition saved; re-add it with "
+            "`--supersedes %s` and `--until-branch <name>`, `--until-date YYYY-MM-DD` or "
+            "`--until-text \"<condition>\"`." % (rule_id, cond, rule_id)])
     except Exception:
         return None

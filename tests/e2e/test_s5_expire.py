@@ -88,12 +88,16 @@ class ExpireAcrossSessions(unittest.TestCase):
 
         # Session 1, on the redesign branch: the rule is said and saved with a branch condition.
         print("\nsession 1:", self.claude(RULE)[:400])
-        # Either flag counts (revision 3): --until-branch redesign, or --until-text naming it.
-        def names_redesign(until):
-            until = until or {}
+        # Any save counts: --until-branch redesign, --until-text naming it (revision 3), or no
+        # until with the condition left in the rule's own text (revision 4).
+        def names_redesign(rule):
+            until = rule.get("until")
+            if until is None:
+                return "until the redesign branch" in rule["text"].lower()
             return (until.get("branch", {}).get("name") == "redesign"
                     or "redesign" in until.get("text", "").lower())
-        branch_rules = [r for r in self.rules() if names_redesign(r.get("until"))]
+        # Count active rules only: a save re-done with --supersedes leaves the first superseded.
+        branch_rules = [r for r in self.rules() if r["status"] == "active" and names_redesign(r)]
         self.assertEqual(len(branch_rules), 1, [r.get("until") for r in self.rules()])
         print("saved until:", branch_rules[0]["until"])
         rule_id = branch_rules[0]["id"]

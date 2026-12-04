@@ -191,3 +191,50 @@ web/index.html alone until the redesign branch is merged"), and revision 3 reads
 the rule text. Reading the same patterns from the rule text when `until` is empty would cover
 this run. It is not built (not in the task). Cleanup verified: no `~/say-once-e2e-s5-*` folder and
 no transcript folder for it remain.
+
+## Revision 4: the condition left in the rule's own text, and a save-time nudge
+
+Built, all in `expire.py`:
+1. **Reading the rule text when no `until` was saved.** The rule's text is read only when `until`
+   is null and the text holds "until". Only the clause after it is used, cut at `, ; ! ?`, a
+   sentence end, or "because". It is judged exactly as revision 3 judges `until.text`: a branch
+   phrasing that names an existing local branch. Nothing else is read from the rule text. As in
+   revision 3, nothing is stored, so the limit noted there applies here too.
+2. **`on_PostToolUse`.** It runs only for a Bash command containing `say-once add` whose
+   `tool_response.stdout` has a `saved <id>` line. Otherwise it returns before any store I/O
+   (tested with a `Store` that raises). If the rule has `until` null and its text holds "until",
+   "once" or "after" followed by a clause, it adds the task's line, scrubbed. The line quotes the
+   stored (already scrubbed) rule text, never `tool_response` (tested with a fake token in the
+   response).
+
+**Tests.** Six new tests (`ConditionLeftInRuleText`). Before the code: 1 failure and 3 errors. The
+two that could not fail without the code (unmerged keeps the rule; text without "until" is
+untouched) were made to fail by mutation:
+- M3, prediction: read the whole rule text instead of the "until" clause, so only the "untouched"
+  test fails. Outcome: exactly that one.
+- M4, prediction: force "met" on the text and rule-text branch path, so the two unmerged tests
+  (revisions 3 and 4) fail. Outcome: those two, plus the revision 3 merged test, which checks that
+  the rule still applies before the merge.
+- Both were reverted from a scratch copy, and the tests were green after.
+
+**Gates.** 178 tests pass in 8.7 s. The no-git run passes (20 skipped), `tests/run-py39` passes
+(22 skipped), and `ast.parse` with 3.9 syntax passes.
+
+**e2e, rerun once: the product worked; the test's count was wrong.** In session 1, haiku first
+saved the rule with no `until`. The new nudge fired, and haiku re-saved it with
+`--until-text "the redesign branch is merged"` and `--supersedes`: "The first save had no end
+condition, so say-once asked for one. I re-saved it with the end condition ... and the old entry
+is now marked superseded." The test then counted both rule files (`2 != 1`, the superseded one
+included) and stopped before sessions 2 and 3. That was the test's defect: it now counts active
+rules only. Not re-run (one run allowed). The same steps were replayed through the hooks with
+haiku's exact saves: a no-`until` add, the PostToolUse nudge, then a re-add with `--until-text`
+and `--supersedes`, a merge one second later, and a rename. Results:
+- Nudge: "say-once: rule r20261204-b20bfe says it ends 'the redesign branch is merged' but has no
+  end condition saved; re-add it with `--supersedes r20261204-b20bfe` ..."
+- Session 2: "say-once: rule ended: Leave web/index.html alone until the redesign branch is merged
+  (branch redesign was merged into main)." The files read `superseded` and `expired`.
+- Session 3: "say-once: CLAUDE.md line 3 names `api/app.py`, which no longer exists; it may now
+  be `api/main.py`. Propose an edit to the person."
+
+Cleanup verified: no `~/say-once-e2e-s5-*` or manual sample folder and no transcript folder of
+this lane remain; the scratch data dir was removed.

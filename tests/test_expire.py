@@ -274,6 +274,81 @@ class BranchWrittenAsText(ExpireCase):
         self.assertTrue(expire.applies(rule, self.ctx()))
 
 
+class ConditionLeftInRuleText(ExpireCase):
+    """Revision 4: no `until` saved, the condition only in the rule's own text."""
+
+    TEXT = "Leave web/index.html alone until the redesign branch is merged"
+
+    def merged(self):
+        default = self.repo()
+        self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "redesign", date=T_LATER)
+        return default
+
+    @needs_git
+    def test_merged_branch_ends_the_rule(self):
+        default = self.merged()
+        rule = self.add(self.TEXT + ", because the redesign rewrites it.")
+        self.assertFalse(expire.applies(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn("(branch redesign was merged into %s)." % default, text)
+        stored = self.get(rule["id"])
+        self.assertEqual((stored["status"], stored["until"]), ("expired", None))
+
+    @needs_git
+    def test_unmerged_branch_keeps_the_rule(self):
+        self.repo()
+        self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        rule = self.add(self.TEXT)
+        self.assertTrue(expire.applies(rule, self.ctx()))
+        expire.on_SessionStart({"source": "startup"}, self.ctx())
+        self.assertEqual(self.get(rule["id"])["status"], "active")
+
+    @needs_git
+    def test_text_without_until_is_untouched(self):
+        self.merged()
+        for text in ("Leave web/index.html alone: the redesign branch is merged weekly",
+                     "Ship on 2026-02-01 once the redesign branch is merged"):
+            rule = self.add(text)
+            self.assertTrue(expire.applies(rule, self.ctx()), text)
+        expire.on_SessionStart({"source": "startup"}, self.ctx())
+        self.assertEqual([r["status"] for r in self.store().list()], ["active", "active"])
+
+    def post(self, command, stdout):
+        payload = {"tool_name": "Bash", "tool_input": {"command": command},
+                   "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False}}
+        return ctx_text(expire.on_PostToolUse(payload, self.ctx()))
+
+    def test_save_time_nudge(self):
+        rule = self.add(self.TEXT)
+        text = self.post("say-once add --text '...' --by person",
+                         "saved %s\nThis rule is global, so it belongs in CLAUDE.md.\n"
+                         % rule["id"])
+        self.assertEqual(text, "say-once: rule %s says it ends 'the redesign branch is merged' "
+                         "but has no end condition saved; re-add it with `--supersedes %s` and "
+                         "`--until-branch <name>`, `--until-date YYYY-MM-DD` or "
+                         "`--until-text \"<condition>\"`." % (rule["id"], rule["id"]))
+        with_until = self.add(self.TEXT, until={"branch": {"name": "redesign", "tip": None}})
+        self.assertEqual(self.post("say-once add", "saved %s\n" % with_until["id"]), "")
+        plain = self.add("Run the tests with make test")
+        self.assertEqual(self.post("say-once add", "saved %s\n" % plain["id"]), "")
+
+    def test_save_nudge_no_store_io_without_a_saved_line(self):
+        with mock.patch.object(expire.store_mod, "Store", side_effect=AssertionError("io")):
+            self.assertEqual(self.post("say-once list", "saved r20260301-abcdef\n"), "")
+            self.assertEqual(self.post("say-once add", "say-once: text must not be empty\n"),
+                             "")
+            self.assertIsNone(expire.on_PostToolUse({"tool_name": "Read"}, self.ctx()))
+
+    def test_save_nudge_scrubs_and_never_quotes_the_response(self):
+        token = gh_token()
+        rule = self.add("Freeze the API until the launch is done")
+        text = self.post("say-once add", "saved %s\n%s\n" % (rule["id"], token))
+        self.assertIn("ends 'the launch is done'", text)
+        self.assertNotIn(token, text)
+
+
 # ---------------------------------------------------------------- SessionStart
 
 def ctx_text(answer):
