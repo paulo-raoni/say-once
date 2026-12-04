@@ -321,7 +321,11 @@ class ConditionLeftInRuleText(ExpireCase):
         return ctx_text(expire.on_PostToolUse(payload, self.ctx()))
 
     def test_save_time_nudge(self):
-        rule = self.add(self.TEXT)
+        # Revision 2 of blind-b: an "until" clause is read by the prompt hook, so it gets no save
+        # nudge; "once <event>" still does.
+        until_rule = self.add(self.TEXT)
+        self.assertEqual(self.post("say-once add", "saved %s\n" % until_rule["id"]), "")
+        rule = self.add(self.TEXT.replace("until", "once"))
         text = self.post("say-once add --text '...' --by person",
                          "saved %s\nThis rule is global, so it belongs in CLAUDE.md.\n"
                          % rule["id"])
@@ -343,7 +347,7 @@ class ConditionLeftInRuleText(ExpireCase):
 
     def test_save_nudge_scrubs_and_never_quotes_the_response(self):
         token = gh_token()
-        rule = self.add("Freeze the API until the launch is done")
+        rule = self.add("Freeze the API once the launch is done")
         text = self.post("say-once add", "saved %s\n%s\n" % (rule["id"], token))
         self.assertIn("ends 'the launch is done'", text)
         self.assertNotIn(token, text)

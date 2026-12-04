@@ -121,6 +121,36 @@ class PlainEnd(test_expire.ExpireCase):
         self.assertNotIn("holds until", text)
 
 
+# ---------------------------------------------------------------- item 2 and 4: the save nudge
+
+class SaveNudge(test_expire.ExpireCase):
+    def nudge(self, text):
+        rule = self.add(text)
+        payload = {"tool_name": "Bash", "tool_input": {"command": "say-once add --text x"},
+                   "tool_response": {"stdout": "saved %s\n" % rule["id"], "stderr": "",
+                                     "interrupted": False}}
+        return ctx_text(expire.on_PostToolUse(payload, self.ctx()))
+
+    def test_an_order_of_steps_is_not_an_end(self):
+        for text in ("Use make test (after npm run build) instead",
+                     "Run the linter after npm run build",
+                     "Deploy after `make build` finishes",
+                     "Run it after git pull",
+                     "Start the worker after ./setup.sh"):
+            self.assertEqual(self.nudge(text), "", text)
+
+    def test_an_end_is_still_named(self):
+        for text, cond in (("Freeze the API once the launch is done", "the launch is done"),
+                           ("Keep the banner after 2026-12-31", "2026-12-31"),
+                           ("Keep the old API after the migration is merged",
+                            "the migration is merged")):
+            self.assertIn("ends '%s'" % cond, self.nudge(text), text)
+
+    def test_until_is_read_by_the_prompt_hook_so_no_save_nudge(self):
+        self.assertEqual(self.nudge("Freeze the API until the launch is done"), "")
+        self.assertEqual(self.nudge("Leave it alone until PR #42 is merged"), "")
+
+
 # ---------------------------------------------------------------- items 4, 5 of the task
 
 class PipedNode(HookCase):

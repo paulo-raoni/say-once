@@ -260,7 +260,46 @@ def _branch(rule, ctx):
 
 
 _UNTIL_IN_TEXT = re.compile(r"(?i)\buntil\s+(.+)")
-_ENDS_IN_TEXT = re.compile(r"(?i)\b(?:until|once|after)\s+(.+)")
+_ENDS_IN_TEXT = re.compile(r"(?i)\b(?:once|after)\s+(.+)")
+# "until ..." is read by the prompt hook (the person saying it ended), so only "once" and "after"
+# are left to the save-time nudge, and only when what follows is an event or a date, never a
+# command: "(after npm run build)" is an order of steps.
+_EVENT_START = {
+    "the", "a", "an", "our", "my", "this", "that", "next", "we", "i", "it", "they", "everything",
+    "all", "pr", "issue", "merge", "release", "launch", "deploy", "deployment", "freeze",
+    "migration", "rollout", "review", "approval", "cutover", "sprint", "demo"}
+_DATE_START = re.compile(r"^(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|"
+                         r"(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\b|today\b|tomorrow\b)",
+                         re.I)
+_TIME_UNITS = {"day", "days", "week", "weeks", "month", "months", "year", "years", "hour",
+               "hours", "minute", "minutes", "time", "times", "each", "every", "per"}
+_COMMANDS = {
+    "npm", "npx", "yarn", "pnpm", "bun", "node", "deno", "python", "python3", "pip", "pip3",
+    "uv", "poetry", "pytest", "make", "cmake", "cargo", "go", "git", "gh", "docker", "kubectl",
+    "bash", "sh", "zsh", "run", "build", "test", "install", "setup", "sudo", "source", "cd",
+    "gradle", "mvn", "dotnet", "bundle", "rake", "composer", "php", "ruby", "curl", "wget",
+    "brew", "apt", "terraform", "pulumi", "tox", "nox", "just", "task"}
+
+
+def _ends_in_text(text):
+    """The condition of an "once ..." or "after ..." clause that names an event or a date."""
+    for m in _ENDS_IN_TEXT.finditer(text or ""):
+        rest = m.group(1)
+        words = rest.replace("`", " ").split()
+        first = words[0].lower().strip("(\"'.,") if words else ""
+        if not first or rest.lstrip().startswith("`") or first in _COMMANDS or \
+                first.startswith(("./", "/", "-", "$")) or "/" in first:
+            continue
+        second = words[1].lower().strip(".,") if len(words) > 1 else ""
+        if first in ("a", "an") and second in _TIME_UNITS or first in _TIME_UNITS:
+            continue
+        if not (_DATE_START.match(first) or first in _EVENT_START or NUMBER.match(first)):
+            continue
+        end = _CLAUSE_END.search(rest)
+        cond = (rest[:end.start()] if end else rest).strip()
+        if cond:
+            return cond
+    return None
 _CLAUSE_END = re.compile(r"[,;!?]|\.(?:\s|$)|\s+because\b", re.I)
 
 
@@ -879,7 +918,7 @@ def on_PostToolUse(payload, ctx):
         rule = _store(ctx).get(rule_id)
         if rule is None or rule.get("until") is not None:
             return None
-        cond = _clause(rule["text"], _ENDS_IN_TEXT)
+        cond = _ends_in_text(rule["text"])
         if not cond:
             return None
         return _answer(ctx, [
