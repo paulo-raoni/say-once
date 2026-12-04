@@ -451,3 +451,95 @@ Revision 4 asks only for the three fixes above.
 
 This branch is based on main before S2 merged. The reviewer's `git merge-tree` against main was
 clean. I did not rebase, because the task does not ask for it.
+
+## Landing review 2
+
+Revision 4, commits after 3c3db2a (07882d1 and 8b45f5c), reviewed by a context that did not write
+or review S3 before.
+
+**Verdict: land.** No regression against 3c3db2a, the leak is fixed, and no secret of a known shape
+got through my attack.
+
+### Findings
+
+1. **Fix 1 holds (my own attack).** A rule was added, SessionStart ran, then the rule file was
+   hand-edited so `text`, `why` and `fails` held six fake secrets built at runtime: an AWS key, a
+   Slack token, an `sk-ant-` key, a random 40-character base64 string, a letters-only `.env` value
+   under `PASSWORD`, and a mixed `.env` value under a non-secret key (`WIDGET_CODE`). `fails` held
+   `push <secret>` for each one. Seven PreToolUse calls were made, one per session, and all seven
+   were refused. In each refusal the secrets read `[secret]` (for example
+   ``say-once: `push [secret]` does not work…``). Then, for each secret, I ran PostToolUseFailure
+   with `<secret> --go` and "command not found", a piped `make <secret> 2>&1 | tail` with
+   "No rule to make target", and UserPromptSubmit with "no, use <secret> instead". None of the six
+   values showed up in any hook's stdout or stderr, or in any file under the data dir (the state).
+   The same script against a 3c3db2a export fails on the first refusal: the AWS key and the other
+   values appear in clear. So the attack reaches the leak, and HEAD closes it.
+2. **The nudge scrub is defence in depth.** A signature that holds a secret never gets a nudge
+   at all: `segment_signature` already returns None when scrubbing changes anything. So that
+   path gave no nudge in my attack, and the new `_scrubbed` call there cannot be reached by a
+   secret in the command. It does no harm.
+3. **Fix 2 holds.** I compared `_NETWORK` at 3c3db2a and at HEAD. At HEAD
+   `ModuleNotFoundError: No module named foo` is no longer a network error, while
+   `npm error code ENOTFOUND`, `getaddrinfo ENOTFOUND`, `ETIMEDOUT`, `ECONNRESET`,
+   "Could not resolve host" and "404 Not Found" still are. The executor's traceback test fails on
+   the 3c3db2a code and passes at HEAD.
+4. **Fix 3 holds.** In a scratch export of HEAD, I neutered each read-only check by hand. Each
+   time, exactly the one matching new test failed: `test_read_only_command_gives_nothing` for line
+   425, and `test_named_read_only_segment_gives_nothing` for line 349. Both tests pass on 3c3db2a,
+   as hardening tests should.
+5. **No regression on the task's cases.** I ran the same script against 3c3db2a and against HEAD.
+   Both gave the same, correct result on every case:
+   - a piped `npm test 2>&1 | tail` with "Missing script" nudges;
+   - `make check | tail` with "No rule to make target" nudges;
+   - `timeout 120 npm test 2>&1 | tail` nudges;
+   - a piped failing test run (AssertionError, "1 failing") gives no nudge;
+   - the refusal comes once per session and again once in a later session (deny, nothing, deny,
+     nothing);
+   - `say-once …` is never refused, alone, after `;`, or by path, even with `--fails "npm test"`.
+
+### For hardening (not blocking)
+
+- Error codes now match only in upper case. Lower-case `econnrefused` alone is no longer read as
+  a network error; it was at 3c3db2a. Real tools print the codes in upper case, and the phrase
+  forms ("connection refused") are still matched in any case. The task asked for this.
+- `_scrubbed` reads the `.env` files again for every outgoing string, which repeats a tree walk the
+  hook has already done. This costs only on the rare refusal and nudge paths.
+- The executor's "Not changed" points stand as before.
+
+### Mutation (prediction written first, at 2026-12-04T20:57:31Z)
+
+- The line I changed is `failures.py` line 58, the whole-word, case-sensitive error-code match
+  `\b(?:ETIMEDOUT|…|ENOTFOUND|EAI_AGAIN)\b`. I turned it back into a case-insensitive substring
+  match, `(?i:ETIMEDOUT|…|EAI_AGAIN)`. The executor did not mutate this line.
+- My prediction: exactly `FailureHook.test_python_traceback_is_not_a_network_error` fails, at
+  its first assertion. Everything else stays green, including `test_ordinary_output_gives_nothing`
+  (its module, `requests`, names no segment).
+- Result: 169 tests ran and exactly that one failed, with "'`python3 -m foo` failed here' not
+  found in ''". This matches the prediction.
+- I reverted with `git checkout -- solution/lib/say_once/failures.py`. Afterwards `git status
+  --short` was empty and `git diff --quiet` held.
+
+### Gates (at 8b45f5c)
+
+- `python3 -B -m unittest discover -s tests`: 169 tests, OK, 8.7 s wall time.
+- `SAY_ONCE_TEST_NO_GIT=1`: 169 tests, OK (1 skipped).
+- `tests/run-py39`: 169 tests, OK (3 skipped).
+- `claude plugin validate solution`: passes. Its one warning is about files in `bin/`, which
+  claude.ai refuses; that is not new.
+- `./check`: "no secrets" passes (85 files). The only FAIL is README.md, still the challenge
+  brief, which S3 does not touch.
+- Secret search with ./check's patterns over the added lines of `git diff main...HEAD`: 1587 added
+  lines, 0 hits. A positive control, a GitHub-shaped token built at runtime, is matched by the
+  same pattern.
+
+### Merged tree
+
+- `git merge-tree --write-tree main HEAD` (main at 25dd655) exits 0 and gives tree 35d155b, with
+  no conflict.
+- I made a throwaway commit of that tree with `git commit-tree`, on no branch, and checked it out
+  in a detached temporary worktree. It holds both `scope.py` and `failures.py`.
+- In that worktree: the full suite ran 205 tests, OK (8.7 s), and the no-git run was OK (1
+  skipped). The behaviour script from finding 5 gave the same result there, with the S2 and S3
+  hooks running on the same events.
+- I removed the worktree with `git worktree remove`. `git worktree list` no longer shows it, and
+  no branch was created.
