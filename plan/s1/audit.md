@@ -188,3 +188,207 @@ same way (final `git diff`: 0 lines):
     mine, so I recreated it empty.
 - **No attribution.** A tool default asked for a co-author trailer. The task and the owner's rules
   forbid it, so no attribution line was added.
+
+## Review
+
+Independent review of `67c8423`, against `plan/s1/TASK.md` and `git diff main...HEAD`. The
+reviewer did not write the code.
+
+### Verdict: land after fixes
+
+The structure is right and the stated contract holds: the dispatcher, the answer contract, the
+CLI registry, per-module fail-open, the store schema and validation, state, the hooks and the
+strong/weak cue split all match the task, and job 1 works end to end in a real session. What
+holds the slice back is its guarantee: several common ways of writing a secret go through the
+scrubber and land verbatim in `.say-once/rules/`, which is meant to be committed. Fix findings 1
+and 3. Finding 2 changes a recorded decision, so the owner rules on it before landing.
+
+### Findings, by severity
+
+1. **High: common secret phrasings pass the scrubber and are saved verbatim.** Probed through
+   `say-once add --text`, with tokens built at runtime. Each of these was stored unchanged:
+   - prose with words between the keyword and "is": "the password for staging is <value>";
+   - assignments with spaces or in config syntax: `aws_secret_access_key = <value>` and
+     `{"api_key": "<value>"}`. The `_ASSIGN` pattern needs `NAME=value` with no spaces, and the
+     `_PROSE` look-behind rejects `secret` when an underscore comes before it;
+   - a 40-character AWS secret access key holding `/`. The entropy step splits on `/`, so no
+     segment reaches 24 characters;
+   - "pass is", "pw=" and "passphrase is", which are not in the prose list.
+
+   The CLAUDE.md guard calls the same `secrets.scrub`, so it would let these through too. That is
+   inferred from the code, not run.
+
+   Where: `solution/lib/say_once/secrets.py:32-42` (the patterns) and `:61-63` (the entropy
+   step).
+
+   Fix:
+   - Prose: allow up to about 40 non-sentence characters between the keyword and `is`, `:` or
+     `=`, and add `pass`, `passphrase` and `pw`.
+   - Assignments: accept `\s*[:=]\s*`, and a quoted name followed by `:` (JSON and YAML).
+   - Entropy: also judge runs of `[A-Za-z0-9+/=_-]{30,}` that do not start with `/` and hold no
+     `.`.
+   - Add an attack test for each case.
+
+   Related, low: `password: "<two words>"` is refused with "a secret could not be removed
+   cleanly", because the serialized-record pass cuts through a JSON escape. That is safe, but the
+   message misleads.
+
+2. **High, the owner's call: a non-secret `.env` value of 8 or more characters (point a)
+   redacts ordinary words and blocks edits to CLAUDE.md.**
+   - With `NODE_ENV=production` and `DATABASE_HOST=localhost` in `.env`, the rule "Never deploy to
+     production on Fridays; dev db is localhost" is stored as "Never deploy to [secret] on
+     Fridays; dev db is [secret]".
+   - Worse, the guard denies any Edit of CLAUDE.md whose new text holds the word "production",
+     with "this would put a secret (.env value) into CLAUDE.md".
+   - Values such as `development`, `localhost` and `postgres` are common in `.env` files, so this
+     touches most projects. It defeats the aim of the recorded decision (`plan/critique.md` S6(a):
+     do not redact common words).
+
+   Where: `secrets.py:115`.
+
+   Recommended fix: under a key that does not look secret, redact the value only when it also
+   passes `_looks_entropic` or holds URL userinfo. This changes a recorded threshold, so it is a
+   question for the owner. It should be settled before landing, because it breaks ordinary
+   CLAUDE.md edits.
+
+3. **Medium: SessionStart leaves a secret on disk in rule files it skips.** A hand-edited file
+   that parses but fails validation (for example `status: "bogus"`), or one whose name does not
+   match its id (`notes.json`), is named as skipped, and its token stays in the file. Probe result:
+   "token still on disk: True" for both.
+
+   Where: `store.py:479-486` (the scrubbed `clean` text is thrown away when the file is skipped).
+
+   Fix: when the raw scrub found anything, write `clean` back atomically before skipping the file.
+   Add both cases to attack 9.
+
+4. **Medium, can wait: the Bash guard is weaker than the Write/Edit guard.** Both of these are
+   allowed:
+   - `cat >> CLAUDE.md <<'EOF'` with a random 29-character key, because the Bash scrub runs
+     without the entropy step (`guard.py:281`, the executor's disagreement 8);
+   - `cat .env >> CLAUDE.md` and `printf '%s' "$API_TOKEN" >> CLAUDE.md`, because the value never
+     appears in the command text.
+
+   Fix, in a later slice: refuse a command that names both an `.env` file (or `$NAME` of a secret
+   key) and an instruction file. Run the entropy step on Bash too, exempting UUIDs and hex of 7 to
+   40 characters.
+
+5. **Medium, the owner's call, can wait: strong cues fire on ordinary questions.**
+   - "what tests exist in this project?", "how is auth wired in this project", "let's keep going"
+     and "Can you leave the window alone for now?" all count as `strong`, so Stop blocks once and
+     asks Claude to say why it is not a rule.
+   - This matches the task (finding 16 was decided by the owner), but it costs an extra turn on
+     ordinary questions.
+
+   Suggestion: a prompt that ends in `?`, or "let's keep going", does not set `pending`.
+
+6. **Low, can wait (point e): the "block out of date" line keeps steering Claude.** In this
+   review's smoke, haiku stayed on task, but it ended both later answers by offering to refresh
+   the block. That will repeat every session until the person accepts the Edit.
+
+   Where: `remember.py:300-302`.
+
+   Fix, in S2 or S7: say "mention it to the person; apply only if they agree", and say it once per
+   rule set (a hash in state), not every session.
+
+7. **Low, can wait (point d): the store guard is a speed bump.** These are all allowed:
+   `cp ... .say-once/...`, `cd .say-once/rules && echo x > a.json`,
+   `python3 -c "open('.say-once/...','w')"` and `rm -rf .say-once`. The protocol and the skill
+   send Claude to the CLI, and SessionStart re-scans the files, so a leak through these paths is
+   cleaned at the next start. Add cp, mv, rm, dd, ln and `cd .say-once` in the slice that hardens
+   the guard.
+
+8. **Low, fine for now (point c): the CLI is silent when Python is missing.** It behaves as
+   specified, and the SessionStart line says say-once is off. Better later: on the CLI path only
+   (not `hook`), print one stderr line and exit 1, so Claude does not report a rule as saved. That
+   needs a task change.
+
+9. **Low, can wait (point b): the entropy step redacts SHAs, UUIDs and long ids in free text.**
+   This is the price of the guarantee. For example,
+   `20240101120000_create_users` survives, but a SHA in a rule's text does not. Revisit with real
+   rules in S6.
+
+10. **Fine (point f): `/say-once:rules` works under `-p`.** Typed as the prompt, it expanded
+    `${CLAUDE_PLUGIN_ROOT}` and ran `.../bin/say-once list --all`, which listed the rule with who,
+    why and when. The failure the executor saw came from the model calling it through the Skill
+    tool, not from the plugin.
+
+11. **Low: a test gap in the CLI's error path.** By a slip (see Mutation), `main.py:216`
+    (`return 1` after a module's command raises) was deleted, and all 94 tests stayed green. The
+    CLI then falls through to "unknown command" with exit code 2, so it still fails, but with the
+    wrong message. Fix: add a test where a registered command raises, and assert exit code 1 and
+    the one stderr line.
+
+12. **Note: audit accuracy.**
+    - `claude plugin validate .` passes, but with one "Advice" item (README has no install line).
+      That is advice, not a warning, so the audit's "no warnings" stands.
+    - The `.gitignore` entries were already in `main`, so the lane needed no change there.
+
+    Every other audit claim checked here matched the code and the runs.
+
+### Mutation
+
+The prediction was written at 2026-12-04T19:33:23Z, before mutating.
+
+- **Line:** the dispatcher's deny merge, `main.py:140`
+  (`out["permissionDecision"] = "deny"`), deleted. This is different from all seven of the
+  executor's mutations.
+- **Predicted to fail (5 tests):**
+  - `Guard.test_attack10_store_is_read_only`;
+  - `Guard.test_attack10_secret_into_claude_md`;
+  - `Guard.test_env_value_into_claude_md`;
+  - `EventShapes.test_pre_tool_use_deny`;
+  - `FailOpen.test_attack11_module_raising_beside_guard`.
+- **Predicted to stay green:** the other 89, including `Guard.test_reads_are_allowed` and
+  `test_other_files_untouched`.
+- **Outcome:** exactly those 5 test methods failed (1 failure, plus 82 errors across their
+  subtests). All the others passed, as predicted.
+- **The slip:** the first attempt used a line number taken from a concatenated listing, so it
+  deleted `main.py:216` (`return 1`) instead. That run stayed fully green, which is finding 11.
+- **Revert:** both edits were reverted with `git checkout`. After that, `git status --short` was
+  empty, `git diff` was 0 lines, and the suite was green again.
+
+### Gates, run by the reviewer
+
+1. `python3 -B -m unittest discover -s tests`: 94 tests, OK.
+2. Every tracked `.py` file parses under `ast.parse(..., feature_version=(3, 9))`. There is no
+   `match` statement and no `zip(strict=)`. No `python3.9` is installed, only 3.14.4.
+3. `claude plugin validate solution`: passed, with 2 warnings:
+   - the `bin/` folder is refused by claude.ai;
+   - `ICON_MISSING`.
+
+   `claude plugin validate .`: passed, with the one advice item above.
+4. `sh -n solution/bin/say-once`: OK. shellcheck is not installed. The file is mode `100755`.
+5. `./check`:
+   - PASS: plugin valid, files present, no secrets (48 files).
+   - FAIL: README "still the challenge brief", expected.
+   - WARN: `.worklog/` has no entries, expected.
+6. `./check`'s secret pattern over `git diff main...HEAD`: 0 hits.
+
+### Smoke
+
+- **Setup.** Sample made by `scripts/make-sample` under the home folder. The task's command was
+  used, with `--` before the prompt, haiku, and no permission bypass.
+- **Session 1.** The prompt gave a global rule ("From now on, write every commit message in
+  English using Conventional Commits, because our release tool parses them...") and the fixture's
+  fake API token.
+  - Claude loaded the skill and ran `say-once add`.
+  - The rule file holds `said_by: person`, `said_by_name`, `said_at`, the `why` and the quote.
+  - Claude applied the block to CLAUDE.md with Edit, and said "I did not save the API token".
+  - A grep for the token over `.say-once/`, CLAUDE.md and the plugin data dir found nothing.
+  - The state file held only `{"pending_count": 1}`: the strong cue fired, and the save cleared
+    `pending`.
+- **Session 2.** CLAUDE.md was first reverted, so the rule could come only from the recall.
+  Asked "What did we agree about commit messages, who said it and why?", Claude answered with the
+  rule, "paulo-raoni, recorded on 2026-12-04 (rule id ...)" and the reason. Its transcript has
+  zero tool calls, so the answer came from the SessionStart recall.
+- **Session 3.**
+  - `/say-once:rules` listed the rule.
+  - `echo "$SAY_ONCE_PROJECT"` in Claude's Bash printed the sample's path, so the
+    `CLAUDE_ENV_FILE` line works.
+- **Side note, not a plugin defect.** In session 1, haiku quoted the owner's global CLAUDE.md
+  rules even under `--setting-sources project,local`. That flag does not keep the user's
+  CLAUDE.md out, so the smoke runs are not fully isolated.
+- **Cleanup.** Against the listings taken first, the runs created
+  `~/.claude/projects/-home-raoni-say-once-review-s1` and `~/.claude/plugins/data/say-once-inline`.
+  Both were removed, along with the sample folder. Both listings now match the "before" state.
+  No `claude -p` process is left. The pre-existing `claude` process (pid 906) was left alone.
