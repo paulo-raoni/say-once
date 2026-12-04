@@ -182,6 +182,20 @@ class Cli(DispatchCase):
             self.assertEqual(main.run_cli(["y", "--flag"]), 3)
         self.assertEqual(calls, ["remember", "scope-y"])
 
+    def test_command_that_raises(self):
+        """Review finding 11: exit 1 and one stderr line, without the input."""
+        token = gh_token()
+
+        def boom(argv, ctx):
+            raise RuntimeError("bad " + " ".join(argv))
+        out, err = io.StringIO(), io.StringIO()
+        mods = {"remember": fake(COMMANDS={"x": boom})}
+        with mock.patch.object(main, "_load", lambda n: mods.get(n)), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            self.assertEqual(main.run_cli(["x", token]), 1)
+        self.assertEqual(err.getvalue(), "say-once: remember: RuntimeError\n")
+        self.assertEqual(out.getvalue(), "")
+
     def test_unknown_command_not_echoed(self):
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
