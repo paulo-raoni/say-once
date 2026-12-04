@@ -7,6 +7,8 @@ One JSON file per session, replaced atomically. Without a data dir (the CLI from
 Claude's Bash, tests) every call is a no-op.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -22,6 +24,22 @@ def _path(ctx):
     if not data_dir:
         return None
     return os.path.join(data_dir, "session-%s.json" % ctx.session_id)
+
+
+@contextlib.contextmanager
+def _locked(path):
+    """Exclusive lock on a lock file next to the session file, around a read-modify-write."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd = os.open(path[:-len(".json")] + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _load(path):
@@ -86,9 +104,10 @@ def set(ctx, key, value):  # noqa: A001 - the API name is fixed by the slice pla
     path = _path(ctx)
     if path is None:
         return
-    data = _load(path)
-    data[key] = value
-    _save(path, data)
+    with _locked(path):
+        data = _load(path)
+        data[key] = value
+        _save(path, data)
 
 
 def add_item(ctx, key, item):
@@ -97,18 +116,19 @@ def add_item(ctx, key, item):
     path = _path(ctx)
     if path is None:
         return
-    data = _load(path)
-    items = data.get(key)
-    if items is None:
-        items = []
-    if not isinstance(items, list):
-        raise ValueError("state key does not hold a list")
-    if item in items:
-        return
-    items = items + [item]
-    _check(key, items)
-    data[key] = items
-    _save(path, data)
+    with _locked(path):
+        data = _load(path)
+        items = data.get(key)
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError("state key does not hold a list")
+        if item in items:
+            return
+        items = items + [item]
+        _check(key, items)
+        data[key] = items
+        _save(path, data)
 
 
 def has_item(ctx, key, item):
@@ -120,7 +140,8 @@ def reset(ctx, key):
     path = _path(ctx)
     if path is None or not os.path.exists(path):
         return
-    data = _load(path)
-    if key in data:
-        del data[key]
-        _save(path, data)
+    with _locked(path):
+        data = _load(path)
+        if key in data:
+            del data[key]
+            _save(path, data)

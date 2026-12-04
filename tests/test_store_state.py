@@ -143,7 +143,8 @@ class State(unittest.TestCase):
         state.reset(self.ctx, "pending")
         self.assertIsNone(state.get(self.ctx, "pending"))
         self.assertEqual(state.get(self.ctx, "shown"), "r20261204-abcdef")
-        self.assertEqual(os.listdir(os.path.join(self.tmp, "d")), ["session-%s.json" % UUID])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, "d"))),
+                         ["session-%s.json" % UUID, "session-%s.lock" % UUID])
 
     def test_values_are_small(self):
         with self.assertRaises(ValueError):
@@ -164,6 +165,22 @@ class State(unittest.TestCase):
         self.assertEqual(state.get(self.ctx, "refused"), ["a", "b"])
         state.reset(self.ctx, "shown")
         self.assertIsNone(state.get(self.ctx, "shown"))
+
+    def test_concurrent_add_item_keeps_every_item(self):
+        """Parallel hooks: 20 processes adding at once lose nothing."""
+        import subprocess
+        import sys
+        code = ("import sys; sys.path.insert(0, %r)\n"
+                "from say_once import state\nfrom say_once.main import Ctx\n"
+                "ctx = Ctx('/p', %r, %r, None)\n"
+                "state.add_item(ctx, 'shown', sys.argv[1])\n"
+                % (support.LIB, self.ctx.data_dir, UUID))
+        procs = [subprocess.Popen([sys.executable, "-B", "-c", code, "item-%02d" % i])
+                 for i in range(20)]
+        for p in procs:
+            self.assertEqual(p.wait(timeout=30), 0)
+        self.assertEqual(sorted(state.get(self.ctx, "shown")),
+                         ["item-%02d" % i for i in range(20)])
 
     def test_list_limits(self):
         for bad in (["a" * 65], [1], ["a"] * 501, [["nested"]]):
