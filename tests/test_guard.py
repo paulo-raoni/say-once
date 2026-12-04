@@ -80,6 +80,18 @@ class SecretsIntoInstructions(GuardCase):
         self.assertIn(".env value", reason or "")
         self.assertNotIn("guard-env-val-33", reason)
 
+    def test_env_rule_in_claude_md_edits(self):
+        """Item 8: harmless .env values do not block CLAUDE.md edits; others still do."""
+        with open(os.path.join(self.root, ".env"), "w") as f:
+            f.write("NODE_ENV=production\nPORT=3000\nADMIN_CODE=letmein2024\nSESSION_NAME=x\n")
+        ok = "- Never deploy to production on Fridays; the app listens on 3000."
+        self.assertIsNone(self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                            "new_string": ok}))
+        reason = self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                   "new_string": "admin code letmein2024"})
+        self.assertIn(".env value", reason or "")
+        self.assertNotIn("letmein2024", reason)
+
     def test_other_files_untouched(self):
         self.assertIsNone(self.pre("Write", {"file_path": "src/a.py",
                                              "content": support.gh_token()}))

@@ -166,12 +166,33 @@ class EnvFiles(unittest.TestCase):
         values = secrets.load_env_values(self.root)
         self.assertEqual(values, ["depth-four-99"])
 
-    def test_thresholds(self):
-        self.put(".env", "DB_PASS=abcd\nPORT=3000\nNAME=shortval\n")
+    def test_owner_rule_for_env_values(self):
+        """Item 8: secret keys always redact; other keys keep only clearly harmless values."""
+        url = "http://" + "proxy:" + "Hidden42pw" + "@proxy.local:8080"
+        self.put(".env", "NODE_ENV=production\nPORT=3000\nDEBUG=true\nLOG_LEVEL=info\n"
+                         "RATIO=0.75\nADMIN_CODE=letmein2024\nSESSION_NAME=x\nDB_PASS=ab\n"
+                         "PROXY_URL=" + url + "\nAPI_HOST=api.internal.example\n"
+                         "COOKIE_DOMAIN=example\nAPP_SALT=s\nTIMEOUT_LABEL=averyveryverylongword\n")
         values = secrets.load_env_values(self.root)
-        self.assertIn("abcd", values)
-        self.assertIn("shortval", values)
-        self.assertNotIn("3000", values)
+        for kept in ("production", "3000", "true", "info", "0.75"):
+            self.assertNotIn(kept, values, kept)
+        for redacted in ("letmein2024", "x", "ab", url, "api.internal.example", "s", "example",
+                         "averyveryverylongword"):
+            self.assertIn(redacted, values, redacted)
+        text = ("deploy to production on port 3000 with debug true; code letmein2024; "
+                "proxy " + url + "; session x; host api.internal.example")
+        clean, hits = scrub(text, values)
+        self.assertIn("deploy to production on port 3000 with debug true", clean)
+        for needle in ("letmein2024", "Hidden42pw", "api.internal.example"):
+            self.assertNotIn(needle, clean)
+        self.assertIn("session [secret]", clean)
+        self.assertIn(".env value", hits)
+
+    def test_short_values_match_whole_tokens(self):
+        self.put(".env", "SESSION_TTL=30\n")
+        values = secrets.load_env_values(self.root)
+        clean, _ = scrub("retry 300 times, wait 30 s", values)
+        self.assertEqual(clean, "retry 300 times, wait [secret] s")
 
     def test_url_encoded(self):
         self.put(".env", "DB_PASSWORD=p@ss w0rd!\n")

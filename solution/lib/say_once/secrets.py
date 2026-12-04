@@ -26,9 +26,16 @@ _TOKENS = [
     ("bearer token", re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/-]{20,}=*"), r"\1" + SECRET),
 ]
 
-_SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|DSN|AUTH", re.I)
+# A name that marks its value as secret: in .env files and in NAME=value assignments.
+_SECRET_NAME = re.compile(
+    r"KEY|SECRET|TOKEN|PASS|PWD|AUTH|CREDENTIAL|PRIVATE|SALT|COOKIE|SESSION|DSN", re.I)
+# Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
+# number (ports included), or a short word of letters only.
+_HARMLESS_VALUE = re.compile(r"^(?:true|false|[+-]?\d+(?:\.\d+)?|[A-Za-z]{1,16})$", re.I)
+_URL_WITH_USER = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+@")
+# Values shorter than this are matched as whole tokens, not inside longer words or numbers.
+_SHORT_VALUE = 4
 
-# NAME=value and export NAME=value; the name is judged by _SECRET_NAME.
 # NAME=value, export NAME=value, NAME = value, NAME: value, "name": "value" (JSON and YAML).
 # The name is judged by _SECRET_NAME.
 _ASSIGN = re.compile(
@@ -121,7 +128,10 @@ def _parse_env_value(raw):
 
 
 def load_env_values(root):
-    """Secret-looking values from the project's .env files: in memory only, never written.
+    """Values from the project's .env files that must never be stored: in memory only.
+
+    Under a secret-looking key (or when the value is a URL with a user in it) every value is
+    taken, at any length; under any other key only values that are not clearly harmless.
 
     Reads .env, .env.*, .envrc at any depth up to 4, skipping .git and node_modules
     and the example/sample/template files.
@@ -148,8 +158,10 @@ def load_env_values(root):
                 if not m:
                     continue
                 key, value = m.group(1), _parse_env_value(m.group(2))
-                limit = 4 if _SECRET_NAME.search(key) else 8
-                if len(value) >= limit:
+                if not value:
+                    continue
+                if (_SECRET_NAME.search(key) or _URL_WITH_USER.match(value)
+                        or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
     return sorted(values, key=len, reverse=True)
 
@@ -162,8 +174,14 @@ def _env_forms(value):
 def _scrub_once(text, env_values, use_entropy, hits):
     for value in env_values or ():
         for form in _env_forms(value):
-            if form and form in text:
-                text = text.replace(form, SECRET)
+            if not form or form not in text:
+                continue
+            if len(form) < _SHORT_VALUE:
+                pattern = r"(?<![A-Za-z0-9])" + re.escape(form) + r"(?![A-Za-z0-9])"
+                text, n = re.subn(pattern, SECRET, text)
+            else:
+                text, n = text.replace(form, SECRET), 1
+            if n:
                 hits.add(".env value")
 
     for kind, pattern, repl in _TOKENS:

@@ -37,6 +37,9 @@ BLOCK_HEADING = "## Agreed rules (say-once)"
 NOT_GIVEN = "not given"
 
 
+_MISSING = object()
+
+
 class RuleError(ValueError):
     """A record that does not fit the schema. The message names a field, never a value."""
 
@@ -463,6 +466,55 @@ class Store(object):
                 pass
             raise
 
+    @staticmethod
+    def _take_system(rec):
+        """Remove the system fields that are valid by format from a raw record; return them.
+
+        Those are never scrubbed (a session id is a UUID by design). A system field that fails
+        its format stays in the record and is scrubbed like any text.
+        """
+        def take(container, key, ok):
+            if isinstance(container, dict) and key in container and ok(container[key]):
+                return container.pop(key)
+            return _MISSING
+
+        def is_str(regex):
+            return lambda v: isinstance(v, str) and bool(regex.match(v))
+
+        plain = {
+            "id": is_str(ID_RE), "said_at": is_str(STAMP_RE),
+            "said_by": lambda v: v in ("person", "claude"),
+            "mode": lambda v: v in ("remind", "block"),
+            "strikes": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "status": lambda v: v in STATUSES,
+            "supersedes": lambda v: isinstance(v, list) and all(
+                isinstance(i, str) and ID_RE.match(i) for i in v),
+            "superseded_by": lambda v: v is None or (isinstance(v, str) and bool(ID_RE.match(v))),
+        }
+        out = {"plain": {}}
+        for key, ok in plain.items():
+            value = take(rec, key, ok)
+            if value is not _MISSING:
+                out["plain"][key] = value
+        out["session_id"] = take(rec.get("source"), "session_id", is_str(SESSION_RE))
+        until = rec.get("until") if isinstance(rec.get("until"), dict) else None
+        out["until_date"] = take(until, "date", is_str(DATE_RE))
+        branch = until.get("branch") if until else None
+        out["tip"] = take(branch, "tip", lambda v: v is None or (isinstance(v, str)
+                                                                  and bool(SHA_RE.match(v))))
+        return out
+
+    @staticmethod
+    def _put_back_system(rec, system):
+        rec.update(system["plain"])
+        if system["session_id"] is not _MISSING and isinstance(rec.get("source"), dict):
+            rec["source"]["session_id"] = system["session_id"]
+        until = rec.get("until") if isinstance(rec.get("until"), dict) else None
+        if system["until_date"] is not _MISSING and until is not None:
+            until["date"] = system["until_date"]
+        if system["tip"] is not _MISSING and until and isinstance(until.get("branch"), dict):
+            until["branch"]["tip"] = system["tip"]
+
     def rescan(self):
         """Re-scan every rule file's raw text with the full scrubber; redact in place.
 
@@ -479,19 +531,36 @@ class Store(object):
             except OSError:
                 skipped.append(name)
                 continue
-            clean, found = secrets.scrub(raw, self.env_values, use_entropy=False)
+            # System fields valid by format are set aside, so the raw pass cannot take a
+            # session id for a secret; everything else, unknown keys included, is scrubbed.
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                system = self._take_system(parsed)
+                text = json.dumps(parsed, indent=2, sort_keys=True, ensure_ascii=False)
+            else:
+                system, text = None, raw
+            clean, found = secrets.scrub(text, self.env_values, use_entropy=False)
             kinds.update(found)
+            rec = None
+            try:
+                rec = json.loads(clean)
+                if not isinstance(rec, dict):
+                    raise ValueError
+                if system is not None:
+                    self._put_back_system(rec, system)
+                    clean = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            except ValueError:
+                rec = None
 
             def skip():
                 skipped.append(name)
                 if found:
                     self._write_raw(path, clean)
 
-            try:
-                rec = json.loads(clean)
-                if not isinstance(rec, dict):
-                    raise ValueError
-            except ValueError:
+            if rec is None:
                 skip()
                 continue
             extra = [k for k in rec if k not in FIELDS]
