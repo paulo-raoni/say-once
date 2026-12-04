@@ -1,6 +1,6 @@
 """Job 1: remember what was agreed, and why.
 
-CLI (from Claude's Bash): add, list, forget, block.
+CLI (from Claude's Bash): add, why, list, forget, block.
 Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
 PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
 """
@@ -19,22 +19,36 @@ from say_once.main import Parser
 
 # ---------------------------------------------------------------- cues
 
+# Up to 60 characters of one sentence; a dot inside a word (`Checkout.jsx`) is not its end.
+_TO_ALONE = r"(?:[^.!?\n]|\.(?=\S)){0,60}?\balone\b"
+
 _WEAK_CUES = [
     r"\buntil\b", r"\bbecause\b", r"\bdon'?t\b", r"\bdo not\b", r"\bno,", r"\bactually\b",
     r"\bwe use\b", r"\balways\b", r"\bnever\b",
     # Every strong cue counts as weak inside a question, or in a "let's keep going" phrasing.
     r"\bfrom now on\b", r"\bwe decided\b", r"\bwe agreed\b", r"\bremember that\b",
-    r"\bin this project\b", r"\blet'?s keep\b", r"\bleave\b[^.!?\n]{0,60}?\balone\b",
+    r"\bin this project\b", r"\blet'?s keep\b", r"\bleave\b" + _TO_ALONE,
 ]
 # Strong only when the sentence holding the cue does not end in "?".
 _STRONG_CUES = [cue + r"(?![^.!?\n]*\?)" for cue in (
     r"\bfrom now on\b", r"\bwe decided\b", r"\bwe agreed\b", r"\bremember that\b",
     r"\bin this project\b",
     r"\blet'?s keep\b(?!\s+(?:going|trying|looking|it\s+(?:going|up))\b)",
-    r"\bleave\b[^.!?\n]{0,60}?\balone\b",
+    r"\bleave\b" + _TO_ALONE,
 )]
 _ALWAYS_NEVER = re.compile(r"\b(?:always|never)\b", re.I)
 _BECAUSE = re.compile(r"\bbecause\b", re.I)
+# `always` or `never` used as an order: it opens a clause ("In api only, never use ...", "Also
+# remember: always run ..."), the sentence is not a question, and it is not one of the idioms
+# that only look like an order.
+_ORDER = re.compile(
+    r"(?:^|[.!?;:,\n])\s*(?:(?:please|and|but|also|just|so|ok|okay|here|only|then)\s+)*"
+    r"(?:always|never)\b"
+    r"(?!\s+(?:mind|forget|worry|been|seen|was|were|is|are|am|the\s+same|happens?|happened|"
+    r"nice|good|great|fun|easy|hard|thought|knew|wanted|liked|did|does|has|have|had|mean|"
+    r"meant|know|noticed|heard|wondered|really|quite|so|too|very|a|an|that|this|it|"
+    r"seems?|looks?|felt|feels?)\b)"
+    r"(?![^.!?\n]*\?)", re.I)
 _WEAK = re.compile("|".join(_WEAK_CUES + _STRONG_CUES), re.I)
 _STRONG = re.compile("|".join(_STRONG_CUES), re.I)
 
@@ -44,32 +58,37 @@ def cue_strength(prompt):
     if not isinstance(prompt, str):
         return None
     text = prompt.replace("’", "'")
-    if _STRONG.search(text) or (_ALWAYS_NEVER.search(text) and _BECAUSE.search(text)):
+    if _STRONG.search(text) or _ORDER.search(text) \
+            or (_ALWAYS_NEVER.search(text) and _BECAUSE.search(text)):
         return "strong"
     if _WEAK.search(text):
         return "weak"
     return None
 
 
+NO_REASON = ("If no reason was given, save it now without --why, then ask the person why, once; "
+             "when they answer, run `say-once why <id> \"<reason>\"`. Never end a turn asking "
+             "why without saving.")
+
 NUDGE = ("say-once: this prompt may state a decision, preference, constraint or correction. "
-         "If it does, save it with `say-once add` (who said it, why, and a short quote); if no "
-         "reason was given, ask once. Never put a secret value in it.")
+         "If it does, save it with `say-once add` (who said it, why, and a short quote). "
+         + NO_REASON + " Never put a secret value in it.")
 
 PROTOCOL = (
     "say-once keeps this project's agreed rules in .say-once/. When the person states a "
     "decision, preference, constraint or correction, save it with `say-once add --text ... "
-    "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific "
-    "folders, commands or words, pass `--path`, `--command` or `--keyword`. If no reason was "
-    "given, ask once. Never save a credential value: save where it lives instead. Change rules "
-    "only through say-once.")
+    "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific folders, "
+    "commands or words, pass `--path`, `--command` or `--keyword`. " + NO_REASON
+    + " Never save a credential: save where it lives instead. Change rules only with say-once.")
 
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")
 
-STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: save it with "
-              "`say-once add`, or say in one line why it is not a rule.")
+STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: save it now with "
+              "`say-once add` (leave --why out if no reason was given), then ask why; or say in "
+              "one line why it is not a rule.")
 
-SAVE_WORDS = ("add", "learn", "strike", "forget")
+SAVE_WORDS = ("add", "learn", "strike", "forget", "why")
 
 # What "already shown or refused this session" means is lost with the context on compaction.
 COMPACT_RESETS = ("shown", "refused", "fails_refused")
@@ -118,7 +137,10 @@ def _block_report(store, root, rules=None, env=None):
     lines = []
     claude_md = os.path.join(root, "CLAUDE.md")
     if store_mod.block_matches(root, rules):
-        lines.append("CLAUDE.md already holds this block; nothing to apply.")
+        if store_mod.block_on_disk(root) is None:
+            lines.append("No rule belongs in the CLAUDE.md block; nothing to apply.")
+        else:
+            lines.append("CLAUDE.md already holds this block; nothing to apply.")
     elif not os.path.exists(claude_md):
         lines.append("CLAUDE.md does not exist: create it with Write, holding this block:")
     elif store_mod.block_on_disk(root) is None:
@@ -237,6 +259,33 @@ def cmd_add(argv, ctx):
     return 0
 
 
+def cmd_why(argv, ctx):
+    p = Parser(prog="say-once why", allow_abbrev=False,
+               description="Set the reason of a saved rule; its scope and everything else stay.")
+    p.add_argument("id", help="the rule id")
+    p.add_argument("reason", help="the reason the person gave")
+    a = p.parse_args(argv)
+    if not store_mod.ID_RE.match(a.id):
+        return _fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
+    if not a.reason.strip():
+        return _fail("why takes the reason as its second word")
+    store = _store(ctx)
+    rule = store.get(a.id)
+    if rule is None or rule["status"] != "active":
+        return _fail("no active rule with that id in this project")
+    try:
+        rule = store.update(a.id, {"why": a.reason})
+    except store_mod.RuleError as e:
+        return _fail(str(e))
+    _say("updated %s: the reason is saved" % a.id)
+    if store.last_hits:
+        _say("secrets removed before saving (%s): stored as [secret]."
+             % ", ".join(store.last_hits))
+    if store_mod.is_global(rule):
+        _say(_block_report(store, ctx.root))
+    return 0
+
+
 def cmd_list(argv, ctx):
     p = Parser(prog="say-once list", allow_abbrev=False, description="List the rules.")
     p.add_argument("--all", action="store_true", help="include retired, expired, superseded")
@@ -292,7 +341,8 @@ def cmd_block(argv, ctx):
     return 0
 
 
-COMMANDS = {"add": cmd_add, "list": cmd_list, "forget": cmd_forget, "block": cmd_block}
+COMMANDS = {"add": cmd_add, "why": cmd_why, "list": cmd_list, "forget": cmd_forget,
+            "block": cmd_block}
 
 
 # ---------------------------------------------------------------- hooks
