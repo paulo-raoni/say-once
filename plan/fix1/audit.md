@@ -28,8 +28,11 @@ Branch `fix/add-scrub-scope-exempt`, three commits on main: fix 1, fix 2, this a
   assignments) and `_exempt_say_once`, called from `rules_for_call` for Bash only. No other helper
   was edited; `bash_touches`, `split_segments`, `strip_assignments` and `_split_redirects` are
   called, not changed.
-- A say-once segment keeps only its redirect targets, judged as a write; its path arguments and
-  command prefixes are dropped. Other segments are untouched.
+- What is exempt (corrected in the fix round): in a say-once segment with no substitution, every
+  word is dropped from path and command-prefix matching, not only its path arguments; only its
+  redirect targets (`>`, `>>`, `&>`, `>|`, `>&` and their file) stay, judged as a write. What is
+  not exempt: a say-once segment whose words hold a backtick, `$(`, `>(` or `<(` is judged whole,
+  exactly as on main; every other segment of the command is judged as on main.
 - `_exempt_say_once` re-splits the command to recover each segment's redirect targets, so it
   repeats `bash_touches`' `cd` tracking (three lines) to resolve relative targets after a `cd`.
   If its segment count ever differs from `bash_touches`', it returns the touches unchanged (no
@@ -149,4 +152,36 @@ and `git diff --stat` were empty afterwards. (The audit names no mutation by the
   gh_token()`, a runtime builder, not a value. No literal secret.
 - `git merge-tree --write-tree main HEAD`: clean (main is the merge base).
 - Each commit on its own (`20d5d52`, `c7a80f8`, `f1023cb`): suite OK and no-git run OK.
+- E2E: not run, as the task says.
+
+## Fixes
+
+Revision 3, after the landing review. One commit, `fix(scope): judge a say-once segment whole
+when it holds a substitution`, then this audit update.
+
+- Finding 1 (regression): `_exempt_say_once` now applies no exemption to a say-once segment when
+  any of its words holds a backtick, `$(`, `>(` or `<(`. The check sits inside the helper; no
+  other function and no module constant changed. Two tests added to `SayOnceExempt`:
+  `` say-once list `cp a web/legacy/y` `` and `say-once list >(tee web/legacy/y)` are refused once
+  on an unshown `web/legacy/**` rule, then allowed. Both were seen failing on the code before the
+  fix (allowed instead of refused), and pass after it.
+- Finding 6 (audit wording): the Fix 2 section now says that every word of an exempt say-once
+  segment is dropped, not only path arguments, and names what stays judged. The review's other
+  wording point stands as written: `_exempt_say_once` calls `split_segments`,
+  `strip_assignments`, `_split_redirects` and `relpath_of`, and receives `bash_touches`' result
+  from `rules_for_call`.
+- Not changed: the "for hardening" items (quoted substitutions, `.env` loaded on every `add`,
+  blank lines in `test_scope.py`, `say-once <anything>` trusted) are outside this round.
+- While working I created a `solution/lib/say_once/__pycache__` folder by importing the package
+  without `-B` during an inspection; `test_packaging` caught it and I deleted it. None was
+  committed.
+
+### Gates (fix round)
+
+- Unit suite: 285 OK, 13.0 s wall.
+- No-git run: 285 OK, 20 skipped.
+- `tests/run-py39`: OK, 22 skipped.
+- `claude plugin validate solution`: passed, with the existing `bin/` warning.
+- `./check`: only the README FAIL; "no secrets" PASS.
+- Secret search over the added lines against main: no hit.
 - E2E: not run, as the task says.
