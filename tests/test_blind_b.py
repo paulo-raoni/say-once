@@ -415,6 +415,39 @@ class WayOn(HookCase):
         self.assertTrue(r.endswith("Run `APP_ENV=test python3 -m unittest` instead and carry "
                                    "on."), r)
 
+    # ---- fix round, item 5 (from the landing review)
+
+    def test_a_whole_quoted_or_backticked_span_is_taken(self):
+        r = self.reason("Use 'npm run build && node --test test/*.test.js'; npm test does not "
+                        "work here", "npm test")
+        self.assertTrue(r.endswith("Run `npm run build && node --test test/*.test.js` instead "
+                                   "and carry on."), r)
+        r = self.reason("Run `node --test test/money.test.js` instead; npm test is broken",
+                        "npm test")
+        self.assertTrue(r.endswith("Run `node --test test/money.test.js` instead and carry on."),
+                        r)
+
+    def test_an_alias_of_the_failing_command_is_not_an_alternative(self):
+        for text in ("Use npm run test, npm test is broken", "Use npm t, npm test is broken",
+                     "Use `npm run-script test`; npm test is broken",
+                     "Use `npm run test -- --watch`; npm test is broken"):
+            self.assertTrue(self.reason(text, "npm test").endswith(failures.WAY_ON_NONE), text)
+
+    def test_the_first_alternative_that_is_not_an_alias(self):
+        r = self.reason("npm test fails; npm run test also fails; use make test", "npm test")
+        self.assertTrue(r.endswith("Run `make test` instead and carry on."), r)
+
+    def test_nothing_malformed_is_named(self):
+        r = self.reason("Use docker: docker compose run app npm test", "npm test")
+        self.assertNotIn("`docker:", r)
+        self.assertTrue(r.endswith("Run `docker compose run app npm test` instead and carry "
+                                   "on."), r)
+
+    def test_a_credential_in_the_alternative_is_not_named(self):
+        pw = "hunter2" + "plain"
+        r = self.reason("Use `mycli -p%s shop`; npm test is broken" % pw, "npm test")
+        self.assertTrue(r.endswith(failures.WAY_ON_NONE), r)
+
 
 if __name__ == "__main__":
     unittest.main()

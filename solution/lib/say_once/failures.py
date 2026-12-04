@@ -90,8 +90,11 @@ _KNOWN = ("make", "gmake", "npm", "npx", "yarn", "pnpm", "bun", "node", "python"
           "dotnet", "bundle", "rake", "docker", "docker-compose", "bash", "sh", "just", "task",
           "deno", "composer", "php", "ruby", "tox", "nox", "git")
 _CMD_IN_TEXT = re.compile(
-    r"(?<![\w./-])((?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:%s)\b[^;.,\n`]*)" %
+    r"(?<![\w./-])((?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:%s)\b(?!:)(?:[^;,\n`]|\.(?=\S))*)" %
     "|".join(re.escape(k) for k in _KNOWN))
+_QUOTED = re.compile(r"'([^'\n]+)'|\"([^\"\n]+)\"")
+_NPM_LIKE_RUN = ("npm", "yarn", "pnpm")
+_KNOWN_NAMES = set(_KNOWN) | {"gradlew"}
 _CMD_END = re.compile(r"\s+(?:instead|rather|not|because|since|when|as|does|doesn't|do|is|fails|"
                       r"cannot|can't|never|which|but|and then|so)\b.*$", re.I)
 
@@ -442,25 +445,55 @@ def attribute(command, text):
     return hits[0]
 
 
-def way_on(text, fails):
+def _canon(words):
+    """A command's words with flags between words dropped and the npm script aliases folded:
+    `npm run test`, `npm run-script test`, `npm t` and `npm tst` are `npm test`."""
+    words = _norm(_strip_env(list(words)))
+    if len(words) >= 2 and os.path.basename(words[0]) in _NPM_LIKE_RUN:
+        if words[1] in ("run", "run-script") and len(words) >= 3:
+            words = [words[0]] + words[2:]
+        if len(words) >= 2 and words[1] in ("t", "tst"):
+            words = [words[0], "test"] + words[2:]
+    return words
+
+
+def way_on(text, fails, scrub=None):
     """The line that leads on from a refusal: the lesson's working command, in backticks.
 
-    It is the first backticked span, or the first known command in the lesson's text, that does
-    not run any of the lesson's own failing prefixes. None of them, and the line is general.
+    It is the first whole backticked or quoted span, or the first known command in the lesson's
+    text, that does not start with any of the lesson's own failing prefixes (or an alias of one),
+    is not malformed (`tool:`), holds no credential and is unchanged by `scrub`. None of them,
+    and the line is general.
     """
-    def own(cmd):
+    def usable(cmd):
         try:
             words = shlex.split(cmd)
         except ValueError:
-            return True
-        return not words or any(matches(p, words) for p in fails)
+            return False
+        if not words or words[0].endswith(":") or os.path.basename(words[0]) not in _KNOWN_NAMES \
+                and not _ASSIGNMENT.match(words[0]):
+            return False
+        canon = _canon(words)
+        for p in fails:
+            try:
+                want = _canon(shlex.split(p))
+            except ValueError:
+                return False
+            if want and canon[:len(want)] == want:
+                return False
+        if _signature(words)[1] is not None:
+            return False  # a credential flag, or a word that may be one
+        if scrub is not None and scrub(cmd) != cmd:
+            return False
+        return True
 
     candidates = [m.strip() for m in _BACKTICK.findall(text or "")]
+    candidates += [(a or b).strip() for a, b in _QUOTED.findall(text or "")]
     for m in _CMD_IN_TEXT.finditer(text or ""):
         candidates.append(_CMD_END.sub("", m.group(1)).strip())
     for cmd in candidates:
         cmd = " ".join(cmd.split())
-        if cmd and len(cmd) <= 120 and "`" not in cmd and not own(cmd):
+        if cmd and len(cmd) <= 160 and "`" not in cmd and usable(cmd):
             return WAY_ON % cmd
     return WAY_ON_NONE
 
@@ -604,7 +637,8 @@ def on_PreToolUse(payload, ctx):
             return {"deny": _scrubbed(ctx, DENY % (
                 _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
                 rule["said_at"][:10], rule["id"], rule["id"],
-                way_on(_flat(rule["text"]), rule["fails"])))}
+                way_on(_flat(rule["text"]), rule["fails"],
+                       lambda c: _scrubbed(ctx, c))))}
         return None
     except Exception:
         return None
