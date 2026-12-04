@@ -13,7 +13,7 @@ import shlex
 import subprocess
 import sys
 
-from say_once import state
+from say_once import secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -103,8 +103,15 @@ def _describe(rule):
         rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
 
 
-def _block_report(store, root, rules=None):
-    """The lines that tell Claude how to apply the managed block."""
+def _scrub(text, env):
+    """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
+    clean, _ = secrets.scrub(text, env)
+    return clean
+
+
+def _block_report(store, root, rules=None, env=None):
+    """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
+    project's .env values when the caller already loaded them."""
     rules = store.list() if rules is None else rules
     block = store_mod.render_block(rules)
     _, left_out = store_mod.block_rules(rules)
@@ -123,7 +130,9 @@ def _block_report(store, root, rules=None):
     if left_out:
         lines.append("Not in CLAUDE.md, injected at start: "
                      + ", ".join(r["id"] for r in left_out))
-    return "\n".join(lines)
+    if env is None:
+        env = secrets.load_env_values(root)
+    return _scrub("\n".join(lines), env)
 
 
 def _say(text):
@@ -213,15 +222,16 @@ def cmd_add(argv, ctx):
         _say("secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     overlaps = store.overlapping(rule)
+    env = secrets.load_env_values(ctx.root)
     if overlaps:
         _say("Active rules with an overlapping scope. If the new rule replaces one, run "
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
              "`say-once forget <id>`:")
         for other in overlaps:
-            _say("  " + _describe(other))
+            _say("  " + _scrub(_describe(other), env))
     if store_mod.is_global(rule):
         _say("This rule is global, so it belongs in CLAUDE.md.")
-        _say(_block_report(store, ctx.root))
+        _say(_block_report(store, ctx.root, env=env))
     else:
         _say("This rule is scoped; it is not written into CLAUDE.md.")
     return 0
@@ -236,13 +246,14 @@ def cmd_list(argv, ctx):
     if not rules:
         _say("No rules yet." if a.all else "No active rules.")
         return 0
+    env = secrets.load_env_values(ctx.root)
     for rule in rules:
-        _say(_describe(rule))
+        _say(_scrub(_describe(rule), env))
         scope = rule["scope"]
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
         if bits:
-            _say("    scope " + "; ".join(bits))
+            _say(_scrub("    scope " + "; ".join(bits), env))
     _, left_out = store_mod.block_rules(rules)
     if left_out:
         _say("Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
