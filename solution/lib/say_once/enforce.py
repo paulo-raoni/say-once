@@ -19,6 +19,7 @@ counts nothing.
 import os
 import re
 import shlex
+import subprocess
 import sys
 
 from say_once import remember, scope, secrets, state
@@ -40,7 +41,11 @@ _SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
 _CUES = re.compile(
     r"\b(?:did|doing|done) (?:it|that|this) again\b|\byou\b(?:\W+\w+){0,6}?\W+again\b"
-    r"|\bi told you\b|\bi already (?:said|told)\b|\bhow many times\b|\bnot again\b", re.I)
+    r"|\bi told you\b|\bi already (?:said|told)\b|\bhow many times\b|\bnot again\b"
+    r"|\bkeeps? (?:getting|being) (?:broken|ignored|edited|changed)\b"
+    r"|\b(?:was|were|got|is|are) (?:broken|ignored|edited|changed) again\b"
+    r"|\b(?:has|have|needs?) to stop\b|\bkeeps? happening\b|\bagain and again\b"
+    r"|\bevery time\b", re.I)
 _STOP = frozenset((
     "the", "and", "for", "are", "but", "not", "you", "your", "with", "this", "that", "these",
     "those", "from", "into", "onto", "was", "were", "has", "have", "had", "its", "it's", "our",
@@ -167,6 +172,96 @@ def lift_targets(command):
     return out
 
 
+# ---------------------------------------------------------------- an automatic check
+
+# A rule that forbids changing a path itself ("never edit generated/", "leave x alone", "frozen")
+# gets its first path glob as `check`, so strikes are counted without Claude choosing to strike.
+# A rule about how to write code inside a path ("never use console.log") gets none, and no rule
+# gets a command check: `npm run lint` is a prefix of the correct `npm run lint -- --fix=false`.
+class _Lazy(object):
+    """A regex compiled on first use: most hook processes never derive a check."""
+
+    def __init__(self, pattern, flags=0):
+        self._args, self._re = (pattern, flags), None
+
+    def __getattr__(self, name):
+        if self._re is None:
+            self._re = re.compile(*self._args)
+        return getattr(self._re, name)
+
+
+_CHANGE = (r"(?:hand[- ]?)?(?:edit|edits|editing|touch|modify|modifying|change|changing|write\s+to|"
+           r"overwrite|alter)")
+_FORBID = _Lazy(
+    r"\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|can'?t|cannot|no)\s+"
+    r"(?:\w+\s+)?" + _CHANGE + r"\b(?P<rest>[^.!?\n]*)", re.I)
+_LEAVE = _Lazy(r"\bleave\b(?:[^.!?\n]|\.(?=\S)){0,80}?\balone\b", re.I)
+_FROZEN = _Lazy(r"\b(?:frozen|read-only|readonly|immutable)\b", re.I)
+# "generated" counts only when the path itself is what is generated: "generated/ is generated".
+_GENERATED = _Lazy(r"^\W*(?:the\s+)?(?P<who>[\w./-]+?)/?\s+(?:is|are)\s+(?:all\s+)?generated\b",
+                        re.I)
+# Texts that allow the change in some way ("without a migration"): no automatic check.
+_CONDITIONAL = _Lazy(r"\b(?:without|unless|except|before|after|if)\b", re.I)
+_FILLER = frozenset((
+    "any", "the", "all", "these", "those", "applied", "old", "files", "file",
+    "anything", "in", "under", "inside", "of", "to", "at", "hand-written", "any", "every",
+    "folder", "directory", "dir"))
+_ENDS = frozenset(("by", "directly", "manually", "unless", "until", "because", "since", "as",
+                   "it", "them", "here", "there", "and", "or", "but", "while", "when", "if"))
+
+
+def _static_names(glob):
+    """The literal folder and file names of a glob: `web/legacy/**` -> web, legacy."""
+    return {w.lower() for w in re.split(r"[/\\]", glob) if w and not re.search(r"[*?\[{]", w)}
+
+
+def _names_the_path(rest, globs):
+    """True when the words after the verb are the path itself (or a bare end of the clause)."""
+    names = set()
+    for glob in globs:
+        names |= _static_names(glob)
+    words = rest.replace("`", " ").split()
+    for word in words[:6]:
+        bare = word.strip(",;:()\"'").lower()
+        if not bare:
+            continue
+        if bare in _FILLER:
+            continue
+        if bare in _ENDS:
+            return True
+        if "/" in bare or bare in names or bare.rstrip("/") in names \
+                or re.search(r"\.\w{1,5}$", bare):
+            return True
+        return False
+    return True
+
+
+def derive_check(rule):
+    """The `check` a new rule gets without a strike, or None."""
+    paths = (rule.get("scope") or {}).get("paths") or []
+    if not paths or rule.get("check"):
+        return None
+    text = " ".join(rule.get("text", "").split())
+    forbids = False
+    names = set()
+    for glob in paths:
+        names |= _static_names(glob)
+    gen = _GENERATED.search(text)
+    generated = bool(gen) and (gen.group("who").lower().strip("/") in names
+                               or "/" in gen.group("who"))
+    if _CONDITIONAL.search(text) and not _LEAVE.search(text):
+        return None
+    for m in _FORBID.finditer(text):
+        if _names_the_path(m.group("rest"), paths):
+            forbids = True
+    if not forbids:
+        forbids = bool(_LEAVE.search(text) or _FROZEN.search(text) or generated)
+    if not forbids:
+        return None
+    # `tool: "Edit"` marks a derived check; a person's `strike` rewrites it to "Write".
+    return {"tool": "Edit", "glob": paths[0]}
+
+
 # ---------------------------------------------------------------- what breaks a rule
 
 def _segments(command, root, cwd):
@@ -212,9 +307,31 @@ def _written_paths(words, targets):
     return paths
 
 
-def _in_glob(glob, path, root, cwd):
+def _git_out(root, *args):
+    try:
+        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
+def _untracked(root, rel):
+    """True only when git lists `rel` as untracked and not ignored, in a repository that has a
+    commit. No git, no commits, an ignored file or any other trouble: False, so nothing changes."""
+    if not rel or _git_out(root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        return False
+    listed = _git_out(root, "ls-files", "--others", "--exclude-standard", "--", rel)
+    return bool(listed and listed.strip())
+
+
+def _in_glob(glob, path, root, cwd, derived=False):
+    """A path inside the glob. For a derived check (`tool` "Edit") a file git does not track, such
+    as the one `npm run migrate:new` just made, is not a break."""
     rel = scope.relpath_of(path, root, cwd)
-    return rel is not None and scope.in_scope(glob, rel, root)
+    if rel is None or not scope.in_scope(glob, rel, root):
+        return False
+    return not (derived and _untracked(root, rel))
 
 
 def breaks(rule, tool, tool_input, root, cwd):
@@ -224,11 +341,13 @@ def breaks(rule, tool, tool_input, root, cwd):
     if not check or not isinstance(tool_input, dict):
         return None
     glob, prefix = check.get("glob"), check.get("prefix")
+    derived = check.get("tool") == "Edit"
     if tool in WRITE_TOOLS:
         if not glob:
             return None
         path = tool_input.get("notebook_path" if tool == "NotebookEdit" else "file_path")
-        return "sure" if isinstance(path, str) and _in_glob(glob, path, root, cwd) else None
+        return "sure" if isinstance(path, str) and _in_glob(glob, path, root, cwd, derived) \
+            else None
     if tool != "Bash" or not isinstance(tool_input.get("command"), str):
         return None
     command = tool_input["command"]
@@ -239,7 +358,8 @@ def breaks(rule, tool, tool_input, root, cwd):
             words = []
         if prefix and scope.prefix_matches(prefix, words):
             return "sure"
-        if glob and any(_in_glob(glob, p, root, seg_cwd) for p in _written_paths(words, targets)):
+        if glob and any(_in_glob(glob, p, root, seg_cwd, derived)
+                        for p in _written_paths(words, targets)):
             return "sure"
     if glob:
         for kind, rels, words in scope.bash_touches(command, root, cwd):
@@ -303,7 +423,9 @@ def _cue_line(rules, words, ids):
                        key=lambda r: r["said_at"], reverse=True)[:3]
     line = ("say-once: if this is about a saved rule being broken, strike the existing rule with "
             "`say-once strike <id> --command \"<command prefix>\"` or `--path \"<glob>\"` (what "
-            "broke it) and `--why \"<what happened>\"`; do not add a second copy.")
+            "broke it) and `--why \"<what happened>\"`. If the person reports it broken more "
+            "than once, strike once per reported break, up to two. Never supersede it with a new "
+            "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
     if picks:
         line += " Candidates: " + "; ".join(
             "%s (%s)" % (r["id"], " ".join(r["text"].split())) for r in picks) + "."
