@@ -515,12 +515,51 @@ class Store(object):
         if system["tip"] is not _MISSING and until and isinstance(until.get("branch"), dict):
             until["branch"]["tip"] = system["tip"]
 
+    def _scrub_strings(self, value, hits):
+        """Scrub every string in a parsed record, keys included, so the JSON always survives."""
+        if isinstance(value, str):
+            clean, found = secrets.scrub(value, self.env_values, use_entropy=True)
+            hits.update(found)
+            return clean
+        if isinstance(value, list):
+            return [self._scrub_strings(v, hits) for v in value]
+        if isinstance(value, dict):
+            return {self._scrub_strings(k, hits): self._scrub_strings(v, hits)
+                    for k, v in value.items()}
+        return value
+
+    def _placeholder(self, name):
+        """The record that replaces a rule file too damaged to keep: same id, retired."""
+        stem = name[:-len(".json")] if name.endswith(".json") else name
+        return {
+            "id": stem, "text": "(unreadable rule, redacted by say-once)", "why": NOT_GIVEN,
+            "said_by": "claude", "said_by_name": "", "said_at": stamp(self.now),
+            "source": {"session_id": "unknown", "quote": ""},
+            "scope": {"paths": [], "commands": [], "keywords": []}, "fails": [], "until": None,
+            "anchors": [], "check": None, "mode": "remind", "strikes": 0, "status": "retired",
+            "status_reason": "redacted by say-once: unreadable", "supersedes": [],
+            "superseded_by": None,
+        }
+
+    def _write_back(self, path, name, rec, clean_text):
+        """Write a skipped file's scrubbed content; never leave a file without id or said_at."""
+        if isinstance(rec, dict) and "id" in rec and "said_at" in rec:
+            text = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        elif rec is None and re.search(r'"id"\s*:\s*"[^"]+"', clean_text) and \
+                re.search(r'"said_at"\s*:\s*"[^"]+"', clean_text):
+            text = clean_text
+        else:
+            text = json.dumps(self._placeholder(name), indent=2, sort_keys=True,
+                              ensure_ascii=False) + "\n"
+        self._write_raw(path, text)
+
     def rescan(self):
-        """Re-scan every rule file's raw text with the full scrubber; redact in place.
+        """Re-scan every rule file with the full scrubber; redact in place.
 
         Returns (hit kinds, names of files skipped, count of unknown keys removed).
         A file that does not parse, validate or match its id is skipped and named, never its
-        content; if its raw text held a secret, the scrubbed text is still written back.
+        content. If it held a secret, its scrubbed content is still written back; a file that
+        would then have no id or said_at is replaced by a retired placeholder with the same id.
         """
         kinds, skipped, unknown = set(), [], 0
         for name in self.files():
@@ -531,44 +570,36 @@ class Store(object):
             except OSError:
                 skipped.append(name)
                 continue
-            # System fields valid by format are set aside, so the raw pass (entropy step
-            # included) cannot take a session id or a commit for a secret; everything else,
-            # unknown keys included, is scrubbed.
             try:
                 parsed = json.loads(raw)
             except ValueError:
                 parsed = None
-            if isinstance(parsed, dict):
-                system = self._take_system(parsed)
-                text = json.dumps(parsed, indent=2, sort_keys=True, ensure_ascii=False)
-            else:
-                system, text = None, raw
-            clean, found = secrets.scrub(text, self.env_values, use_entropy=True)
-            kinds.update(found)
-            rec = None
-            try:
-                rec = json.loads(clean)
-                if not isinstance(rec, dict):
-                    raise ValueError
-                if system is not None:
-                    self._put_back_system(rec, system)
-                    clean = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-            except ValueError:
-                rec = None
+            if not isinstance(parsed, dict):
+                # Not a record: scrub the raw text, and keep it only if it still names its rule.
+                clean, found = secrets.scrub(raw, self.env_values, use_entropy=True)
+                skipped.append(name)
+                if found:
+                    kinds.update(found)
+                    self._write_back(path, name, None, clean)
+                continue
+            # System fields valid by format are set aside, so the entropy step cannot take a
+            # session id or a commit for a secret; every other string, unknown keys included,
+            # is scrubbed one by one, so the record always stays valid JSON.
+            system = self._take_system(parsed)
+            hits = set()
+            rec = self._scrub_strings(parsed, hits)
+            self._put_back_system(rec, system)
+            kinds.update(hits)
 
             def skip():
                 skipped.append(name)
-                if found:
-                    self._write_raw(path, clean)
+                if hits:
+                    self._write_back(path, name, rec, "")
 
-            if rec is None:
-                skip()
-                continue
             extra = [k for k in rec if k not in FIELDS]
-            for k in extra:
-                del rec[k]
+            known = {k: v for k, v in rec.items() if k in FIELDS}
             try:
-                rule, more = scrub_record(validate(rec), self.env_values)
+                rule, more = scrub_record(validate(known), self.env_values)
             except RuleError:
                 skip()
                 continue
@@ -576,7 +607,7 @@ class Store(object):
                 skip()
                 continue
             unknown += len(extra)
-            if found or more or extra:
+            if hits or more or extra:
                 kinds.update(more)
                 self._write(rule)
         return sorted(kinds), skipped, unknown

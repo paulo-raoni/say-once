@@ -1,6 +1,7 @@
 """The store's schema and system fields, and the session-state API."""
 
 import datetime
+import json
 import os
 import shutil
 import tempfile
@@ -92,6 +93,38 @@ class StoreCase(unittest.TestCase):
                     on_disk = f.read()
                 self.assertNotIn(key, on_disk)
                 self.assertIn(UUID, on_disk)  # the session id is a system field, set aside
+
+    def test_rescan_keeps_rule_with_private_key_in_unknown_field(self):
+        """Revision 5 item 3: a PEM header in an unknown field must not cost the rule."""
+        rule = self.store.add(self.base())
+        path = os.path.join(self.store.dir, rule["id"] + ".json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec["zz_note"] = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEowBodyBody\n"
+        with open(path, "w") as f:
+            json.dump(rec, f)
+        self.store.rescan()
+        with open(path) as f:
+            on_disk = f.read()
+        self.assertNotIn("MIIEowBodyBody", on_disk)
+        kept = json.loads(on_disk)
+        self.assertEqual((kept["id"], kept["said_at"], kept["text"], kept["status"]),
+                         (rule["id"], rule["said_at"], "use make test", "active"))
+
+    def test_rescan_placeholder_for_unreadable_file(self):
+        rid = "r20260101-abcdef"
+        path = os.path.join(self.store.dir, rid + ".json")
+        os.makedirs(self.store.dir, exist_ok=True)
+        with open(path, "w") as f:
+            f.write('{"text": "x", -----BEGIN ' + 'RSA PRIVATE KEY-----\nMIIEowBodyBody "id": ')
+        _, skipped, _ = self.store.rescan()
+        with open(path) as f:
+            on_disk = json.load(f)
+        self.assertNotIn("MIIEowBodyBody", json.dumps(on_disk))
+        self.assertEqual((on_disk["id"], on_disk["status"], on_disk["status_reason"]),
+                         (rid, "retired", "redacted by say-once: unreadable"))
+        self.assertEqual(self.store.get(rid)["status"], "retired")
+        self.assertEqual(skipped, [rid + ".json"])  # still named, so the person is told
 
     def test_free_text_sha_is_redacted_by_entropy(self):
         rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
