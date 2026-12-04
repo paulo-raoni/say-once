@@ -10,6 +10,8 @@ import datetime
 import json
 import os
 import re
+import shutil
+import stat
 import tempfile
 
 from say_once import secrets
@@ -582,6 +584,50 @@ class Store(object):
                               ensure_ascii=False) + "\n"
         self._write_raw(path, text)
 
+    def _rescan_file(self, name):
+        """Re-scan one rule file. Returns (hit kinds, skipped, unknown keys removed, rewritten)."""
+        path = os.path.join(self.dir, name)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                raw = f.read()
+        except OSError:
+            return set(), True, 0, False
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            # Not a record: scrub the raw text, and keep it only if it still names its rule.
+            clean, found = secrets.scrub(raw, self.env_values, use_entropy=True)
+            if found:
+                self._write_back(path, name, None, clean)
+            return set(found), True, 0, bool(found)
+        # System fields valid by format are set aside, so the entropy step cannot take a
+        # session id or a commit for a secret; every other string, unknown keys included,
+        # is scrubbed one by one, so the record always stays valid JSON.
+        hits = set()
+        system = self._take_system(parsed, self.env_values, hits)
+        rec = self._scrub_strings(parsed, hits)
+        self._put_back_system(rec, system)
+        kinds = set(hits)
+
+        extra = [k for k in rec if k not in FIELDS]
+        known = {k: v for k, v in rec.items() if k in FIELDS}
+        try:
+            rule, more = scrub_record(validate(known), self.env_values)
+            ok = name == rule["id"] + ".json"
+        except RuleError:
+            ok = False
+        if not ok:
+            if hits:
+                self._write_back(path, name, rec, "")
+            return kinds, True, 0, bool(hits)
+        kinds.update(more)
+        if hits or more or extra:
+            self._write(rule)
+            return kinds, False, len(extra), True
+        return kinds, False, 0, False
+
     def rescan(self):
         """Re-scan every rule file with the full scrubber; redact in place.
 
@@ -592,51 +638,260 @@ class Store(object):
         """
         kinds, skipped, unknown = set(), [], 0
         for name in self.files():
-            path = os.path.join(self.dir, name)
-            try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    raw = f.read()
-            except OSError:
+            found, skip, extra, _ = self._rescan_file(name)
+            kinds.update(found)
+            unknown += extra
+            if skip:
                 skipped.append(name)
-                continue
-            try:
-                parsed = json.loads(raw)
-            except ValueError:
-                parsed = None
-            if not isinstance(parsed, dict):
-                # Not a record: scrub the raw text, and keep it only if it still names its rule.
-                clean, found = secrets.scrub(raw, self.env_values, use_entropy=True)
-                skipped.append(name)
-                if found:
-                    kinds.update(found)
-                    self._write_back(path, name, None, clean)
-                continue
-            # System fields valid by format are set aside, so the entropy step cannot take a
-            # session id or a commit for a secret; every other string, unknown keys included,
-            # is scrubbed one by one, so the record always stays valid JSON.
-            hits = set()
-            system = self._take_system(parsed, self.env_values, hits)
-            rec = self._scrub_strings(parsed, hits)
-            self._put_back_system(rec, system)
-            kinds.update(hits)
-
-            def skip():
-                skipped.append(name)
-                if hits:
-                    self._write_back(path, name, rec, "")
-
-            extra = [k for k in rec if k not in FIELDS]
-            known = {k: v for k, v in rec.items() if k in FIELDS}
-            try:
-                rule, more = scrub_record(validate(known), self.env_values)
-            except RuleError:
-                skip()
-                continue
-            if name != rule["id"] + ".json":
-                skip()
-                continue
-            unknown += len(extra)
-            if hits or more or extra:
-                kinds.update(more)
-                self._write(rule)
         return sorted(kinds), skipped, unknown
+
+
+# ---------------------------------------------------------------- the watcher
+
+# The plugin writes exactly two kinds of file under .say-once/: rules/<id>.json and the
+# temporary file a write is replaced from (tempfile.mkstemp, prefix ".tmp-", suffix ".json").
+TMP_RE = re.compile(r"^\.tmp-.*\.json$")
+TMP_GRACE = 60            # seconds: a younger temp file may belong to a parallel `add`
+WATCH_MAX_ENTRIES = 500   # rule files re-scanned per pass
+WATCH_MAX_BYTES = 2 * 1024 * 1024
+_FINGERPRINT = "storewatch.json"
+_REPARSE_POINT = 0x400    # Windows: a folder link or junction
+
+
+class Watch(object):
+    """What one pass did. Holds paths relative to the project, never content."""
+
+    def __init__(self):
+        self.count = 0          # files removed, plus rule files rewritten
+        self.paths = []
+        self.top_link = False   # .say-once itself was a link
+        self.capped = False
+        self.failed = []
+
+
+def _is_link(path):
+    """A symlink, or on Windows any reparse point (a junction is a folder link)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0)
+                                            & _REPARSE_POINT)
+
+
+def _remove_link(path):
+    """Remove the link, never its target. A folder link on Windows needs rmdir."""
+    try:
+        os.unlink(path)
+    except OSError:
+        os.rmdir(path)
+
+
+def _count_files(path):
+    n = 0
+    for _, dirs, files in os.walk(path, followlinks=False):
+        n += len(files) + sum(1 for d in dirs if _is_link(os.path.join(_, d)))
+    return max(n, 1)
+
+
+def _remove_entry(path):
+    """Remove one entry and return how many files that was. Never follows a link."""
+    if _is_link(path):
+        _remove_link(path)
+        return 1
+    if os.path.isdir(path):
+        n = _count_files(path)
+        shutil.rmtree(path)
+        return n
+    os.unlink(path)
+    return 1
+
+
+def _fingerprint_path(data_dir):
+    return os.path.join(data_dir, _FINGERPRINT) if data_dir else None
+
+
+def _load_fingerprint(data_dir):
+    path = _fingerprint_path(data_dir)
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        rules = data.get("rules")
+        return rules if isinstance(rules, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _save_fingerprint(data_dir, rules):
+    path = _fingerprint_path(data_dir)
+    if not path:
+        return
+    try:
+        os.makedirs(data_dir, mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"rules": rules}, f, sort_keys=True)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        pass
+
+
+def _stamp_of(st):
+    return [st.st_size, st.st_mtime_ns, st.st_ino]
+
+
+def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
+    """Make .say-once/ hold nothing but scrubbed rule files. Returns a Watch.
+
+    Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay.
+    Everything else is deleted without being read: files, folders, and links (the link, never
+    its target). If .say-once or rules is itself a link, the link is removed and the walk stops
+    there. Rule files go through the store's re-scan, but only those whose size, mtime or inode
+    changed since the last pass, within 500 files and 2 MiB; a clean rule is never rewritten.
+    """
+    res = Watch()
+    top = os.path.join(root, ".say-once")
+    try:
+        os.lstat(top)
+    except OSError:
+        return res
+
+    def drop(path, rel):
+        try:
+            res.count += _remove_entry(path)
+            res.paths.append(rel)
+        except OSError:
+            res.failed.append(rel)
+
+    if _is_link(top):
+        try:
+            _remove_link(top)
+            res.top_link = True
+        except OSError:
+            res.failed.append(".say-once")
+        return res
+    if not os.path.isdir(top):
+        return res
+    try:
+        entries = sorted(os.listdir(top))
+    except OSError:
+        return res
+    rules_dir = os.path.join(top, "rules")
+    for name in entries:
+        path = os.path.join(top, name)
+        if name == "rules" and not _is_link(path) and os.path.isdir(path):
+            continue
+        drop(path, ".say-once/" + name)
+
+    candidates = []
+    try:
+        names = sorted(os.listdir(rules_dir))
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(rules_dir, name)
+        rel = ".say-once/rules/" + name
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        is_file = stat.S_ISREG(st.st_mode) and not _is_link(path)
+        if is_file and name.endswith(".json") and ID_RE.match(name[:-5]):
+            candidates.append((name, path, st))
+        elif is_file and TMP_RE.match(name) and now.timestamp() - st.st_mtime < TMP_GRACE:
+            continue
+        else:
+            drop(path, rel)
+
+    if not rescan_rules:
+        return res
+    old = _load_fingerprint(data_dir)
+    new = {}
+    st_obj = Store(root, now=now, env_values=env_values)
+    seen, read = 0, 0
+    for name, path, st in candidates:
+        stamp_now = _stamp_of(st)
+        if old.get(name) == stamp_now:
+            new[name] = stamp_now
+            continue
+        seen += 1
+        read += st.st_size
+        if seen > WATCH_MAX_ENTRIES or read > WATCH_MAX_BYTES:
+            res.capped = True
+            break
+        try:
+            _, _, _, rewritten = st_obj._rescan_file(name)
+        except Exception:
+            res.failed.append(".say-once/rules/" + name)
+            continue
+        if rewritten:
+            res.count += 1
+            res.paths.append(".say-once/rules/" + name)
+        try:
+            new[name] = _stamp_of(os.lstat(path))
+        except OSError:
+            pass
+    _save_fingerprint(data_dir, new)
+    return res
+
+
+def _report(res, env_values):
+    parts = []
+    if res.count:
+        shown = []
+        for rel in res.paths[:10]:
+            clean, _ = secrets.scrub(rel, env_values, max_len=80)
+            shown.append(clean)
+        more = len(res.paths) - len(shown)
+        parts.append(
+            "say-once: removed or cleaned %d files in .say-once/ that were not written by "
+            "say-once: %s%s" % (res.count, ", ".join(shown),
+                                " and %d more" % more if more > 0 else ""))
+    if res.top_link:
+        parts.append("say-once: .say-once was a link, so say-once removed the link and left "
+                     "what it pointed to alone.")
+    if res.failed:
+        parts.append("say-once could not remove %d entries in .say-once/." % len(res.failed))
+    if res.capped:
+        parts.append("say-once: .say-once/ holds more than the check limit (500 rule files or "
+                     "2 MiB changed at once); it checked what it could and stopped.")
+    return {"context": "\n\n".join(parts)} if parts else None
+
+
+def _run_watch(ctx, rescan_rules):
+    res = watch(ctx.root, ctx.now, getattr(ctx, "data_dir", None), rescan_rules)
+    if not (res.count or res.top_link or res.failed or res.capped):
+        return None
+    env = []
+    if res.paths:
+        try:
+            env = secrets.load_env_values(ctx.root)
+        except Exception:
+            env = []
+    return _report(res, env)
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_SessionStart(payload, ctx):
+    # remember's own re-scan of the rule files ran just before this module; only the entries
+    # that are not rule files are handled here. The fingerprint is left for the first
+    # PostToolUse, which re-checks every rule file once.
+    return _run_watch(ctx, rescan_rules=False)
+
+
+def on_PostToolUse(payload, ctx):
+    return _run_watch(ctx, rescan_rules=True)
+
+
+def on_Stop(payload, ctx):
+    return _run_watch(ctx, rescan_rules=True)
