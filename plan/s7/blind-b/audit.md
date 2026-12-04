@@ -52,3 +52,88 @@ Branch `fix/blind-b`, seven commits on main (1e646cf), one per item. Nothing pus
 - `_nudges` can now name a rule a prompt only loosely shares words with when the condition has no number; it stays once per rule per session.
 - The history check reads at most 20,000 commits; on a bigger repo older paths count as never having existed.
 - Cut order was not needed; all items are in.
+
+## Landing review
+
+Reviewer: Claude Opus 5.5 (`claude-opus-5-5`); the live run on Sonnet (`claude-sonnet-5-5`, from `modelUsage`). I read the diff of all 8 commits against main 1e646cf, TASK.md (base, Revision 1, Revision 2) and the grader, critique and red-team sources. Code unchanged; only this section added.
+
+**Verdict: rework.** Three of the rework triggers are met: common failing commands lose their lesson (job 4), a test was weakened, and a standing rule now gets false "until" end prompts.
+
+### Rework
+
+1. **Job 4: common commands lose their lesson.** The new rule cuts at "the value of any flag not known to take none", so any unknown flag in front of the subcommand eats the subcommand. Tested with `signature_words` / `segment_signature`. On main these all kept their subcommand:
+   - `make -j8 test`, `make -k test`, `make -B test`, `make --jobs 4 test`, `npm --loglevel error test`, `python -u manage.py test` and `python -W error -m pytest` now give **no signature**, so no nudge.
+   - `mvn -B test` and `mvn -q -DskipTests install` give `mvn`.
+   - Changed and **too broad**: `gradle :app:test` and `./gradlew :app:test` give `gradle` / `./gradlew` (main kept `:app:test`); `mvn -pl core test` gives `mvn`; `tox -e py39` gives `tox`. A saved `--fails "gradle"` then refuses every `gradle :x:y` call, because a one-word prefix matches every command whose signature is that one word.
+   - Unchanged and good: all of the caller's other list (`python -m pytest` included, as TASK.md requires). `yarn workspace api test` gives `yarn workspace`, which was already too broad on main.
+   - The likely fix: a short list of no-value short flags (`-j<N>`, `-k`, `-B`, `-u`, `-q`), or cut on a flag's value only when that value looks like a secret. Also keep words that start with `:` (a Gradle task path).
+   - Secrets side: all good. `curl admin:<pw>@host` gives `curl`; `mysql -p<pw>` gives `mysql`; `mytool --token <t>` gives `mytool`; `git clone https://u:<pw>@h/r` gives `git clone`; `psql postgres://u:<pw>@h/db` gives `psql`. Also good: `curl -u a:b`, `mysql --password X` and `mysql -u root -pX`. The known limit `deploy <word> --prod` keeps the word, as the task allows.
+2. **A weakened test (job 7).** `Attacks::test_secret_next_to_missing_path` no longer guards the scrub. I mutated the SessionStart output scrub out (`_answer`: `_scrub(ctx, lines)` changed to `lines`).
+   - On main, this test fails.
+   - On the branch, the whole suite (395 tests) stays green.
+   - The reason: `api/<token>.py` is no longer anchored and never existed, so it is never warned about, and the token can no longer reach the output. Only `api/app.py` got an anchor.
+   - The fix: anchor the token path too (or put it in git history), so the scrub is exercised again.
+   - In the same way, the "others not" half of `test_missing_path_flagged_once_others_not` now passes for any unanchored path, whatever the path filter does. The token-level cases in the test above it still cover `path_token`.
+   - The other three changed tests in `test_expire.py` keep their guarantee. `test_save_time_nudge` gained an assertion.
+3. **False "until" ends (job 2).** Every rule whose text holds "until" is now read as one that ends.
+   - Standing orders are caught too. "Never push until CI is green" is now asked about at every session start ("holds until 'CI is green' … retire it"); main says nothing. The prompt "CI is green, we're done here" then gives the line "the person may have just said it ended. If so, run `say-once forget`". That invites Claude to retire a standing rule.
+   - Ordinary prompts give the line when they share one key word and a completion word, as in these four:
+
+     | Rule (the condition after "until") | Prompt |
+     | --- | --- |
+     | "the migration is done" | "write a migration for users and tell me when you're done" |
+     | "the migration is done" | "is the migration script over 200 lines?" |
+     | "the build finishes" | "fix the build, then we are done" |
+     | "the redesign ships" | "add a redesign flag and we're done" |
+
+   - A number must match exactly: `#42` against `#43`, `#420` and `#4` does not fire, and `v2.1` does not end "v2.0". But a matching number skips the key-word check, so "merged 42 files today" ends "PR #42 is merged" and "released 0 bugs" ends "v2.0 is released".
+   - "Asked once" still holds: once per rule per session, for both the prompt line (`nudged`) and the session-start question (`asked`).
+   - The fix is to tell standing preconditions ("never/don't/wait … until") from ends, and to require more than one shared key word when the condition has no number.
+4. **A red test is now learned from (job 5).** A Jest suite whose test imports a module not yet written prints "Cannot find module '../src/cart' from 'test/cart.test.js'" under the npm banner.
+   - On the branch, that now nudges "`npm test` failed here". On main it gives nothing.
+   - The cause is that `_NO_MODULE.search(text)` ties any "cannot find module" in the whole output to the banner's script.
+   - A plain assertion failure still gives nothing (checked).
+   - The fix: tie it only when the missing module is the script's own entry point (node's `run_main_module` / `MODULE_NOT_FOUND` with an empty `requireStack`), not when it is required from a test file.
+
+### Hardening (smaller)
+
+- **The "Run … instead" line (job 6).** It never named the literal failing command in my probes, but it can name an equivalent of it or a broken command:
+  - "npm test fails; npm run test also fails; use make test" gives ``Run `npm run test also` ``.
+  - "Use npm run test, npm test is broken" gives ``Run `npm run test` `` (that runs the failing script).
+  - "Use npm t …" gives ``Run `npm t` `` (an alias of `npm test`).
+  - "…in docker: docker compose run app npm test" gives ``Run `docker: docker compose run app npm test` ``.
+  - The command is cut at the first `.`. The live lesson "Use 'npm run build && node --test test/*.test.js'" was refused with ``Run `npm run build && node --test test/*` `` (checked by running the real hook against the live store).
+  - A plain-word secret in a backticked alternative passes through (``Run `mycli -p<pw> shop` ``), but the same text is already quoted earlier in the refusal. A URL password is scrubbed.
+- **The save-time nudge (job 3).**
+  - Commands, paths, backticks, "once a day", "after each commit" and "once you're done" give nothing. "Once 2027 starts", "after Friday" and "after the migration lands" are named.
+  - Still named, though they are an order of steps: "Run the linter after the tests pass", "Run lint after a build", "Run e2e after we deploy", "Restart the server after it crashes" and "Commit after the review". Main named these too, so this is no regression.
+- **Stale paths (job 4).**
+  - A synthetic repo with 25,000 commits: SessionStart took 0.48 s, against 0.06 s on main (+0.42 s; git time 0.46 s of the 2.0 s budget). Both deleted paths were warned about, and the never-existing `src/dir5/new.py` was not; main warned about all three.
+  - On a repo with heavier commits, the log can use up the shared `GIT_BUDGET`. `_head_hash` runs after it in SessionStart and would then get nothing. Consider running the log last or giving it its own budget.
+  - Without git, only anchored paths are warned about (unit tests plus the no-git run).
+- **Pipe banners.** The npm banner ties correctly. A yarn v1 banner (`$ node --test test/`) and a pnpm banner (`> shop@1.0.0 test /path`, with the path after the script) do not match `_BANNER`, so piped `yarn test` / `pnpm test` cannot-run cases are not learned. This limit was already there for `jest: not found`.
+- **The live run's second session was never refused.** `CLAUDE.md` carried the lesson, so Sonnet ran the build-first command at once. That is the grader's 3 for M4.1. A third session asked for `npm test` by name, and Sonnet still used the CLAUDE.md way. So the refusal wording was seen only through the real hook against the live store, not in a model's turn.
+
+### Evidence
+
+- **Suite time**, three alternating runs each:
+
+  | Tree | Runs | Tests |
+  | --- | --- | --- |
+  | main | 16.7, 17.1, 16.4 s | 363 |
+  | branch | 18.0, 17.2, 15.8 s | 395 |
+
+  `test_blind_b.py` alone takes 0.15 s (32 tests), and `test_expire.py` went from 0.67 to 0.72 s. The growth is within noise and well inside +1.5 s.
+- **My mutation (job 9).** Prediction, written first: in `expire._nudges`, turning `if not numbers <= said_numbers: continue` into `pass` fails exactly `PlainEnd.test_the_number_must_be_the_same` and `PlainEnd.test_saved_until_text_also_wants_the_same_number`, with 393 green. Result: exactly those two failed. Reverted with `git checkout`, and `git status` was clean.
+- **Gates**, all green:
+  - the suite: 395 OK;
+  - the no-git run: OK, 23 skipped;
+  - `tests/run-py39`: OK, 25 skipped;
+  - `claude plugin validate solution`: passed with warnings;
+  - `./check`: only the README FAIL, and the secret scan PASS;
+  - a secret search over the added lines: no hit.
+- **Merged tree.** Main has moved to 9adde98, the merge of secrets-instructions; its branch is deleted, so main stands for it. `git merge-tree --write-tree main HEAD` is clean. I checked out the throwaway `commit-tree` detached in scratch: 425 tests OK in 16.9 s, and the no-git run is OK. Then I removed it. merge-tree is also clean against `fix/blind-a` and `fix/secrets-backstop`.
+- **Live run (Sonnet, try-plugin's flags, `claudeMdExcludes` for the global CLAUDE.md, project under /tmp).**
+  - S1 ran `npm test 2>&1 | tail -40`. The nudge fired through the pipe, and Sonnet saved `--fails "npm test"` with a build-first alternative.
+  - S2 "Run the tests." ran `npm run build && node --test test/*.test.js` first time.
+  - The project, its transcript folder and its data folder are removed and checked gone, and no `claude -p` is left running.
