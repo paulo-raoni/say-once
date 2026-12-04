@@ -449,11 +449,26 @@ class Store(object):
     def render_block(self, rules=None):
         return render_block(self.list() if rules is None else rules)
 
+    def _write_raw(self, path, text):
+        """Atomically replace a file the re-scan skipped with its scrubbed text."""
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
     def rescan(self):
         """Re-scan every rule file's raw text with the full scrubber; redact in place.
 
         Returns (hit kinds, names of files skipped, count of unknown keys removed).
-        A file that does not parse is skipped and named, never its content.
+        A file that does not parse, validate or match its id is skipped and named, never its
+        content; if its raw text held a secret, the scrubbed text is still written back.
         """
         kinds, skipped, unknown = set(), [], 0
         for name in self.files():
@@ -465,27 +480,33 @@ class Store(object):
                 skipped.append(name)
                 continue
             clean, found = secrets.scrub(raw, self.env_values, use_entropy=False)
+            kinds.update(found)
+
+            def skip():
+                skipped.append(name)
+                if found:
+                    self._write_raw(path, clean)
+
             try:
                 rec = json.loads(clean)
                 if not isinstance(rec, dict):
                     raise ValueError
             except ValueError:
-                skipped.append(name)
+                skip()
                 continue
             extra = [k for k in rec if k not in FIELDS]
             for k in extra:
                 del rec[k]
-            unknown += len(extra)
             try:
                 rule, more = scrub_record(validate(rec), self.env_values)
             except RuleError:
-                skipped.append(name)
+                skip()
                 continue
             if name != rule["id"] + ".json":
-                skipped.append(name)
+                skip()
                 continue
-            found = set(found) | set(more)
-            if found or extra:
-                kinds.update(found)
+            unknown += len(extra)
+            if found or more or extra:
+                kinds.update(more)
                 self._write(rule)
         return sorted(kinds), skipped, unknown

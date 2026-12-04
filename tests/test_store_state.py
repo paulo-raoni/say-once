@@ -47,6 +47,31 @@ class StoreCase(unittest.TestCase):
                 with open(os.path.join(self.store.dir, rule["id"] + ".json")) as f:
                     self.assertNotIn(needle, f.read())
 
+    def test_rescan_writes_back_skipped_files(self):
+        """Review finding 3: a skipped file still loses its secret."""
+        token = support.gh_token()
+        rule = self.store.add(self.base())
+        os.makedirs(self.store.dir, exist_ok=True)
+        with open(os.path.join(self.store.dir, rule["id"] + ".json")) as f:
+            raw = f.read()
+        cases = {
+            "bogus status": (rule["id"] + ".json",
+                             raw.replace('"active"', '"bogus"').replace(
+                                 '"use make test"', '"key ' + token + '"')),
+            "name not id": ("notes.json", raw.replace('"use make test"', '"key ' + token + '"')),
+            "not json": ("r20260101-abcdef.json", "{broken " + token),
+        }
+        for label, (name, text) in cases.items():
+            with open(os.path.join(self.store.dir, name), "w") as f:
+                f.write(text)
+        kinds, skipped, _ = self.store.rescan()
+        self.assertEqual(sorted(skipped), sorted(n for n, _ in cases.values()))
+        self.assertIn("github token", kinds)
+        for label, (name, _) in cases.items():
+            with self.subTest(case=label):
+                with open(os.path.join(self.store.dir, name)) as f:
+                    self.assertNotIn(token, f.read())
+
     def test_free_text_sha_is_redacted_by_entropy(self):
         rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
         self.assertIn("[secret]", rule["text"])
