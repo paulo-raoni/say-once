@@ -59,6 +59,8 @@ def is_secret_name(name):
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
 # number (ports included), or a short word of letters only.
 _HARMLESS_VALUE = re.compile(r"^(?:true|false|[+-]?\d+(?:\.\d+)?|[A-Za-z]{1,16})$", re.I)
+# Harmless under any key, secret-looking or not (owner's decision): flags and 1-3 digit numbers.
+_ALWAYS_HARMLESS = re.compile(r"^(?:true|false|\d{1,3})$", re.I)
 _URL_WITH_USER = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+@")
 # Values shorter than this are matched as whole tokens, not inside longer words or numbers.
 _SHORT_VALUE = 4
@@ -187,7 +189,7 @@ def load_env_values(root):
                 if not m:
                     continue
                 key, value = m.group(1), _parse_env_value(m.group(2))
-                if not value:
+                if not value or _ALWAYS_HARMLESS.match(value):
                     continue
                 if (is_secret_name(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):

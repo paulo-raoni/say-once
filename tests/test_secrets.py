@@ -238,15 +238,22 @@ class EnvFiles(unittest.TestCase):
 
     def test_marker_is_not_a_keyword(self):
         """Revision 5 item 6: "[secret]" never reads as the keyword "secret"."""
-        self.put(".env", "AUTH_ENABLED=1\n")
+        self.put(".env", "AUTH_CODE=x9\n")
         values = secrets.load_env_values(self.root)
-        self.assertEqual(scrub("Step 1: run make", values)[0], "Step [secret]: run make")
+        self.assertEqual(scrub("Step x9: run make", values)[0], "Step [secret]: run make")
+
+    def test_flags_and_small_numbers_are_harmless(self):
+        """Revision 5 item 8 (owner): true/false and 1-3 digit numbers, under any key."""
+        self.put(".env", "SESSION_SECURE=true\nAUTH_ENABLED=1\nAPI_RETRIES=250\n"
+                         "DEBUG_TOKEN=false\nDB_PASSWORD=4321\nSESSION_TTL=30.5\n")
+        values = secrets.load_env_values(self.root)
+        self.assertEqual(sorted(values), ["30.5", "4321"])
 
     def test_short_values_match_whole_tokens(self):
-        self.put(".env", "SESSION_TTL=30\n")
+        self.put(".env", "AUTH_CODE=a7\n")
         values = secrets.load_env_values(self.root)
-        clean, _ = scrub("retry 300 times, wait 30 s", values)
-        self.assertEqual(clean, "retry 300 times, wait [secret] s")
+        clean, _ = scrub("retry a77 times, wait a7 s", values)
+        self.assertEqual(clean, "retry a77 times, wait [secret] s")
 
     def test_url_encoded(self):
         self.put(".env", "DB_PASSWORD=p@ss w0rd!\n")

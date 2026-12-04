@@ -92,6 +92,16 @@ class SecretsIntoInstructions(GuardCase):
         self.assertIn(".env value", reason or "")
         self.assertNotIn("letmein2024", reason)
 
+    def test_flags_do_not_block_edits(self):
+        """Revision 5 item 8: the owner's harmless values never refuse a CLAUDE.md edit."""
+        with open(os.path.join(self.root, ".env"), "w") as f:
+            f.write("SESSION_SECURE=true\nAUTH_ENABLED=1\n")
+        for text in ("Keep strict mode true in tsconfig", "construe it", "Step 1: run make",
+                     "Use Node 18.1 for builds"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.pre("Edit", {"file_path": "CLAUDE.md", "old_string": "a",
+                                                    "new_string": text}))
+
     def test_other_files_untouched(self):
         self.assertIsNone(self.pre("Write", {"file_path": "src/a.py",
                                              "content": support.gh_token()}))
