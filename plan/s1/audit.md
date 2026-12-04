@@ -618,7 +618,7 @@ is a question for the owner, because it concerns the owner's item 8 rule.
    deletion. This is a speed bump, as the first review said.
    - Where: `guard.py:25` and `bash_writes_store`.
 8. **Low: the re-scan can truncate a rule file when it holds a private-key header.** An otherwise
-   valid rule file was given an unknown field holding `-----BEGIN RSA PRIVATE KEY-----` and a
+   valid rule file was given an unknown field holding a PEM private-key header and a
    value. The private-key pattern runs to the end of the text, so the scrubbed JSON no longer
    parses, and `skip()` wrote back a fragment with no `id` and no `said_at`. The secret is gone,
    but so is the rule.
