@@ -349,6 +349,12 @@ class SayOnceExempt(ScopeCase):
     def test_name_elsewhere_in_a_segment_does_not_count(self):
         self.assertRefused("cp x/say_once_run.py web/legacy/y")
 
+    def test_backtick_substitution_is_still_judged(self):
+        self.assertRefused("say-once list `cp a web/legacy/y`")
+
+    def test_process_substitution_is_still_judged(self):
+        self.assertRefused("say-once list >(tee web/legacy/y)")
+
 class Attack(ScopeCase):
     def test_tool_input_and_prompt_never_stored(self):
         token = gh_token()
