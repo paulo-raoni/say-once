@@ -83,7 +83,7 @@ class PlainEnd(test_expire.ExpireCase):
         self.assertIn("until 'PR #42 is merged'", self.prompt("FYI PR #42 was merged"))
 
     def test_plain_condition_needs_a_completion_word_and_a_key_word(self):
-        rule = self.add("Do not touch the invoices module until the audit closes")
+        rule = self.add("Do not touch the invoices module until the audit is finished")
         self.assertEqual(self.prompt("the audit is a big job"), "")
         self.assertEqual(self.prompt("the weather is over"), "")
         self.assertIn(rule["id"], self.prompt("The audit is finished"))
@@ -113,6 +113,43 @@ class PlainEnd(test_expire.ExpireCase):
                       % rule["id"], text)
         again = ctx_text(expire.on_SessionStart({"source": "resume"}, self.ctx()))
         self.assertNotIn(rule["id"], again)
+
+    # ---- fix round, item 2 (from the landing review)
+
+    def test_a_standing_gate_is_not_an_end(self):
+        rule = self.add("Never push until CI is green")
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertNotIn("holds until", text)
+        self.assertNotIn(rule["id"], text)
+        self.assertEqual(self.prompt("CI is green, we're done here"), "")
+        for gate in ("the tests pass", "the build works", "the PR is approved",
+                     "the change is reviewed", "it builds", "the checks are passing"):
+            self.assertIsNone(expire._text_like({"until": None,
+                                                 "text": "Do not merge until %s" % gate}), gate)
+
+    def test_only_a_named_event_is_an_end(self):
+        for cond in ("PR #42 is merged", "the redesign is merged", "2026-12-31",
+                     "the `release/2.0` branch is cut", "release/2.0 is merged"):
+            self.assertEqual(expire._text_like({"until": None,
+                                                "text": "Hold it until %s" % cond}), cond, cond)
+
+    def test_false_alarms_from_the_review(self):
+        self.add("Do not edit the schema until the migration is done")
+        for prompt in ("write a migration for users and tell me when you're done",
+                       "is the migration script over 200 lines?",
+                       "if the migration is done we can go on, so tell me",
+                       "I'll tell you once the migration is done",
+                       "do the migration before it is done"):
+            self.assertEqual(self.prompt(prompt), "", prompt)
+        self.add("Hold the freeze until PR #42 is merged")
+        self.assertEqual(self.prompt("merged 42 files today"), "")
+        self.assertEqual(self.prompt("42 files were merged"), "")
+        self.assertIn("PR #42 is merged", self.prompt("FYI PR #42 was merged"))
+
+    def test_every_key_word_must_be_in_the_prompt(self):
+        self.add("Do not touch checkout until the redesign PR #42 is merged")
+        self.assertEqual(self.prompt("FYI PR #42 was merged"), "")
+        self.assertIn("redesign PR #42", self.prompt("the checkout redesign PR #42 is merged"))
 
     def test_a_rule_with_no_until_word_is_left_alone(self):
         self.add("Run the tests with make test")

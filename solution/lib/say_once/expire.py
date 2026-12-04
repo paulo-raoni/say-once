@@ -404,9 +404,47 @@ def applies(rule, ctx):
         return True
 
 
+_REF = re.compile(r"(?i)(?:#|\b(?:pr|pull request|issue|ticket|bug|mr|v|version)\s*)"
+                  r"(\d+(?:\.\d+)*)(?![\w])")
+_DATE_IN = re.compile(r"(?i)\b\d{4}-\d{2}-\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|"
+                      r"nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(?:mon|tues?|wednes|thurs?|fri|satur|"
+                      r"sun)day\b|\btomorrow\b|\bnext\s+(?:week|month)\b")
+_NAMED_DONE = re.compile(r"(?i)^(?:the\s+)?[\w.#/`-]+(?:\s+[\w.#/`-]+){0,3}\s+(?:is|gets|has been|"
+                         r"have been|are|was)\s+(?:merged|done|finished|shipped|landed|released|"
+                         r"ended|over|closed|cut|live|complete|completed)\b")
+# A state that can come true again is a standing gate, never an end.
+_GENERIC = re.compile(r"(?i)\b(?:green|passing|passes|pass|approved|reviewed|builds|works|"
+                      r"working|ready|clean)\b")
+
+
+def _is_end(cond):
+    """True when an "until <condition>" names an event that happens once: a number or `#ref`, a
+    date, a branch-like name, or "the <noun> is <completion word>". A generic state is not."""
+    if not cond or _GENERIC.search(cond):
+        return False
+    return bool(_REF.search(cond) or _DATE_IN.search(cond) or "/" in cond or "`" in cond or
+                _NAMED_DONE.search(cond.strip()))
+
+
+_CLAUSE_WORD = re.compile(r"(?i)\b(?:when|if|once|until|before)\b")
+
+
+def _said_completion(prompt):
+    """True when the prompt holds a completion word outside a when/if/once/until/before clause,
+    and is not a question."""
+    if prompt.rstrip().endswith("?"):
+        return False
+    for sentence in re.split(r"[.!;\n]+", prompt):
+        for m in COMPLETION.finditer(sentence):
+            if not _CLAUSE_WORD.search(sentence[:m.start()]):
+                return True
+    return False
+
+
 def _text_like(rule):
     if rule.get("until") is None:
-        return _clause(rule.get("text"), _UNTIL_IN_TEXT)  # any "until <condition>" in the text
+        cond = _clause(rule.get("text"), _UNTIL_IN_TEXT)  # an "until <condition>" in the text
+        return cond if _is_end(cond) else None
     until = rule.get("until") or {}
     if "text" in until:
         return until["text"]
@@ -887,33 +925,39 @@ def _key_words(value):
 def _nudges(ctx, store, prompt):
     """One line per rule whose end the prompt may be reporting.
 
-    The condition is the rule's saved `until`, or the words after "until" in a rule saved with
-    none. The prompt must hold a completion word and share the condition's key words; when the
-    condition holds a number (`#42`), the prompt must hold the same number.
+    The condition is the rule's saved `until`, or the event named after "until" in a rule saved
+    with none (see `_is_end`). The prompt must say something ended (a completion word outside a
+    when/if/once/until/before clause) and not be a question. For a rule saved with none, every
+    key word of the condition must be in the prompt and every `#ref` must match, a number never
+    standing in for the words.
     """
-    if not isinstance(prompt, str) or not COMPLETION.search(prompt):
+    if not isinstance(prompt, str) or not _said_completion(prompt):
         return []
     said, said_numbers = _key_words(prompt)
+    said_refs = set(_REF.findall(prompt))
     lines = []
     for rule in store.list("active"):
         until = rule.get("until")
         plain = None
         if until is None:
-            plain = _clause(rule.get("text"), _UNTIL_IN_TEXT)
+            plain = _text_like(rule)
             if not plain:
                 continue
-            value = plain
+            words, _ = _key_words(plain)
+            refs = set(_REF.findall(plain))
+            if not (words or refs) or not words <= said or not refs <= said_refs:
+                continue
         else:
             if not until or "date" in until:
                 continue
             value = until.get("text") or until.get("path_exists") or \
                 until.get("path_absent") or (until.get("branch") or {}).get("name") or ""
-        words, numbers = _key_words(value)
-        if numbers:
-            if not numbers <= said_numbers:
+            words, numbers = _key_words(value)
+            if numbers:
+                if not numbers <= said_numbers:
+                    continue
+            elif not words & said:
                 continue
-        elif not words & said:
-            continue
         if not _once(ctx, "nudged", rule["id"]):
             continue
         if plain:
