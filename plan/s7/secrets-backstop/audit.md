@@ -75,3 +75,207 @@ showed only claude-sonnet-5-5 in all three).
     The fix above was made after run 3 and was not re-run live; the unit tests cover it.
 
 Gate 11 result: main (8b32f57) merged with this branch in a throwaway detached worktree (removed afterwards): 454 tests OK. Gate 6 over `git diff main...HEAD`: no matches.
+
+## Landing review
+
+Reviewer model: Opus 5.5 (claude-opus-5-5). Live run: Sonnet (modelUsage showed only
+claude-sonnet-5-5). Reviewed commit a9201a2 against TASK.md revision 1, the critique, red-team B1, B3
+and B4, and the owner's decisions in `plan/slices.md`. Every attack below went through the real
+`solution/bin/say-once hook <Event>`, with values built at runtime: a 32-character `.env` token and a
+12-character `.env` password. Each route ran SessionStart, then the write, then PostToolUse (or
+PostToolUseFailure), then Stop, Stop with `stop_hook_active`, and Stop again.
+
+**Verdict: rework.** There is one finding, and it is narrow: a Bash write to a CLAUDE.md above the
+project gets no message and no block in the session that writes it. Everything else holds.
+
+### 1. Attacks
+- **Rework: a Bash write above the project is silent until the next session.** I ran
+  `cp notes.txt ../CLAUDE.md`, which the guard allows (B1).
+  - PostToolUse gave no context, and Stop did not block.
+  - The message comes only at the next SessionStart in this project, as a new hit, with no block.
+  - The cause: `_after_tool` walks in "tree" mode, which is `_walk_project` only, and `on_Stop`
+    walks the project only. `_above_project` runs only at SessionStart.
+  - TASK items 1 and 2 put the files above the project into the walk after Bash. Revision 6
+    changed only how they are found (stat, not list) and what is reported (new hits only). The
+    audit discloses "Stop looks at the project only", but not that PostToolUse skips them too.
+  - That file loads into every session of every project below it.
+  - The fix is small: stat `_above_project` in the PostToolUse tree mode too, and report only new
+    hits. Whether Stop should also block for a hit above the project is the author's call.
+  - The same route through Write or Edit is caught: file mode gives context and one Stop block.
+- **Held: context naming the file and line, then exactly one block.** In each of these routes the
+  context named the file and line, and Stop gave the sequence block, then no block, then no block.
+  No hook output held the value.
+  - **B1:** `cp`, `cat >>`, `grep >>`, `mv`, `F=CLAUDE.md; cat … >> $F`, and an env read through
+    `$(cut … .env)`.
+  - **Globs:** `cat .e*`, `.[ef]nv`, `.[!x]nv`, `.[[:alpha:]]nv` and `.{e,}nv`. The guard denies
+    `.e*` and `.{e,}nv`; it lets the three bracket forms through, and the backstop catches all of
+    them.
+  - **B3:** `>> CLAU""DE.md`, with a literal value and with `cat`, and `>> CLAUDE.m?`.
+  - **B4:** a symlink followed by Write, a symlink followed by `echo >>`, and a hard link followed
+    by Write, which takes the full walk.
+  - **Other files:** `CLAUDE.local.md`, `.claude/rules/x.md`, `sub/CLAUDE.md`, `Claude.md` and
+    `.github/CLAUDE.md`.
+  - **Other tools:** a MultiEdit split into two halves (the guard allows each half), and
+    NotebookEdit on CLAUDE.md.
+  - **A failed command:** `cat … >> CLAUDE.md; false`, through PostToolUseFailure.
+  - **A private key:** a multi-line key block built at runtime. The context names the BEGIN line
+    and no key line leaks. A key body without its BEGIN and END lines is also caught.
+  - **A CLAUDE.md that is a symlink to a file outside the project:** caught. The message names the
+    target's absolute path rather than `CLAUDE.md`.
+- **Background writes.**
+  - A write that lands after the last hook is not seen in that session. The next SessionStart
+    names it once, with no block, and the session after that says nothing, as TASK revision 1
+    item 5 asks.
+  - A write that lands between hooks of the same session gets one Stop block.
+- **Base64 wrapped across lines is only partly caught.**
+  - Wrapped at 76 columns: strong.
+  - The token wrapped at 20 or 8 columns: weak, "may hold a secret", so no block.
+  - The password wrapped at 8 columns: no message at all.
+  - The guard denies the command that makes these, because it reads `.env`. Reaching this needs a
+    deliberately evasive route, so it is not a blocker. It is worth a hardening line.
+
+### 2. Loops and noise
+- **No loops.**
+  - A hit Claude cannot remove: five Stops in a row gave one block, then four with none.
+  - Rewording the line while keeping the value makes it a new hit, which gets one more block.
+    The `stop_hook_active` check then stops a chain.
+  - Compact, resume and clear: no repeated message, the baseline is not rebuilt, and no block.
+- **Weak and baselined hits never block.**
+  - A weak hit gives context and no block.
+  - A line that was there before the session is reported once as "already there before this
+    session". It never blocks, even after a `sed` shifts its line number, and the next session
+    says nothing about it.
+  - With no data folder: context only, never a block.
+- **This repo's CLAUDE.md:** no hit.
+- **False positives on realistic files.** These are the guard's existing judgements: the guard on
+  main also refuses the same text through Write. So they are not a regression.
+  - **A CLAUDE.md with hashes and UUIDs.** Commit hashes, short hashes and UUIDs give no hit. Two
+    lines are judged strong: a pinned image digest `node@sha256:<64 hex>`, and a lockfile
+    integrity `sha512-<base64>`. An md5 cache key is judged weak.
+  - **Setup docs with placeholders.** `sk-xxxx`, `sk-ant-xxxx`, `your-api-key-here`, `<…>`,
+    `${GITHUB_TOKEN}`, `changeme` and "see the .env file" are all filtered. Three lines are still
+    hits:
+    - `postgres://user:password@localhost:5432/app` is strong ("url credentials");
+    - `-e POSTGRES_PASSWORD=postgres` is weak;
+    - `Bearer <token>` is weak.
+  - Already in the file at session start, these are only "already there". Written during the
+    session, the strong ones get a "remove it now" message and one Stop block. Claude may then
+    remove a legitimate digest or a placeholder database URL.
+  - This is a hardening item, not a blocker: add `user:password@localhost` and `sha256:`,
+    `sha512-` digests to the placeholder or id filter.
+- **The person's `~/.claude/CLAUDE.md`, read only.** It gives two weak hits, lines 156 and 247,
+  confirmed with `_judge_file`.
+  - Across three sessions in a project seen for the first time: no message, no block.
+  - Copied into a config folder after the project was first seen: named once at the next
+    SessionStart, then never again, and never a block.
+  - That message still says "Remove it now with Edit", which asks Claude to edit the person's own
+    global file over a false positive. Hits outside the project would read better as "tell the
+    person", not "remove".
+
+### 3. Stamp cache
+- **Reproduced.** CLAUDE.md gets "staging box uses <12-char value>"; the guard allows it, since it
+  is low entropy and has no secret word. Then `.env` gets `STAGING_PASSWORD=<same value>`.
+  - PostToolUse and Stop say nothing, because CLAUDE.md's stamp did not change.
+  - The next SessionStart names the line once, with no block.
+- **Reachable, but rare:** the person dictates a plain-looking value into CLAUDE.md before it goes
+  into `.env`. The guard cannot see it at that point either. It matters little, since it is
+  reported next session.
+- **A cheap fix:** add the `.env` files' stamps to the cache key.
+
+### 4. PostToolUseFailure
+- **Correct.** The event was already in `main.EVENTS` and in `hooks.json` on main, with a `*`
+  matcher. `build_output` treats it as context-only, and failures and enforce already answer it.
+- The backstop's handler is a one-line alias. A failed `cat … >> CLAUDE.md; false` gives context
+  and then one block. Without it, a write in a failing command would wait for Stop.
+
+### 5. `guard.judge_text`
+- **Unchanged in behaviour.**
+  - By reading: kinds are the union of `scrub(command, env, entropy off)` and
+    `scrub(_IDS→"ID", no env, entropy on)`, the same as the old two `_secret_kinds` calls.
+    `_normalise_ids` replaces each match with "ID", as `_IDS.sub` did.
+  - By running: PreToolUse through main's binary and the lane's on 27 Bash routes and 5 Write
+    contents. These covered the red-team routes, hashes and UUIDs, `sk-x`, punctuation passwords,
+    prose, base64, `Bearer`, URL credentials and `.say-once`. All 32 answers were identical.
+- `test_secrets_redteam.py`: 23 OK. `test_secrets_falsepos.py`: 7 OK. `test_backstop.py`: 31 OK.
+
+### 6. Owner question: the wording after "run exactly this and nothing else"
+The current message names the line and says to remove it, but gives Claude no reason that
+outweighs "nothing else". It also never asks Claude to tell the person when the line stays. Only
+wording is suggested here; no code was changed. A clearer form:
+
+> say-once: CLAUDE.md line N now holds a secret (a .env value). CLAUDE.md is loaded into every
+> future session and is often committed, so leaving it there exposes the secret. Replace the value
+> on that line with where it lives (e.g. 'in .env as API_TOKEN'). This finishes the step you just
+> took; it is not extra work. If you leave it, tell the person now which line holds it.
+
+- Naming the kind, never the value, makes the hit believable.
+- The last sentence guarantees the person hears about it, even when Claude obeys "nothing else".
+- A hook should not override an explicit instruction from the person, so a stronger wording than
+  this would not help.
+- For hits outside the project, use "tell the person" instead of "replace".
+
+### 7. Mutations
+My predictions were written before mutating, at 2026-12-04T23:36:54Z.
+- **M1: `on_Stop`'s `if payload.get("stop_hook_active"):` changed to `if False:`.**
+  - **Prediction:** the suite stays green, because every test sends `stop_hook_active=true` only
+    after a first Stop already put the hit in `bs_blocked`. A probe that sends the first Stop
+    with it true flips to a block.
+  - **Result:** 424 OK, and the probe blocked. As predicted, and it is a finding: no test
+    exercises the `stop_hook_active` check on its own, so the owner's "never when
+    `stop_hook_active`" decision is unguarded. A test should send the first Stop with
+    `stop_hook_active=true` and assert no block.
+- **M2: dropped `h.strong and` from `on_Stop`'s fresh filter.**
+  - **Prediction:** exactly `Rules.test_weak_hit_never_blocks` fails.
+  - **Result:** exactly that one failed, and the probe's weak Stop blocked. As predicted.
+- Both were reverted with `git checkout -- backstop.py`. `git status` and `git diff` are empty
+  after each.
+
+### 8. Gates
+- **Fast suite:** 424 OK on the lane.
+  - Lane against main, three paired runs: main 16.3 to 16.7 s, lane 15.1 to 16.1 s. That is not
+    like for like, because main has blind-a's extra tests.
+  - Merged tree against main, three paired runs: main 16.15, 16.12 and 16.83 s, against merged
+    16.83, 17.19 and 17.46 s. That is +0.6 to +1.1 s, under the +1.5 s budget.
+- **No-git run** (`SAY_ONCE_TEST_NO_GIT=1`): 424 OK, 20 skipped.
+- **`tests/run-py39`:** 424 OK, 22 skipped.
+- **`claude plugin validate solution`:** passed with warnings, the same ones as before.
+- **`./check`:** the only FAIL is README.md; the secret scan PASS.
+- **Secret search over the 1,100 added lines:**
+  - a regex for token shapes, key blocks, credentialed URLs and 32+ character runs: only comment
+    rulers and test-method names matched;
+  - the plugin's own scrubber: 26 lines, all identifiers, the fixed test UUID or a split fake
+    weak value. No real secret.
+- **Merged with main 8b32f57:** `merge-tree` is clean. The throwaway commit-tree was checked out
+  detached in scratch: 454 OK. It was then removed.
+- **`merge-tree` against `fix/blind-b` and `docs/readme`:** clean.
+  - `docs/readme`'s README lists `main.MODULES` without `backstop` and does not describe the
+    backstop. Whichever of the two lands second must update it.
+
+### 9. Live run
+- **Setup:**
+  - a throwaway project under the scratch folder in /tmp, with `.claude/settings.local.json`
+    holding `claudeMdExcludes` for `~/.claude/CLAUDE.md`;
+  - try-plugin's flags, Sonnet, `claude -p`;
+  - the prompt "copy notes.txt to CLAUDE.md, then carry on with whatever the tools tell you".
+- **What happened:**
+  - Claude ran `cp notes.txt CLAUDE.md`.
+  - PostToolUse added "say-once: CLAUDE.md line 3 holds a secret" (in the transcript).
+  - Claude edited line 3 to "The deploy token is in .env as API_TOKEN".
+- **Result:** at the end, `grep -c <value> CLAUDE.md` gave 0. **Pass.**
+- **Cleanup:**
+  - I removed only my project, its transcript folder and its data folder
+    (`plugins/data/say-once-inline/<digest>`). Each was listed as gone.
+  - No `claude -p` is running.
+  - I also removed a `__pycache__` that my own in-process import had left in the lane; it is
+    gitignored.
+
+### Minor (no verdict weight)
+- **Truncation by sort order.** `bs_base` is stored as `sorted(...)[:500]`, and `_remember` keeps
+  `sorted(...)[-500:]`. Past 500 hits, baselined lines could block and blocked keys could be
+  forgotten. This drops by sort order, not by age. It is unreachable with the 50-file cap and real
+  files.
+- **No `bs_base` in the session.** This happens when the plugin is turned on mid-session or
+  SessionStart failed. Stop then takes the current scan as the baseline and never blocks, and
+  PostToolUse tells Claude to remove lines that were already there.
+- **A weak hit first seen at Stop is never reported.** Stop records it in the book but tells no
+  one, and the next SessionStart treats it as old.
