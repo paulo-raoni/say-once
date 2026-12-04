@@ -1,0 +1,14 @@
+---
+description: Retire a say-once rule by id (see /say-once:rules for ids)
+argument-hint: <rule id> [--why "reason"]
+allowed-tools: Bash, Edit, Write
+---
+
+Retire the rule with Bash:
+
+```
+"${CLAUDE_PLUGIN_ROOT}/bin/say-once" forget $ARGUMENTS
+```
+
+If no id was given, run `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list` first and ask which rule to
+retire. If the output prints a CLAUDE.md block, apply it with Edit so the person can accept it.

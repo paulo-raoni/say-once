@@ -1,0 +1,365 @@
+"""Job 1: remember what was agreed, and why.
+
+CLI (from Claude's Bash): add, list, forget, block.
+Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
+PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
+"""
+
+import datetime
+import hashlib
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+from say_once import state
+from say_once import store as store_mod
+from say_once.main import Parser
+
+# ---------------------------------------------------------------- cues
+
+_WEAK_CUES = [
+    r"\buntil\b", r"\bbecause\b", r"\bdon'?t\b", r"\bdo not\b", r"\bno,", r"\bactually\b",
+    r"\bwe use\b", r"\balways\b", r"\bnever\b",
+]
+_STRONG_CUES = [
+    r"\bfrom now on\b", r"\bwe decided\b", r"\bwe agreed\b", r"\bremember that\b",
+    r"\bin this project\b", r"\blet'?s keep\b", r"\bleave\b[^.!?\n]{0,60}?\balone\b",
+]
+_ALWAYS_NEVER = re.compile(r"\b(?:always|never)\b", re.I)
+_BECAUSE = re.compile(r"\bbecause\b", re.I)
+_WEAK = re.compile("|".join(_WEAK_CUES + _STRONG_CUES), re.I)
+_STRONG = re.compile("|".join(_STRONG_CUES), re.I)
+
+
+def cue_strength(prompt):
+    """'strong', 'weak' or None. Normalizes curly apostrophes first."""
+    if not isinstance(prompt, str):
+        return None
+    text = prompt.replace("’", "'")
+    if _STRONG.search(text) or (_ALWAYS_NEVER.search(text) and _BECAUSE.search(text)):
+        return "strong"
+    if _WEAK.search(text):
+        return "weak"
+    return None
+
+
+NUDGE = ("say-once: this prompt may state a decision, preference, constraint or correction. "
+         "If it does, save it with `say-once add` (who said it, why, and a short quote); if no "
+         "reason was given, ask once. Never put a secret value in it.")
+
+PROTOCOL = (
+    "say-once keeps this project's agreed rules in .say-once/. When the person states a "
+    "decision, preference, constraint or correction, save it with `say-once add --text ... "
+    "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific "
+    "folders, commands or words, pass `--path`, `--command` or `--keyword`. If no reason was "
+    "given, ask once. Never save a credential value: save where it lives instead. Change rules "
+    "only through say-once.")
+
+BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
+                 "`say-once block` prints the current one if the person wants it updated.")
+
+STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: save it with "
+              "`say-once add`, or say in one line why it is not a rule.")
+
+SAVE_WORDS = ("add", "learn", "strike", "forget")
+
+# What "already shown or refused this session" means is lost with the context on compaction.
+COMPACT_RESETS = ("shown", "refused", "fails_refused")
+
+
+# ---------------------------------------------------------------- helpers
+
+def _store(ctx):
+    return store_mod.Store(ctx.root, now=ctx.now)
+
+
+def _git(root, *args):
+    try:
+        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def _who(rule):
+    if rule["said_by"] == "person":
+        return rule["said_by_name"] or "the person"
+    return "Claude"
+
+
+def _describe(rule):
+    return "%s [%s] %s (why: %s; %s, %s)" % (
+        rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
+
+
+def _block_report(store, root, rules=None):
+    """The lines that tell Claude how to apply the managed block."""
+    rules = store.list() if rules is None else rules
+    block = store_mod.render_block(rules)
+    _, left_out = store_mod.block_rules(rules)
+    lines = []
+    claude_md = os.path.join(root, "CLAUDE.md")
+    if store_mod.block_matches(root, rules):
+        lines.append("CLAUDE.md already holds this block; nothing to apply.")
+    elif not os.path.exists(claude_md):
+        lines.append("CLAUDE.md does not exist: create it with Write, holding this block:")
+    elif store_mod.block_on_disk(root) is None:
+        lines.append("Append this block to CLAUDE.md with Edit:")
+    else:
+        lines.append("Replace the say-once block in CLAUDE.md (start to end marker) with this, "
+                     "using Edit:")
+    lines.append(block)
+    if left_out:
+        lines.append("Not in CLAUDE.md, injected at start: "
+                     + ", ".join(r["id"] for r in left_out))
+    return "\n".join(lines)
+
+
+def _say(text):
+    sys.stdout.write(text.rstrip("\n") + "\n")
+
+
+def _fail(message):
+    sys.stderr.write("say-once: %s\n" % message)
+    return 1
+
+
+# ---------------------------------------------------------------- CLI
+
+def cmd_add(argv, ctx):
+    p = Parser(prog="say-once add", allow_abbrev=False,
+               description="Save a rule the person (or Claude) stated, with why and a quote.")
+    p.add_argument("--text", required=True, help="the rule, one sentence (max 300 chars)")
+    p.add_argument("--why", default=store_mod.NOT_GIVEN, help="the reason given")
+    p.add_argument("--quote", required=True, help="the person's words, short (cut at 200)")
+    p.add_argument("--by", required=True, choices=("person", "claude"), help="who said it")
+    p.add_argument("--path", action="append", default=[], help="glob the rule applies to")
+    p.add_argument("--command", action="append", default=[], help="command prefix it applies to")
+    p.add_argument("--keyword", action="append", default=[], help="keyword it applies to")
+    p.add_argument("--fails", action="append", default=[],
+                   help="command prefix known not to work")
+    until = p.add_mutually_exclusive_group()
+    until.add_argument("--until-date", help="absolute date, YYYY-MM-DD")
+    until.add_argument("--until-path-exists", help="holds until this path exists")
+    until.add_argument("--until-path-absent", help="holds until this path is gone")
+    until.add_argument("--until-branch", help="holds until this branch is merged or gone")
+    until.add_argument("--until-text", help="a condition Claude checks by asking")
+    p.add_argument("--anchor", action="append", default=[], help="path the rule talks about")
+    p.add_argument("--supersedes", action="append", default=[], help="id of a rule this replaces")
+    a = p.parse_args(argv)
+
+    for rid in a.supersedes:
+        if not store_mod.ID_RE.match(rid):
+            return _fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
+
+    until_value = None
+    if a.until_date is not None:
+        try:
+            if not store_mod.DATE_RE.match(a.until_date):
+                raise ValueError
+            datetime.date.fromisoformat(a.until_date)
+        except ValueError:
+            return _fail("--until-date takes an absolute date, YYYY-MM-DD: run `date` and pass "
+                         "a date")
+        until_value = {"date": a.until_date}
+    elif a.until_path_exists is not None:
+        until_value = {"path_exists": a.until_path_exists}
+    elif a.until_path_absent is not None:
+        until_value = {"path_absent": a.until_path_absent}
+    elif a.until_branch is not None:
+        tip = None
+        if re.match(r"^[A-Za-z0-9._/-]+$", a.until_branch):
+            tip = _git(ctx.root, "rev-parse", "--verify", "--quiet",
+                       "refs/heads/" + a.until_branch + "^{commit}")
+        until_value = {"branch": {"name": a.until_branch,
+                                  "tip": tip if tip and store_mod.SHA_RE.match(tip) else None}}
+    elif a.until_text is not None:
+        until_value = {"text": a.until_text}
+
+    store = _store(ctx)
+    for rid in a.supersedes:
+        if store.get(rid) is None:
+            return _fail("--supersedes names no rule in this project")
+
+    fields = {
+        "text": a.text, "why": a.why, "said_by": a.by,
+        "said_by_name": (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
+        "source": {"session_id": ctx.session_id, "quote": a.quote},
+        "scope": {"paths": a.path, "commands": a.command, "keywords": a.keyword},
+        "fails": a.fails, "until": until_value, "anchors": a.anchor,
+        "supersedes": a.supersedes,
+    }
+    try:
+        rule = store.add(fields)
+    except store_mod.RuleError as e:
+        return _fail(str(e))
+    for rid in a.supersedes:
+        store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
+                           "status_reason": "superseded by " + rule["id"]})
+
+    _say("saved %s" % rule["id"])
+    if store.last_hits:
+        _say("secrets removed before saving (%s): stored as [secret]."
+             % ", ".join(store.last_hits))
+    overlaps = store.overlapping(rule)
+    if overlaps:
+        _say("Active rules with an overlapping scope. If the new rule contradicts one, retire "
+             "it with `say-once forget <id>` (or re-add with --supersedes <id>):")
+        for other in overlaps:
+            _say("  " + _describe(other))
+    if store_mod.is_global(rule):
+        _say("This rule is global, so it belongs in CLAUDE.md.")
+        _say(_block_report(store, ctx.root))
+    else:
+        _say("This rule is scoped; it is not written into CLAUDE.md.")
+    return 0
+
+
+def cmd_list(argv, ctx):
+    p = Parser(prog="say-once list", allow_abbrev=False, description="List the rules.")
+    p.add_argument("--all", action="store_true", help="include retired, expired, superseded")
+    a = p.parse_args(argv)
+    store = _store(ctx)
+    rules = store.list(None if a.all else "active")
+    if not rules:
+        _say("No rules yet." if a.all else "No active rules.")
+        return 0
+    for rule in rules:
+        _say(_describe(rule))
+        scope = rule["scope"]
+        bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
+                if scope[k]]
+        if bits:
+            _say("    scope " + "; ".join(bits))
+    _, left_out = store_mod.block_rules(rules)
+    if left_out:
+        _say("Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
+    return 0
+
+
+def cmd_forget(argv, ctx):
+    p = Parser(prog="say-once forget", allow_abbrev=False, description="Retire a rule.")
+    p.add_argument("id", help="the rule id")
+    p.add_argument("--why", default="", help="why it no longer holds")
+    a = p.parse_args(argv)
+    if not store_mod.ID_RE.match(a.id):
+        return _fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
+    store = _store(ctx)
+    rule = store.get(a.id)
+    if rule is None:
+        return _fail("no rule with that id in this project")
+    was_shown = rule in store_mod.block_rules(store.list())[0]
+    try:
+        store.update(a.id, {"status": "retired",
+                            "status_reason": a.why or "retired by the person"})
+    except store_mod.RuleError as e:
+        return _fail(str(e))
+    _say("retired %s" % a.id)
+    if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
+        _say(_block_report(store, ctx.root))
+    return 0
+
+
+def cmd_block(argv, ctx):
+    p = Parser(prog="say-once block", allow_abbrev=False,
+               description="Print the managed CLAUDE.md block as it should be now.")
+    p.parse_args(argv)
+    store = _store(ctx)
+    _say(_block_report(store, ctx.root))
+    return 0
+
+
+COMMANDS = {"add": cmd_add, "list": cmd_list, "forget": cmd_forget, "block": cmd_block}
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_SessionStart(payload, ctx):
+    if payload.get("source") == "compact":
+        for key in COMPACT_RESETS:
+            state.reset(ctx, key)
+    store = _store(ctx)
+    parts = []
+    if os.path.isdir(store.dir):
+        kinds, skipped, unknown = store.rescan()
+        if kinds:
+            parts.append("say-once removed secrets from its rule files (%s); they now read "
+                         "[secret]." % ", ".join(kinds))
+        if unknown:
+            parts.append("say-once removed %d unknown field(s) from its rule files." % unknown)
+        if skipped:
+            parts.append("say-once skipped rule files it could not read: %s."
+                         % ", ".join(skipped))
+    parts.append(PROTOCOL)
+
+    rules = store.list()
+    shown, left_out = store_mod.block_rules(rules)
+    recall = [r for r in shown + left_out if not store_mod.in_block_on_disk(ctx.root, r)]
+    if recall:
+        lines = ["Agreed rules for this project (say-once; not in CLAUDE.md):"]
+        for r in sorted(recall, key=lambda r: (r["said_at"], r["id"])):
+            lines.append("- %s (why: %s; said by %s, %s; id %s)"
+                         % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
+        parts.append("\n".join(lines))
+    if not store_mod.block_matches(ctx.root, rules):
+        digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
+        if state.get(ctx, "block_said") != digest:
+            state.set(ctx, "block_said", digest)
+            parts.append(BLOCK_DIFFERS)
+    return {"context": "\n\n".join(parts)}
+
+
+def on_UserPromptSubmit(payload, ctx):
+    strength = cue_strength(payload.get("prompt"))
+    if strength is None:
+        return None
+    if strength == "strong":
+        count = state.get(ctx, "pending_count", 0)
+        count = count + 1 if isinstance(count, int) else 1
+        state.set(ctx, "pending_count", count)
+        state.set(ctx, "pending", count)
+    return {"context": NUDGE}
+
+
+def _split_segments(command):
+    return [s for s in re.split(r"&&|\|\||[;|\n]", command) if s.strip()]
+
+
+def is_save_command(command):
+    """True when any segment of a Bash command runs `say-once <add|learn|strike|forget>`."""
+    if not isinstance(command, str):
+        return False
+    for segment in _split_segments(command):
+        try:
+            words = shlex.split(segment)
+        except ValueError:
+            words = segment.split()
+        while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+            words = words[1:]
+        if len(words) >= 2 and os.path.basename(words[0]) == "say-once" \
+                and words[1] in SAVE_WORDS:
+            return True
+    return False
+
+
+def on_PostToolUse(payload, ctx):
+    if payload.get("tool_name") != "Bash":
+        return None
+    tool_input = payload.get("tool_input") or {}
+    if isinstance(tool_input, dict) and is_save_command(tool_input.get("command")):
+        state.reset(ctx, "pending")
+    return None
+
+
+def on_Stop(payload, ctx):
+    if not state.get(ctx, "pending"):
+        return None
+    state.reset(ctx, "pending")
+    if payload.get("stop_hook_active"):
+        return None
+    return {"block": STOP_BLOCK}

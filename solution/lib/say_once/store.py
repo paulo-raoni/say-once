@@ -1,0 +1,613 @@
+"""The rule store: the only writer of <root>/.say-once/rules/<id>.json.
+
+Every write validates the record against the fixed schema, scrubs each free-text field,
+then scrubs the serialized record with the system fields exempted, before anything
+touches disk. Error messages name fields, never values.
+"""
+
+import copy
+import datetime
+import json
+import os
+import re
+import tempfile
+
+from say_once import secrets
+
+ID_RE = re.compile(r"^r\d{8}-[0-9a-f]{6}$")
+SESSION_RE = re.compile(
+    r"^(?:unknown|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+STAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+FIELDS = (
+    "id", "text", "why", "said_by", "said_by_name", "said_at", "source", "scope", "fails",
+    "until", "anchors", "check", "mode", "strikes", "status", "status_reason", "supersedes",
+    "superseded_by",
+)
+STATUSES = ("active", "expired", "stale", "retired", "superseded")
+UNTIL_KINDS = ("date", "path_exists", "path_absent", "branch", "text")
+TEXT_MAX = 300
+QUOTE_MAX = 200
+BLOCK_MAX_LINES = 25
+BLOCK_START = "<!-- say-once:start -->"
+BLOCK_END = "<!-- say-once:end -->"
+BLOCK_HEADING = "## Agreed rules (say-once)"
+NOT_GIVEN = "not given"
+
+
+_MISSING = object()
+
+
+class RuleError(ValueError):
+    """A record that does not fit the schema. The message names a field, never a value."""
+
+
+def new_id(now):
+    return "r" + now.strftime("%Y%m%d") + "-" + os.urandom(3).hex()
+
+
+def stamp(now):
+    return now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def is_global(rule):
+    scope = rule.get("scope") or {}
+    return not (scope.get("paths") or scope.get("commands") or scope.get("keywords"))
+
+
+# ---------------------------------------------------------------- validation
+
+def _str(value, field, allow_empty=True):
+    if not isinstance(value, str):
+        raise RuleError("%s must be text" % field)
+    if not allow_empty and not value.strip():
+        raise RuleError("%s must not be empty" % field)
+    return value
+
+
+def _str_list(value, field):
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise RuleError("%s must be a list" % field)
+    out = []
+    for item in value:
+        item = _str(item, field).strip()
+        if item and item not in out:
+            out.append(item)
+    return out
+
+
+def _id_list(value, field):
+    out = _str_list(value, field)
+    for item in out:
+        if not ID_RE.match(item):
+            raise RuleError("%s holds an id in the wrong format" % field)
+    return out
+
+
+def _date(value, field):
+    _str(value, field)
+    if not DATE_RE.match(value):
+        raise RuleError("%s must be a date, YYYY-MM-DD" % field)
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        raise RuleError("%s must be a real date" % field)
+    return value
+
+
+def _only_keys(value, allowed, field):
+    if not isinstance(value, dict):
+        raise RuleError("%s must be an object" % field)
+    unknown = [k for k in value if k not in allowed]
+    if unknown:
+        raise RuleError("%s has %d unknown key(s)" % (field, len(unknown)))
+
+
+def validate(rec):
+    """Return a normalized copy of `rec`, or raise RuleError."""
+    _only_keys(rec, FIELDS, "rule")
+    missing = [f for f in FIELDS if f not in rec]
+    if missing:
+        raise RuleError("rule is missing: %s" % ", ".join(missing))
+    r = {}
+    r["id"] = _str(rec["id"], "id")
+    if not ID_RE.match(r["id"]):
+        raise RuleError("id is not in the format r<YYYYMMDD>-<6 hex>")
+    r["text"] = _str(rec["text"], "text", allow_empty=False).strip()
+    if len(r["text"]) > TEXT_MAX:
+        raise RuleError("text is over %d characters: shorten it" % TEXT_MAX)
+    r["why"] = _str(rec["why"], "why").strip() or NOT_GIVEN
+    if rec["said_by"] not in ("person", "claude"):
+        raise RuleError("said_by must be person or claude")
+    r["said_by"] = rec["said_by"]
+    r["said_by_name"] = _str(rec["said_by_name"], "said_by_name").strip()
+    r["said_at"] = _str(rec["said_at"], "said_at")
+    if not STAMP_RE.match(r["said_at"]):
+        raise RuleError("said_at must be an ISO UTC time, YYYY-MM-DDTHH:MM:SSZ")
+
+    _only_keys(rec["source"], ("session_id", "quote"), "source")
+    sid = rec["source"].get("session_id", "unknown")
+    if not isinstance(sid, str) or not SESSION_RE.match(sid):
+        raise RuleError("source.session_id must be a UUID or unknown")
+    quote = _str(rec["source"].get("quote", ""), "source.quote")
+    if len(quote) > QUOTE_MAX:
+        raise RuleError("source.quote is over %d characters" % QUOTE_MAX)
+    r["source"] = {"session_id": sid, "quote": quote}
+
+    _only_keys(rec["scope"], ("paths", "commands", "keywords"), "scope")
+    r["scope"] = {k: _str_list(rec["scope"].get(k), "scope." + k)
+                  for k in ("paths", "commands", "keywords")}
+    r["fails"] = _str_list(rec["fails"], "fails")
+
+    until = rec["until"]
+    if until is None:
+        r["until"] = None
+    else:
+        _only_keys(until, UNTIL_KINDS, "until")
+        if len(until) != 1:
+            raise RuleError("until holds exactly one condition")
+        kind, value = next(iter(until.items()))
+        if kind == "date":
+            r["until"] = {"date": _date(value, "until.date")}
+        elif kind == "branch":
+            _only_keys(value, ("name", "tip"), "until.branch")
+            name = _str(value.get("name", ""), "until.branch.name", allow_empty=False).strip()
+            tip = value.get("tip")
+            if tip is not None and (not isinstance(tip, str) or not SHA_RE.match(tip)):
+                raise RuleError("until.branch.tip must be a 40-hex commit or null")
+            r["until"] = {"branch": {"name": name, "tip": tip}}
+        else:
+            r["until"] = {kind: _str(value, "until." + kind, allow_empty=False).strip()}
+
+    r["anchors"] = _str_list(rec["anchors"], "anchors")
+
+    check = rec["check"]
+    if check is None:
+        r["check"] = None
+    else:
+        _only_keys(check, ("tool", "prefix", "glob"), "check")
+        if ("prefix" in check) == ("glob" in check):
+            raise RuleError("check holds exactly one of prefix or glob")
+        key = "prefix" if "prefix" in check else "glob"
+        r["check"] = {"tool": _str(check.get("tool", ""), "check.tool", allow_empty=False),
+                      key: _str(check[key], "check." + key, allow_empty=False)}
+
+    if rec["mode"] not in ("remind", "block"):
+        raise RuleError("mode must be remind or block")
+    r["mode"] = rec["mode"]
+    if not isinstance(rec["strikes"], int) or isinstance(rec["strikes"], bool) or rec["strikes"] < 0:
+        raise RuleError("strikes must be a whole number, 0 or more")
+    r["strikes"] = rec["strikes"]
+    if rec["status"] not in STATUSES:
+        raise RuleError("status must be one of: %s" % ", ".join(STATUSES))
+    r["status"] = rec["status"]
+    r["status_reason"] = _str(rec["status_reason"], "status_reason").strip()
+    r["supersedes"] = _id_list(rec["supersedes"], "supersedes")
+    sb = rec["superseded_by"]
+    if sb is not None and (not isinstance(sb, str) or not ID_RE.match(sb)):
+        raise RuleError("superseded_by holds an id in the wrong format")
+    r["superseded_by"] = sb
+    return r
+
+
+# ---------------------------------------------------------------- scrubbing
+
+def _scrub_free_text(rec, env_values, hits):
+    """Scrub every free-text field in place, with the entropy step."""
+    def s(value, max_len=None):
+        clean, found = secrets.scrub(value, env_values, max_len=max_len)
+        hits.update(found)
+        return clean
+
+    rec["text"] = s(rec["text"])
+    rec["why"] = s(rec["why"])
+    rec["said_by_name"] = s(rec["said_by_name"])
+    rec["source"]["quote"] = s(rec["source"]["quote"], QUOTE_MAX)
+    for k in ("paths", "commands", "keywords"):
+        rec["scope"][k] = [s(v) for v in rec["scope"][k]]
+    rec["fails"] = [s(v) for v in rec["fails"]]
+    rec["anchors"] = [s(v) for v in rec["anchors"]]
+    until = rec.get("until")
+    if until:
+        for kind in ("path_exists", "path_absent", "text"):
+            if kind in until:
+                until[kind] = s(until[kind])
+        if "branch" in until:
+            until["branch"]["name"] = s(until["branch"]["name"])
+    if rec.get("check"):
+        for k in ("tool", "prefix", "glob"):
+            if k in rec["check"]:
+                rec["check"][k] = s(rec["check"][k])
+    rec["status_reason"] = s(rec["status_reason"])
+
+
+def _pop_system(rec):
+    """Remove the system fields (validated by format) and return them."""
+    system = {k: rec.pop(k) for k in
+              ("id", "said_at", "said_by", "mode", "strikes", "status", "supersedes",
+               "superseded_by")}
+    system["session_id"] = rec["source"].pop("session_id")
+    until = rec.get("until") or {}
+    if "date" in until:
+        system["until_date"] = until.pop("date")
+    if "branch" in until:
+        system["tip"] = until["branch"].pop("tip")
+    return system
+
+
+def _put_system(rec, system):
+    for k in ("id", "said_at", "said_by", "mode", "strikes", "status", "supersedes",
+              "superseded_by"):
+        rec[k] = system[k]
+    rec["source"]["session_id"] = system["session_id"]
+    if "until_date" in system:
+        rec["until"]["date"] = system["until_date"]
+    if "tip" in system:
+        rec["until"]["branch"]["tip"] = system["tip"]
+
+
+def scrub_record(rec, env_values):
+    """Full scrub of a validated record. Returns (clean_record, hits)."""
+    hits = set()
+    rec = copy.deepcopy(rec)
+    _scrub_free_text(rec, env_values, hits)
+    system = _pop_system(rec)
+    text = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False)
+    clean, found = secrets.scrub(text, env_values, use_entropy=False)
+    if found:
+        hits.update(found)
+        try:
+            rec = json.loads(clean)
+        except ValueError:
+            raise RuleError("a secret could not be removed cleanly: rephrase the rule")
+    _put_system(rec, system)
+    return validate(rec), sorted(hits)
+
+
+# ---------------------------------------------------------------- block
+
+def rule_line(rule):
+    text = " ".join(rule["text"].split())
+    why = " ".join(rule["why"].split())
+    if rule["said_by"] == "person":
+        who = rule["said_by_name"] or "the person"
+    else:
+        who = "Claude"
+    return "- %s (why: %s; %s, %s)" % (text, why, who, rule["said_at"][:10])
+
+
+def block_rules(rules):
+    """Split active global rules into (in the block, left out): newest 25 are in."""
+    active = [r for r in rules if r["status"] == "active" and is_global(r)]
+    active.sort(key=lambda r: (r["said_at"], r["id"]))
+    if len(active) <= BLOCK_MAX_LINES:
+        return active, []
+    return active[-BLOCK_MAX_LINES:], active[:-BLOCK_MAX_LINES]
+
+
+def render_block(rules):
+    shown, _ = block_rules(rules)
+    lines = [BLOCK_START, BLOCK_HEADING, ""]
+    lines += [rule_line(r) for r in shown]
+    lines.append(BLOCK_END)
+    return "\n".join(lines)
+
+
+def block_on_disk(root):
+    """The managed block in <root>/CLAUDE.md, markers included, or None."""
+    try:
+        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    start = text.find(BLOCK_START)
+    if start < 0:
+        return None
+    end = text.find(BLOCK_END, start)
+    if end < 0:
+        return None
+    return text[start:end + len(BLOCK_END)]
+
+
+def _norm(block):
+    return "\n".join(line.rstrip() for line in block.strip().splitlines())
+
+
+def block_matches(root, rules):
+    disk = block_on_disk(root)
+    shown, _ = block_rules(rules)
+    if disk is None:
+        return not shown
+    return _norm(disk) == _norm(render_block(rules))
+
+
+def in_block_on_disk(root, rule):
+    disk = block_on_disk(root)
+    return disk is not None and rule_line(rule) in disk.splitlines()
+
+
+# ---------------------------------------------------------------- the store
+
+class Store(object):
+    def __init__(self, root, now=None, env_values=None):
+        self.root = root
+        self.dir = os.path.join(root, ".say-once", "rules")
+        self.now = now or datetime.datetime.now(datetime.timezone.utc)
+        self._env = env_values
+
+    @property
+    def env_values(self):
+        if self._env is None:
+            self._env = secrets.load_env_values(self.root)
+        return self._env
+
+    def _file(self, rule_id):
+        if not isinstance(rule_id, str) or not ID_RE.match(rule_id):
+            raise RuleError("rule id is not in the format r<YYYYMMDD>-<6 hex>")
+        return os.path.join(self.dir, rule_id + ".json")
+
+    def _write(self, rec):
+        rec, hits = scrub_record(validate(rec), self.env_values)
+        os.makedirs(self.dir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            os.replace(tmp, self._file(rec["id"]))
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return rec, hits
+
+    def add(self, fields):
+        """Add a rule from caller fields; the store fills id, time and defaults."""
+        rec = {
+            "id": new_id(self.now), "text": "", "why": NOT_GIVEN, "said_by": "person",
+            "said_by_name": "", "said_at": stamp(self.now),
+            "source": {"session_id": "unknown", "quote": ""},
+            "scope": {"paths": [], "commands": [], "keywords": []}, "fails": [], "until": None,
+            "anchors": [], "check": None, "mode": "remind", "strikes": 0, "status": "active",
+            "status_reason": "", "supersedes": [], "superseded_by": None,
+        }
+        for k in ("id", "said_at", "status", "superseded_by"):
+            if k in fields:
+                raise RuleError("%s is set by the store" % k)
+        unknown = [k for k in fields if k not in FIELDS]
+        if unknown:
+            raise RuleError("rule has %d unknown key(s)" % len(unknown))
+        rec.update(copy.deepcopy(fields))
+        # Scrub and cap the quote before validation, so a long quote is cut, not refused.
+        quote = rec.get("source", {}).get("quote")
+        if isinstance(quote, str):
+            rec["source"]["quote"], _ = secrets.scrub(quote, self.env_values, max_len=QUOTE_MAX)
+        while os.path.exists(self._file(rec["id"])):
+            rec["id"] = new_id(self.now)
+        rule, self.last_hits = self._write(rec)
+        return rule
+
+    def update(self, rule_id, changes):
+        rec = self.get(rule_id)
+        if rec is None:
+            raise RuleError("no rule with that id")
+        if "id" in changes:
+            raise RuleError("id cannot change")
+        unknown = [k for k in changes if k not in FIELDS]
+        if unknown:
+            raise RuleError("rule has %d unknown key(s)" % len(unknown))
+        rec.update(copy.deepcopy(changes))
+        rule, self.last_hits = self._write(rec)
+        return rule
+
+    def get(self, rule_id):
+        path = self._file(rule_id)
+        try:
+            with open(path, encoding="utf-8") as f:
+                return validate(json.load(f))
+        except (OSError, ValueError):
+            return None
+
+    def files(self):
+        try:
+            names = sorted(os.listdir(self.dir))
+        except OSError:
+            return []
+        return [n for n in names if n.endswith(".json") and not n.startswith(".")]
+
+    def list(self, status=None):
+        out = []
+        for name in self.files():
+            stem = name[:-5]
+            if not ID_RE.match(stem):
+                continue
+            rule = self.get(stem)
+            if rule is not None and (status is None or rule["status"] == status):
+                out.append(rule)
+        out.sort(key=lambda r: (r["said_at"], r["id"]))
+        return out
+
+    def overlapping(self, rule):
+        """Active rules other than `rule` whose scope overlaps it, or both global."""
+        out = []
+        mine = rule["scope"]
+        for other in self.list("active"):
+            if other["id"] == rule["id"]:
+                continue
+            theirs = other["scope"]
+            if is_global(rule) and is_global(other):
+                out.append(other)
+                continue
+            if (set(mine["paths"]) & set(theirs["paths"])
+                    or set(mine["commands"]) & set(theirs["commands"])
+                    or {k.lower() for k in mine["keywords"]} & {k.lower() for k in theirs["keywords"]}):
+                out.append(other)
+        return out
+
+    def render_block(self, rules=None):
+        return render_block(self.list() if rules is None else rules)
+
+    def _write_raw(self, path, text):
+        """Atomically replace a file the re-scan skipped with its scrubbed text."""
+        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    @staticmethod
+    def _take_system(rec):
+        """Remove the system fields that are valid by format from a raw record; return them.
+
+        Those are never scrubbed (a session id is a UUID by design). A system field that fails
+        its format stays in the record and is scrubbed like any text.
+        """
+        def take(container, key, ok):
+            if isinstance(container, dict) and key in container and ok(container[key]):
+                return container.pop(key)
+            return _MISSING
+
+        def is_str(regex):
+            return lambda v: isinstance(v, str) and bool(regex.match(v))
+
+        plain = {
+            "id": is_str(ID_RE), "said_at": is_str(STAMP_RE),
+            "said_by": lambda v: v in ("person", "claude"),
+            "mode": lambda v: v in ("remind", "block"),
+            "strikes": lambda v: isinstance(v, int) and not isinstance(v, bool),
+            "status": lambda v: v in STATUSES,
+            "supersedes": lambda v: isinstance(v, list) and all(
+                isinstance(i, str) and ID_RE.match(i) for i in v),
+            "superseded_by": lambda v: v is None or (isinstance(v, str) and bool(ID_RE.match(v))),
+        }
+        out = {"plain": {}}
+        for key, ok in plain.items():
+            value = take(rec, key, ok)
+            if value is not _MISSING:
+                out["plain"][key] = value
+        out["session_id"] = take(rec.get("source"), "session_id", is_str(SESSION_RE))
+        until = rec.get("until") if isinstance(rec.get("until"), dict) else None
+        out["until_date"] = take(until, "date", is_str(DATE_RE))
+        branch = until.get("branch") if until else None
+        out["tip"] = take(branch, "tip", lambda v: v is None or (isinstance(v, str)
+                                                                  and bool(SHA_RE.match(v))))
+        return out
+
+    @staticmethod
+    def _put_back_system(rec, system):
+        rec.update(system["plain"])
+        if system["session_id"] is not _MISSING and isinstance(rec.get("source"), dict):
+            rec["source"]["session_id"] = system["session_id"]
+        until = rec.get("until") if isinstance(rec.get("until"), dict) else None
+        if system["until_date"] is not _MISSING and until is not None:
+            until["date"] = system["until_date"]
+        if system["tip"] is not _MISSING and until and isinstance(until.get("branch"), dict):
+            until["branch"]["tip"] = system["tip"]
+
+    def _scrub_strings(self, value, hits):
+        """Scrub every string in a parsed record, keys included, so the JSON always survives."""
+        if isinstance(value, str):
+            clean, found = secrets.scrub(value, self.env_values, use_entropy=True)
+            hits.update(found)
+            return clean
+        if isinstance(value, list):
+            return [self._scrub_strings(v, hits) for v in value]
+        if isinstance(value, dict):
+            return {self._scrub_strings(k, hits): self._scrub_strings(v, hits)
+                    for k, v in value.items()}
+        return value
+
+    def _placeholder(self, name):
+        """The record that replaces a rule file too damaged to keep: same id, retired."""
+        stem = name[:-len(".json")] if name.endswith(".json") else name
+        return {
+            "id": stem, "text": "(unreadable rule, redacted by say-once)", "why": NOT_GIVEN,
+            "said_by": "claude", "said_by_name": "", "said_at": stamp(self.now),
+            "source": {"session_id": "unknown", "quote": ""},
+            "scope": {"paths": [], "commands": [], "keywords": []}, "fails": [], "until": None,
+            "anchors": [], "check": None, "mode": "remind", "strikes": 0, "status": "retired",
+            "status_reason": "redacted by say-once: unreadable", "supersedes": [],
+            "superseded_by": None,
+        }
+
+    def _write_back(self, path, name, rec, clean_text):
+        """Write a skipped file's scrubbed content; never leave a file without id or said_at."""
+        if isinstance(rec, dict) and "id" in rec and "said_at" in rec:
+            text = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        elif rec is None and re.search(r'"id"\s*:\s*"[^"]+"', clean_text) and \
+                re.search(r'"said_at"\s*:\s*"[^"]+"', clean_text):
+            text = clean_text
+        else:
+            text = json.dumps(self._placeholder(name), indent=2, sort_keys=True,
+                              ensure_ascii=False) + "\n"
+        self._write_raw(path, text)
+
+    def rescan(self):
+        """Re-scan every rule file with the full scrubber; redact in place.
+
+        Returns (hit kinds, names of files skipped, count of unknown keys removed).
+        A file that does not parse, validate or match its id is skipped and named, never its
+        content. If it held a secret, its scrubbed content is still written back; a file that
+        would then have no id or said_at is replaced by a retired placeholder with the same id.
+        """
+        kinds, skipped, unknown = set(), [], 0
+        for name in self.files():
+            path = os.path.join(self.dir, name)
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    raw = f.read()
+            except OSError:
+                skipped.append(name)
+                continue
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if not isinstance(parsed, dict):
+                # Not a record: scrub the raw text, and keep it only if it still names its rule.
+                clean, found = secrets.scrub(raw, self.env_values, use_entropy=True)
+                skipped.append(name)
+                if found:
+                    kinds.update(found)
+                    self._write_back(path, name, None, clean)
+                continue
+            # System fields valid by format are set aside, so the entropy step cannot take a
+            # session id or a commit for a secret; every other string, unknown keys included,
+            # is scrubbed one by one, so the record always stays valid JSON.
+            system = self._take_system(parsed)
+            hits = set()
+            rec = self._scrub_strings(parsed, hits)
+            self._put_back_system(rec, system)
+            kinds.update(hits)
+
+            def skip():
+                skipped.append(name)
+                if hits:
+                    self._write_back(path, name, rec, "")
+
+            extra = [k for k in rec if k not in FIELDS]
+            known = {k: v for k, v in rec.items() if k in FIELDS}
+            try:
+                rule, more = scrub_record(validate(known), self.env_values)
+            except RuleError:
+                skip()
+                continue
+            if name != rule["id"] + ".json":
+                skip()
+                continue
+            unknown += len(extra)
+            if hits or more or extra:
+                kinds.update(more)
+                self._write(rule)
+        return sorted(kinds), skipped, unknown

@@ -1,0 +1,197 @@
+"""Shared helpers for the say-once tests.
+
+Every secret-shaped value is built at runtime by concatenation, so this repo holds no secret shape.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOLUTION = os.path.join(REPO, "solution")
+LIB = os.path.join(SOLUTION, "lib")
+BIN = os.path.join(SOLUTION, "bin", "say-once")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+UUID = "123e4567-e89b-42d3-a456-426614174000"
+
+# SAY_ONCE_TEST_NO_GIT=1: every test project is a bare folder, no .git and no CLAUDE.md.
+NO_GIT = os.environ.get("SAY_ONCE_TEST_NO_GIT") == "1"
+# The git binary itself can be missing too (the python:3.9-slim image has none).
+HAS_GIT = shutil.which("git") is not None
+
+
+def needs_git(test):
+    """Skip a test that needs a real git repository (no-git mode, or no git binary)."""
+    return unittest.skipIf(NO_GIT or not HAS_GIT, "needs a git repository")(test)
+
+
+def tokens():
+    """(name, value, needle): needle is the part that must never appear anywhere."""
+    pem = ("-----BEGIN " + "RSA PRIVATE KEY-----\n" + "MIIEow" + "Base64Body" * 3
+           + "\n-----END RSA " + "PRIVATE KEY-----")
+    out = [
+        ("sk-ant", "sk" + "-ant-" + "api03" + "Xy9" * 10, None),
+        ("sk", "s" + "k-" + "Qw8" * 10, None),
+        ("github_pat", "github" + "_pat_" + "11AB" + "cD3_" * 8, None),
+        ("npm", "np" + "m_" + "Zx4" * 12, None),
+        ("akia", "AK" + "IA" + "QWERTYUIOP123456", None),
+        ("slack", "xo" + "xb-" + "12345-67890-" + "abcDEF", None),
+        ("pem", pem, "Base64Body"),
+        ("url", "postgres://" + "admin:" + "S3cr3tPw" + "@db.example/app", "S3cr3tPw"),
+        ("bearer", "Bea" + "rer " + "eyJhbGciOi" + "Jq8" * 6, "eyJhbGciOiJq8"),
+    ]
+    for prefix in ("ghp", "gho", "ghs", "ghu", "ghr"):
+        out.append((prefix, prefix + "_" + "A1b2" * 9, None))
+    return [(name, value, needle or value) for name, value, needle in out]
+
+
+def gh_token():
+    return "gh" + "p_" + "A1b2" * 9
+
+
+def clean_env(**extra):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("CLAUDE") and k not in ("SAY_ONCE_PROJECT",)}
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env.update(extra)
+    return env
+
+
+class ProjectCase(unittest.TestCase):
+    """A fresh project folder (with .git) and a data dir per test."""
+
+    git = False
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="say-once-test-")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.proj)
+        if NO_GIT:
+            pass
+        elif self.git and HAS_GIT:
+            subprocess.run(["git", "init", "-q", self.proj], check=True, env=clean_env())
+        else:
+            os.makedirs(os.path.join(self.proj, ".git"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, rel, text):
+        path = os.path.join(self.proj, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def cli(self, *args, **env):
+        return subprocess.run([BIN] + list(args), cwd=self.proj, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True,
+                              env=clean_env(SAY_ONCE_PROJECT=self.proj, **env), timeout=30)
+
+    def hook(self, event, payload, **env):
+        payload = dict(payload)
+        payload.setdefault("session_id", UUID)
+        payload.setdefault("hook_event_name", event)
+        payload.setdefault("cwd", self.proj)
+        return subprocess.run([BIN, "hook", event], cwd=self.proj, input=json.dumps(payload),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True,
+                              env=clean_env(CLAUDE_PROJECT_DIR=self.proj,
+                                            CLAUDE_PLUGIN_DATA=self.data, **env), timeout=30)
+
+    def add(self, text="Run the tests with make test", *extra):
+        r = self.cli("add", "--text", text, "--why", "the npm script is broken",
+                     "--quote", "use make test", "--by", "person", *extra)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()[1]
+
+    def rule_files(self):
+        folder = os.path.join(self.proj, ".say-once", "rules")
+        return sorted(os.path.join(folder, n) for n in os.listdir(folder)) \
+            if os.path.isdir(folder) else []
+
+    def read_rule(self, rule_id):
+        with open(os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")) as f:
+            return json.load(f)
+
+    def stored_text(self):
+        """Everything say-once wrote: every file under .say-once/ and the data dir."""
+        chunks = []
+        for top in (os.path.join(self.proj, ".say-once"), self.data):
+            for dirpath, _, files in os.walk(top):
+                for name in files:
+                    with open(os.path.join(dirpath, name), encoding="utf-8",
+                              errors="replace") as f:
+                        chunks.append(f.read())
+        return "\n".join(chunks)
+
+    def assertNowhere(self, needle, *outputs):
+        self.assertNotIn(needle, self.stored_text(), "found in a stored file")
+        for out in outputs:
+            if isinstance(out, subprocess.CompletedProcess):
+                self.assertNotIn(needle, out.stdout, "found on stdout")
+                self.assertNotIn(needle, out.stderr, "found on stderr")
+            else:
+                self.assertNotIn(needle, out)
+
+
+def phrasing_cases():
+    """Review finding 1: secret phrasings, as (name, text, needle). Built at runtime."""
+    v = "Plum" + "Tree" + "42x"
+    aws = "wJa" + "lrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+    return [
+        ("prose with words between", "the password for staging is " + v, v),
+        ("pass is", "the db pass is " + v, v),
+        ("pw=", "use pw=" + v + " there", v),
+        ("passphrase is", "the passphrase is " + v, v),
+        ("assignment with spaces", "aws_secret_access_key = " + v, v),
+        ("assignment with colon", "API_TOKEN : " + v, v),
+        ("json", '{"api_key": "' + v + '"}', v),
+        ("yaml", "api_key: " + v, v),
+        ("aws secret key", "aws key " + aws + " here", aws[:13]),
+    ]
+
+
+def verb_cases():
+    """Revision 5 item 1: quoted and verb-joined values, as (name, text, needle)."""
+    v = "Qz" + "Lm9" + "Vb2"
+    return [
+        ("double quoted", 'the staging password is "' + v + '"', v),
+        ("single quoted", "the staging password is '" + v + "'", v),
+        ("quoted assignment", "password='" + v + "'", v),
+        ("is set to", "the staging db password is set to " + v, v),
+        ("was", "the admin password was " + v, v),
+        ("is now", "the token is now " + v, v),
+        ("is stored as", "the password is stored as " + v, v),
+    ]
+
+
+GLUED_KEYS = ("PGPASSWORD", "MYSQLPASSWORD", "SMTPPASSWORD", "REDISPASSWORD", "JWTSECRET",
+              "WEBHOOKSECRET", "GITHUBTOKEN", "SLACKTOKEN", "BOTTOKEN", "HFTOKEN", "Authorization",
+              "OPENAIKEY", "STRIPEKEY", "XAPIKEY", "MAILPASS")
+
+
+def glued_env():
+    """Revision 6 item 1: (.env text, {key: value}) with a distinct value per glued key."""
+    # Letters only, under 16 characters: harmless-looking, so only the key can make them secret.
+    values = {k: "Plumvalue" + "abcdefghijklmnop"[i] * 3 for i, k in enumerate(GLUED_KEYS)}
+    return "".join("%s=%s\n" % kv for kv in values.items()), values
+
+
+STATE_SENTENCES = (
+    "The API token is required for deploys.",
+    "The password is not stored anywhere.",
+    "The auth token is empty in CI.",
+    "The secret is the same in staging.",
+    "The password is always rotated by ops.",
+)

@@ -1,0 +1,33 @@
+#!/bin/sh
+# make-sample <dir>: copies the made-up sample app to <dir> as a fresh git repo, to try say-once.
+set -eu
+repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+fixture="$repo/tests/fixtures/sample-app"
+
+[ $# -eq 1 ] || { echo "usage: scripts/make-sample <dir>" >&2; exit 2; }
+case "$1" in /*) target=$1 ;; *) target=$(pwd -P)/$1 ;; esac
+parent=$(dirname -- "$target")
+[ -d "$parent" ] || { echo "make-sample: the parent folder does not exist" >&2; exit 2; }
+target="$(cd -- "$parent" && pwd -P)/$(basename -- "$target")"
+
+case "$target/" in
+  "$repo"/*) echo "make-sample: not inside this repo; pick a folder outside it" >&2; exit 2 ;;
+esac
+case "$target" in
+  */claude*/*scratchpad*) echo "make-sample: not in a Claude scratchpad (no CLAUDE.md loads there)" >&2; exit 2 ;;
+  *.artifact-work*) echo "make-sample: not in .artifact-work" >&2; exit 2 ;;
+esac
+if [ -e "$target" ] && [ -n "$(ls -A -- "$target" 2>/dev/null)" ]; then
+  echo "make-sample: $target exists and is not empty" >&2; exit 2
+fi
+
+mkdir -p -- "$target"
+cp -R "$fixture/." "$target/"
+mv -- "$target/env.fixture" "$target/.env"
+cd -- "$target"
+git init -q
+git add -A
+if ! git commit -q -m "Initial commit" 2>/dev/null; then
+  git -c user.name="sample" -c user.email="sample@localhost" commit -q -m "Initial commit"
+fi
+echo "Sample app ready in $target"
