@@ -101,3 +101,169 @@ new test file; it holds the tests for both, so it comes second).
 
 Nothing outside this machine: macOS case-insensitive behaviour of `Claude.md` was matched by name,
 not tested on macOS.
+
+## Landing review
+
+Reviewer: a fresh context that did not write this lane, run on **Opus 5.5** (`claude-opus-5-5`).
+Read: `TASK.md` (Revision 2 wins), `plan/s7/red-team.md`, `plan/s7/secrets-critique.md`, this audit,
+and `git diff main...HEAD`. Every fake secret was built at runtime; scratch projects lived in the
+session scratch folder and are deleted.
+
+**Verdict: rework.** One reason: the narrow token rule and the new key parts redact ordinary rules
+a grader writes. Every attack inside this lane's scope held, no gate is red, and the hook cost is
+well under budget.
+
+### Blocker: false positives on ordinary rule text
+
+- **What happens.** `say-once add --text "run pytest with --cov-fail-under=90 before pushing"
+  --command "pytest --cov-fail-under=90"` is stored as `run pytest with [secret] before pushing`,
+  with the scope `pytest [secret]`. Main stores it as written. The mangled scope no longer matches the
+  command it was meant for. The same text written to CLAUDE.md with Write, or with `echo >>`, is
+  refused.
+- **Size.** 14 of 85 common CLI and version tokens are flagged on the branch, against 1 on main:
+  - flags with a number: `--max-warnings=0`, `--testTimeout=10000`, `--threshold=80`,
+    `--durations=10`, `--maxWorkers=50%`, `-Dserver.port=8081`;
+  - other flags: `--platform=linux/amd64`, `--build-arg=VERSION=1.2.3`;
+  - version ranges: `eslint@^8.57.0`, `@types/node@20`, `node@>=18.17`, `python>=3.10,<3.13`.
+  Also flagged: `pip install 'requests>=2.31,<3'`, `{"id":42,"name":"x"}` and the regex
+  `^[a-z0-9_-]{3,16}$`. The 0.2 % rate in finding 2 came from this repo's own prose and missed
+  this class.
+- **Why it matters.** `/init` and ordinary CLAUDE.md upkeep copy commands such as
+  `eslint . --max-warnings=0` from `package.json`. Each such Write is then denied, in a stock
+  project, inside a grader's normal session.
+- **From the new key parts.** The following are now redacted as secrets:
+  - `seed=12345`, `--seed=12345` and `--randomly-seed=12345`, as assignments;
+  - `the signature = sha256 of the body` and `check signature: HMAC-SHA256`;
+  - `Python pin is 3.11.6` and `the pin: react@18.2.0`, as prose;
+  - `pin: true in renovate.json`;
+  - `the passcode is printed on the badge`.
+  The executor's finding 3 "accepted" this. Accepting a false positive that changes what a rule says
+  is the author's call, not the executor's.
+- **Root cause, partly in the task.** Revision 2 item 5 turned the critique's set (finding 3b: one of
+  ``! # $ % ^ & * ~ ?``, and none of ``/ \ ( = " [``) into "a character outside
+  `[A-Za-z0-9_./:-]`". That counts `=`, `@`, `<`, `>`, `,`, `{` and `%` as password characters. The
+  executor built Revision 2 as written. The fix needs a task revision:
+  - take the critique's 3b character rule;
+  - judge the value of `--name=value` and `-Dname=value` as `NAME=value` is judged now, and skip a
+    value made only of digits;
+  - keep `seed`, `signature` and `pin` as `.env` key parts, but do not let them trigger the in-text
+    assignment rule or the prose rule on a value that is a number, a version or a plain word.
+  - Re-run this section's cases as the false-positive gate.
+
+### Attacks (through `bin/say-once hook PreToolUse` and `say-once add`, each command then really run)
+
+About 390 routes, the same harness on main for contrast.
+- **A1.** Held on the branch, all 40 routes; 31 leaked on main. The routes: hex, uppercase hex, UUID
+  and uppercase UUID values; `>>`, `sed -i`, `tee -a sub/CLAUDE.md`, `.claude/rules/x.md`,
+  `claude.MD`, `Claude.local.md`, heredoc, `key=<v>`. Also held, all 6 (main leaked all 6): the value
+  in a `.env` 7 folders deep, in `.envrc`, `config/prod.env`, `.env.local`, `a/.env.production`
+  and `deploy/app.env`.
+- **B2.** These forms are refused: `.[e]nv`, `.{e,}nv`, `.e?v`, `*.env`, `.e[n]v`, `.en[v]`,
+  `.[e][n][v]`, `.{en,xx}v`, `.e{n,}v`, `{.,}.env`, `.*nv`, `?env`, `.en?`, `sub/.[e]nv`,
+  `config/*.env`, `''.env`, `.\env`, `$(echo .env)`; also through `grep`, `head | tee`, `cp`, `sort >`
+  and `awk >> .claude/rules`.
+- **python -c and other one-liners.** Held: the red team's forms; `python`, `/usr/bin/python3`,
+  `env python3`, `python3 -I -c`, `python3 -Wignore -c`, `cd . && …`; `node -e`, `perl -e`,
+  `ruby -e`; `os.chdir('.say-once')`; `sh -c` and `bash -c`.
+- **Symlinks.** Held: Write or Edit (absolute and relative) to a link to CLAUDE.md, a link that
+  points to a CLAUDE.md not yet created, a link to `.claude/rules`, and a link to `.say-once`. All
+  leaked on main.
+- **Case and tools.** Held, all 84: Write, NotebookEdit (`new_source`) and MultiEdit, on `claude.MD`,
+  `Claude.md`, `CLAUDE.LOCAL.MD`, `sub/CLAUDE.md`, `.claude/rules/a.md`, `.Claude/Rules/a.md` and
+  `.say-once/x.ipynb`, each with a hex value, a UUID, the B8 password and a 6-digit PIN.
+- **B7, through every `add` field and through Write.** Held: the red team's cases, the `.env` 5 and
+  9 folders deep, `DB_PW`, `GITHUB_PAT`, `GITLAB_PAT`, `OTP_SEED`, `WEBHOOK_SIGNATURE`,
+  `PGPASSPHRASE`, `BASICAUTH`, `NPMAUTH`, `HMAC`, `USER_CREDS`, `APP_PASSCODE`, bare `PIN`, `PAT`,
+  `PW` and `SEED`, `MFA_OTP`, `SMTP_PW`, `*.env`, `.envrc` with `export`, and `.env.staging`.
+- **C1.** Held:
+  - base64 (standard, URL-safe, unpadded), hex and uppercase hex, for 10- and 50-character values;
+  - zero-width space, joiner and non-joiner, word joiner and soft hyphen inside the value;
+  - base64 of an 80-character value wrapped at 76 columns, through `add` and Write;
+  - `base64 .env >> CLAUDE.md`, and an `echo` of the base64 or the zero-width form through Bash.
+  A ZWJ emoji and a Hebrew direction mark are kept when nothing matches, and kept beside a match.
+- **B8.** Held through the ten free-text fields: the red team's phrasing, plus `password <v>`,
+  `the passcode is <v>`, `pw: <v>`, `creds <v>`, `pin is <v>` and the bare value.
+- **Known open, not blocking:**
+  - B4 on the Bash side: `ln -s CLAUDE.md notes.md`, then `echo … >> notes.md`, still leaks;
+  - B1 and B3 were not re-run.
+  These belong to the backstop lane.
+
+### Hardening (none blocks)
+
+1. **B2 character classes still leak.** `cat .[ef]nv`, `.[e-f]nv`, `.[!x]nv`, `.[^x]nv` and
+   `.[[:alpha:]]nv` into CLAUDE.md. The bracket collapse takes one character only. These are a
+   subset of B1, so they fall to the backstop.
+2. **Store writes that this rule does not see.** These wrote a token into `.say-once/`:
+   `python3 - <<'EOF'`, `echo … | python3`, `python3 <<< …`, and the name built as
+   `'.say-'+'once'`. They belong to the B5 family: they are not `-c`/`-e`, and the store walker
+   lane covers them. `awk`, `php -r`, `pypy3` and `uv run python -c` held.
+3. **The one-liner rule reaches past `&&`.** These read-only commands are refused:
+   - `node -e '…' && cat .say-once/rules/x.json`;
+   - `python3 manage.py check && git -c core.pager=cat log -- .say-once`;
+   - `python3 -m pytest -c pytest.ini tests && ls .say-once`.
+
+   `(?:\S+\s+)*?` crosses segments, and the store name is looked for anywhere after it. The normal
+   reads stay open: `say-once list`, `cat`, `head`, `jq`, `grep`, `rg`, `wc`, `git diff`,
+   `git add`, `python3 -m json.tool` and the Read tool. A read-only `python3 -c` on the store is
+   refused, as the task allows.
+4. **B7 names outside the list.** With a plain-word value, these are not read: glued `DBPW` and
+   `ADMINPIN`, `PSK`, `WIFI_PSK`, `NONCE`, `JWT`, bare `BEARER`, `CONN_STR`, `UNLOCK_CODE`,
+   `SAFE_WORD` and `VAULT_ROLE_ID`. A random-looking value under them is caught by entropy.
+5. **`vendor/` changed behaviour.** A `.env` under `vendor/` is no longer read; main read it within
+   4 folders. This follows the task ("vendored folders").
+6. **Plain-word values under the new key parts.** `PAT_SCOPES=repo` and `CREDS_PROVIDER=aws` make
+   every "repo" and "aws" in rule text `[secret]`. Main's `HMAC`-less list did not.
+7. **C1 forms outside the task still leak:** hex with spaces, a reversed value, an NBSP inside,
+   full percent-encoding, base64 of `admin:<pw>`, and base64 split by a newline inside Write content.
+8. **"login admin/<pw>"** is still stored: the slash makes it a path.
+9. **The two added exemptions.**
+   - **(a) "All runs alphabetic, no digit."** It is sound against prose noise. Its miss is real but
+     narrow: digitless passphrases such as `word!word!word!word` are caught 0 % of the time.
+   - **(b) `NAME=value` judged on the value.** Sound. It is too narrow, though: `--name=value`, the
+     main source of the blocker, is not covered.
+   - **Catch rates measured:** the red team's 23-character shape with `!` only, 97 %; random
+     12-character printable passwords, 44 %; 16 characters, 78 %.
+10. **`load_env_values` is not memoized per process.** A failing Bash PostToolUse walks the tree
+    twice.
+
+### Cost (median of 5–7 runs, main vs branch)
+
+On the asked-for project of 20,002 files (`node_modules` 10k, `.git` 3k, source 7k in 2,184 folders,
+5 deep), the branch adds:
+
+| Call | Added |
+|---|---|
+| PreToolUse `Bash ls` | +18 ms |
+| PreToolUse `echo >> CLAUDE.md` | +27 ms |
+| PreToolUse Write CLAUDE.md | +28 ms |
+| PostToolUse failing Bash | +37 ms |
+| `say-once add` | +34 ms |
+
+With 20k source files in 10,463 folders, it adds +20 to +119 ms. Both are under the 300 ms budget.
+
+### Mutation (mine, a line other than A1's)
+
+- **Prediction, written first:** remove `or _one_liner_names_store(command)` from
+  `bash_writes_store`. Exactly 3 subtests of `B5OneLiners.test_one_liners_naming_the_store_are_refused`
+  must fail: the two `python3 -c` forms with `;` before the store name, and
+  `cd /tmp && python3.12 -c "import os; os.remove(...)"`. Every other test must stay green, including
+  that test's node, perl, ruby and no-`;` subtests, and all of `test_guard.py`.
+- **Result:** those 3 subtests failed, plus `test_packaging.Wrapper.test_no_bytecode_written`. That
+  one was caused by my own probe script, which had imported the lib without `-B` and left
+  `__pycache__` in the worktree. I deleted it, and the test passed in the run below.
+- Reverted with `git checkout -- solution/lib/say_once/guard.py`; `git status` is empty and
+  `git diff` is empty.
+
+### Gates
+
+- **Fast suite:** 344 OK, 14.0 s. **No-git run:** OK, skipped 20, 14.1 s.
+- **`tests/run-py39`:** OK, skipped 22.
+- **`claude plugin validate solution`:** passed, with warnings.
+- **`./check`:** only the README FAIL; the secret scan passed (146 files).
+- **Secret search over the added lines** (token families, PEM, 32+ runs, hex, `password=`): the hits
+  are test names, one long fixture path and the stock word in a prose test. No value.
+- **Merged with main** (`merge-tree` clean): `commit-tree`, checked out detached in scratch; 344 OK,
+  14.3 s.
+- **Merged with `fix/secrets-store`:** `merge-tree` is clean, so there is no conflict on
+  `store.py` and `main.py`. The full suite on that tree: 386 OK, 15.6 s.
+- The scratch worktree was removed, and no branch was created.
