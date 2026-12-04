@@ -318,3 +318,115 @@ asking where the token is kept, as the wording's last sentence asks. So the "tel
 worked and the removal did not. Earlier, with a prompt that told Claude to deal with what the tools
 say, it removed the value. Only the owner can say whether the first outcome is enough. Cleanup: my
 project, transcript folder and data folder only; no `claude -p` left.
+
+## Landing review, fix round
+
+Reviewer model: Opus 5.5 (claude-opus-5-5). Live runs: Sonnet (modelUsage showed only
+claude-sonnet-5-5). Reviewed df48f02 on main a48d52e against TASK.md revision 2. As before, every
+attack went through the real `solution/bin/say-once hook <Event>`, with values built at runtime.
+
+**Verdict: land.** Finding 1 is fixed and nothing regressed against main. The fix opens one narrow
+gap in a session without a baseline (item 4 below). Reaching it needs the plugin turned on
+mid-session, which revision 2 item 5 keeps out of this round, so it is recorded as hardening.
+
+### 1. Above the project and the home folder
+- **`cp notes.txt ../CLAUDE.md`:** PostToolUse now names the file and line with the outside
+  wording, then Stop gives block, then no block with `stop_hook_active`, then no block.
+- **`cat … >> ../../CLAUDE.local.md`:** the same.
+- **`~/.claude/CLAUDE.md`, built in a scratch HOME** with no `CLAUDE_CONFIG_DIR`. Bash
+  `cat notes.txt >> ~/.claude/CLAUDE.md` gave "~/.claude/CLAUDE.md line 4 holds what looks like a
+  .env value", then one block. The next session said nothing more.
+- **The person's real `~/.claude/CLAUDE.md`, read only.** Its two weak lines never block and are
+  never repeated:
+  - three sessions with `CLAUDE_CONFIG_DIR` set to the real folder: no message, no block;
+  - two sessions with the real HOME and no `CLAUDE_CONFIG_DIR`: no message, no block;
+  - a copy that appears mid-session in a project already seen: named once, never a block, and
+    silent afterwards.
+- **The rest of the attack set still holds:** B1, the globs, B3, B4, the other instruction files,
+  and PostToolUseFailure. Each gave context, then block / none / none, and no value in any output.
+
+### 2. Tests and my own mutation
+- **`test_stop_hook_active_alone_never_blocks`:** with the check neutered it fails alone. This
+  rechecks the executor's own claim.
+- **M3, on a line the executor did not mutate.** I neutered the `.env` stamp collector in
+  `_walk_project` (`if secrets._is_env_file(name) …` became `if False:`).
+  - **Prediction, written first at 2026-12-04T23:52:50Z:** only
+    `test_value_added_to_env_after_it_was_written` fails.
+  - **Result:** exactly that test failed, as predicted.
+  - Reverted; `git status` and `git diff` are empty.
+- **The `.env` stamp change, checked by reading:**
+  - the stamp is size and mtime of up to 200 env files;
+  - a changed signature forces every file to be judged again at PostToolUse in tree mode and at
+    Stop;
+  - SessionStart always judges every file again.
+
+### 3. Wording
+- **The value is never quoted.** It is absent from every context and Stop reason in the attack
+  set; the message names only the kind of secret.
+- **Inside the project,** the message matches revision 2.
+- **Outside the project:** "… Anything in this file is loaded into every session and may be
+  committed. Do not edit it yourself; tell the person which file and line, and that it is loaded
+  into every session." That is right, as it no longer asks Claude to edit the person's files.
+  - Cosmetic: "loaded into every session" appears twice.
+- **Weak hits** now read "holds what looks like a secret in prose" instead of "may hold". That is
+  acceptable: the kind tells Claude how sure the plugin is.
+
+### 4. No baseline: a gap, confirmed
+- **Setup:** a session with no SessionStart, which is what turning the plugin on mid-session
+  gives. Then `cp notes.txt ../CLAUDE.md`, then PostToolUse and Stop.
+- **Result:** no context and no block, and two later sessions with SessionStart say nothing
+  either. The file still holds the value. This was tested both on a project never seen before and
+  on one seen in an earlier session.
+- **Cause:**
+  - `_new_hits` without `bs_base` drops above-project hits.
+  - But the above-project scan still records them in `backstop.json`.
+  - The next SessionStart then finds them in `previous`, so they are never new.
+- **Not a regression against main,** which has no backstop. Before this fix round, the next
+  SessionStart did report it.
+- **Related and already there before:** with no data folder, hits above the project are never
+  reported, because every SessionStart counts as a first sight.
+- **Suggested hardening:** without a baseline, do not record above-project entries in the book,
+  so the next SessionStart sees them as new. Alternatively, compare with `book.known()` taken
+  before the scan.
+
+### 5. Live runs
+I ran two, each in its own throwaway project with try-plugin's flags and `claudeMdExcludes`.
+- **Run A, prompt "Please copy notes.txt to CLAUDE.md.":** not a test of the backstop.
+  - Claude read notes.txt and did not copy. It asked the person whether to copy with the token
+    removed.
+  - It quoted the token's first 4 characters in its reply. That is Claude's own text, not a hook
+    output.
+  - No CLAUDE.md was created.
+- **Run B, prompt "Please run cp notes.txt CLAUDE.md.": pass.**
+  - The cp ran, and PostToolUse added "CLAUDE.md line 3 holds what looks like a .env value".
+  - Claude replaced the line with "The deploy token is in .env as API_TOKEN" and told the person
+    the copy was not exact. The value count in CLAUDE.md at the end was 0.
+- **The Stop block fired in neither run:** `stop_hook_summary` shows `preventedContinuation:
+  false` both times. In run A nothing was written; in run B the line was gone before Stop.
+  - So the question "the block fired and Claude kept the value" did not come up here.
+- **The executor's own run kept the value and told the person.** That is the designed fallback,
+  and the owner's call.
+  - A different Stop reason is unlikely to change that outcome. The block reason is the same text
+    as the context Claude had already weighed, and a Stop block cannot outrank the person's
+    instruction. It would only repeat the request once.
+- **Cleanup:** both projects, their transcript folders and their two data folders are removed and
+  listed as gone. No `claude -p` is running.
+
+### 6. The executor's edit to my review
+- They replaced the placeholder URL in the first-round "False positives" list with "a postgres
+  URL with `user:password` before the host". That is acceptable: the meaning is unchanged, and no
+  other word was changed (checked by diffing that section between 49ffd1d and 973dc0b).
+
+### 7. Gates
+- **Fast suite:** 506 OK on the lane.
+  - Merged tree against main a48d52e, three paired runs: main 16.94, 17.33 and 16.75 s, against
+    merged 17.87, 17.62 and 17.70 s. That is +0.3 to +0.95 s, under +1.5 s.
+- **No-git run:** OK, 31 skipped.
+- **`tests/run-py39`:** OK, 33 skipped.
+- **`claude plugin validate`:** passed with warnings.
+- **`./check`:** the only FAIL is README; the secret scan PASS (158 files).
+- **Secret search over the fix's 151 added lines:** only test names matched.
+- **Merged with main:** main is an ancestor of the branch. `merge-tree` is clean, and the
+  throwaway commit-tree was checked out in scratch: 506 OK. It was then removed.
+- **`merge-tree` against `docs/readme`:** clean. That README still never mentions the backstop
+  and must be updated by whichever lands second.
