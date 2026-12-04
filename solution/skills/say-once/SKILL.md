@@ -24,6 +24,8 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 - Time-limited rules: `--until-date YYYY-MM-DD` (run `date` first; never a relative word),
   `--until-branch <name>`, `--until-path-exists <path>`, `--until-path-absent <path>`,
   `--until-text "<condition>"`.
+  A condition about a branch being merged ("until the redesign branch is merged") is saved with
+  `--until-branch <name>`, never `--until-text`.
 - `--anchor <path>` for a file the rule talks about.
 
 **Never put a secret value in any argument.** Save where it lives instead: "the API token is in
@@ -31,8 +33,11 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 
 ## After `add`
 
-- If it lists an **overlapping rule** that the new one contradicts, retire the old one with
-  `say-once forget <id> --why "<replaced by ...>"`, or re-add with `--supersedes <id>`.
+- If `add`, `tidy` or a say-once hint names an older rule (or a CLAUDE.md line) that the new one
+  contradicts or repeats, settle it now: `say-once supersede <old id> --by <new id>` (it keeps the
+  link), or re-add with `--supersedes <old id>`, or `forget` the old one. For a hand-written
+  CLAUDE.md line, propose removing it. Then apply the printed block, so CLAUDE.md holds one line,
+  not two.
 - If it prints a **block** for CLAUDE.md, apply it with Edit (or Write when CLAUDE.md does not
   exist), replacing everything from `<!-- say-once:start -->` to `<!-- say-once:end -->`.
   The person sees and accepts that change. say-once never writes CLAUDE.md itself.
@@ -42,6 +47,7 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 - `say-once list [--all]`: the rules, with who said each, when and why.
 - `say-once forget <id> [--why "<reason>"]`: retire a rule; apply any block it prints.
 - `say-once block`: the CLAUDE.md block as it should be now.
+- `say-once tidy`: duplicates, contradictions and repeated CLAUDE.md lines to merge.
 
 When asked what was agreed, answer from the rules in your context (and `say-once list`), naming who
 said it, when and why.
