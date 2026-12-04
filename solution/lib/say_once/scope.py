@@ -360,6 +360,43 @@ def _touches(tool, tool_input, root, cwd):
     return []
 
 
+def _runs_say_once(words):
+    """True when a segment's first word (assignments already stripped) runs the say-once CLI:
+    any executable named `say-once`, or python/python3 whose next word is a script named
+    `say_once_run.py`. The name anywhere else in the segment does not count."""
+    if not words:
+        return False
+    cmd = os.path.basename(words[0])
+    if cmd == "say-once":
+        return True
+    return (cmd in ("python", "python3") and len(words) > 1
+            and os.path.basename(words[1]) == "say_once_run.py")
+
+
+def _exempt_say_once(command, touches, root, cwd):
+    """`touches` from bash_touches, with say-once's own segments judged only on their redirect
+    targets: its arguments name rule scopes, not files it touches."""
+    segments = []
+    for tokens in split_segments(command):
+        words, targets = _split_redirects(strip_assignments(tokens))
+        if words or targets:
+            segments.append(targets)
+    if len(segments) != len(touches):
+        return touches
+    out = []
+    for targets, (kind, rels, words) in zip(segments, touches):
+        if kind == "cd":
+            if len(words) > 1 and words[1] != "-":
+                cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+        elif _runs_say_once(words):
+            if targets:
+                rels = [r for r in (relpath_of(t, root, cwd) for t in targets) if r is not None]
+                out.append(("write", rels, []))
+            continue
+        out.append((kind, rels, words))
+    return out
+
+
 def rules_for_call(payload, ctx):
     """[(rule, scope, kind)] for a PreToolUse payload: kind "read" or "write"; a rule hit both
     ways is listed once, as "write". `scope` is the rule's own pattern or prefix that matched."""
@@ -369,6 +406,8 @@ def rules_for_call(payload, ctx):
         return []
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ctx.root
     touches = _touches(tool, tool_input, ctx.root, cwd)
+    if tool == "Bash" and touches:
+        touches = _exempt_say_once(tool_input["command"], touches, ctx.root, cwd)
     if not touches:
         return []
     out = []

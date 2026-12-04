@@ -311,6 +311,44 @@ class Hooks(ScopeCase):
         self.assertEqual([(r["id"], s, k) for r, s, k in hits], [(rid, "api/**", "write")])
 
 
+
+class SayOnceExempt(ScopeCase):
+    """fix1: a segment that runs say-once itself is not judged on its paths or prefixes."""
+
+    def setUp(self):
+        super().setUp()
+        self.rule("Leave legacy alone", paths=["web/legacy/**"])
+
+    def assertRefused(self, command):
+        out = self.pre("Bash", command=command)
+        self.assertEqual(out.get("permissionDecision"), "deny", command)
+        self.assertIn("Leave legacy alone", out["permissionDecisionReason"])
+        self.assertEqual(self.pre("Bash", command=command), {}, command)
+
+    def test_say_once_path_argument_is_not_refused(self):
+        for command in (
+                "say-once add --text t --quote q --by person --path 'web/legacy/**'",
+                "FOO=1 say-once add --text t --quote q --by person --path web/legacy/",
+                '"${CLAUDE_PLUGIN_ROOT}/bin/say-once" add --text t --quote q --by person '
+                "--path 'web/legacy/**'",
+                "python3 /opt/plugin/lib/say_once_run.py add --path web/legacy/x",
+                "python ./lib/say_once_run.py list web/legacy/x"):
+            with self.subTest(command=command):
+                hits = scope.rules_for_call({"tool_name": "Bash", "tool_input": {
+                    "command": command}, "cwd": self.proj}, Ctx(self.proj, None, UUID, None))
+                self.assertEqual(hits, [])
+        self.assertEqual(self.pre("Bash", command="say-once add --text t --quote q --by person "
+                                                  "--path 'web/legacy/**'"), {})
+
+    def test_other_segments_are_still_judged(self):
+        self.assertRefused("say-once list; echo x > web/legacy/y")
+
+    def test_say_once_redirect_is_still_judged(self):
+        self.assertRefused("say-once list > web/legacy/y")
+
+    def test_name_elsewhere_in_a_segment_does_not_count(self):
+        self.assertRefused("cp x/say_once_run.py web/legacy/y")
+
 class Attack(ScopeCase):
     def test_tool_input_and_prompt_never_stored(self):
         token = gh_token()
