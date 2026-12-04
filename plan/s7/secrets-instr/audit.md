@@ -329,3 +329,160 @@ Model: Sonnet 5.5. Commit: `fix(secrets): stop redacting flags, versions and ord
   with current main (1e646cf) in a throwaway worktree runs 393 tests OK, and the worktree is removed.
 - Timing: the machine was noisy this round (main alone 16.7 to 17.3 s for 363 tests; the merged tree
   17.9 s for 393 tests), so the growth is about 1 s for 30 new tests, under the 1.5 s limit.
+
+## Landing review, fix round
+
+Reviewer: the same fresh context as the landing review above, run on **Opus 5.5**
+(`claude-opus-5-5`). I read Revision 3, the "Fix round" section and `git diff f0db240 HEAD`.
+Fake secrets were built at runtime. The scratch worktrees and projects lived in the session scratch
+folder, and both are deleted.
+
+**Verdict: land.** All the false positives from the review are gone, and 14 fresh ordinary rules pass.
+Two kinds of route held on the pre-fix branch and leak now:
+- the `$(…)` and backtick smuggles: main lets them through, and only a deliberately evasive call
+  reaches them;
+- a short `.env` word under a suffix key: Revision 3 asks for this, and main leaks it too.
+
+All gates are green.
+
+### False positives
+
+None remain from the review's list. I checked these, unchanged:
+- the 14 tokens;
+- `seed=12345`, `--seed=` and `--randomly-seed=`;
+- `signature = sha256` and `signature: HMAC-SHA256`;
+- `Python pin is 3.11.6`, `the pin: react@18.2.0` and `pin: true`;
+- `passcode is printed…`;
+- the pip range, the JSON snippet and the regex.
+
+None is redacted by `scrub`, refused on Write to CLAUDE.md, or refused through `echo >>`.
+
+**Through `say-once add`.** These rules keep their text and scope:
+- `pytest --cov-fail-under=90`;
+- `eslint . --max-warnings=0` with `--path 'src/**/*.{ts,tsx}'`;
+- `go test -race -count=1 -timeout=120s`;
+- `--keyword seed=42`.
+
+**With a noisy `.env`** (`PAT_SCOPES=repo`, `CREDS_PROVIDER=aws`, `RANDOM_SEED=42`, `PIN_LENGTH=6`,
+`SEED_FILE=seeds`): "repo", "aws", "seeds" and "42" now stay in rule text.
+
+**14 fresh rules, none flagged.** They used:
+- vitest pool flags, ruff `--select=E,F,I`, `--platform=linux/arm64,linux/amd64`;
+- `PYTEST_ADDOPTS='-n auto --dist=loadscope'`, an alembic `&&` chain, `go test … -timeout=120s`;
+- terraform `~> 1.7.0` and `>= 5.40, < 6.0`, git `--format='%h %an %s'`;
+- a JSON error shape, a cron line, and `helm … --set image.tag=v2.14.1 --timeout=10m`;
+- "OTP expires after 300s", `jest --coverageThreshold='{…}'` and `pnpm@9.1.0`.
+
+**Left as on main, not this lane's.**
+- `--max-old-space-size=8192` is still flagged by main's entropy rule.
+- `HMAC_ALGO=sha256` in `.env` makes "sha256" `[secret]`: the value has digits, so main's harmless
+  test keeps it.
+
+### No weakening
+
+I reran the same 417 routes on main (1e646cf), on the pre-fix branch (f0db240) and on this branch.
+
+**Two kinds of route held on the pre-fix branch and leak now:**
+1. **Store smuggles through command substitution.** Inside the `-c`/`-e` code, a `;` sits within a
+   `$(echo "…")` or a backtick:
+   - `python3 -c "$(echo "import os;open('.say-once/n.txt','w')…")"`;
+   - the same with `printf` and with backticks;
+   - `node -e "$(echo "…;fs.writeFileSync('.say-once/…')")"`.
+
+   The cause is `_quote_aware_segments`. It does not nest quotes inside `$(…)` or backticks, so it
+   sees the inner `;` as outside quotes and splits the code from the store name.
+   - Main leaks all four as well, and they need a deliberately evasive call.
+   - In the tree merged with main, the secrets-store walker deletes the file at the next
+     PostToolUse: four `$(…)`/backtick forms and a heredoc, tested end to end, left nothing.
+   - What stays open is the integrity half: a rule rewritten this way is scrubbed, not refused.
+   - Hardening: treat `$(`…`)` and backticks as nested quoting.
+2. **`GITHUB_PAT=<5 lowercase letters>`.** This is the executor's call (b) below. Revision 3 item 4
+   asks for it, and main leaks it too.
+
+**One route main catches leaks here: a `.env` under `vendor/`.** Main reads it within 4 folders;
+the branch skips vendored folders, as the task says. The landing review already listed it as
+hardening. It is not reachable in a normal session.
+
+**Everything else is unchanged against the pre-fix branch:**
+- A1, all 40 routes and 6 env-file locations;
+- B2 and its 18 variants;
+- the python `-c` forms, now including `$'…'`, a newline inside the quotes, `";"` between quoted
+  pieces, backslash-escaped code, an escaped `\"` and `exec(…)`;
+- symlinks, case, NotebookEdit and MultiEdit, all 84 routes;
+- B7 and C1 through every `add` field and Write;
+- B8 in all 10 free-text fields.
+
+New this round and held: `the pin is <6 digits>`, `pin:`, `passcode:` and `ADMIN_PIN=<6 digits>`;
+`signature=<base64>`, `OTP_SEED=<base64>` and `seed: <base64>`.
+
+The known-open routes are the same: B4 on the Bash side, B2 character classes, and stdin or heredoc
+python.
+
+**Catch rates on random passwords** (1,000 each). Main catches 0 % of all of these; it has no token
+rule.
+
+| Password | Caught |
+|---|---|
+| 12 chars, letters, digits and `!#$%^&*~?` | 47 % |
+| 16 chars, same set | 80 % |
+| 12 chars, all printable | 17 % |
+| 16 chars, all printable | 23 % |
+| 24 chars, all printable | 20 % |
+| the red team's shape | 96 % |
+
+These match the executor's numbers.
+
+### The executor's two calls
+
+- **(a) A 4–8 digit value under `pin` or `passcode` stays secret.**
+  - **Sound.** The red-team test that Revision 3 item 7 says to keep unchanged requires it, and so
+    does B7's `ADMIN_PIN`.
+  - It costs only rules that write a bare 4–8 digit number after "pin is" or "pin:". Versions such as
+    `3.11.6` pass.
+  - It goes against the letter of item 3 ("a number"). The executor named that, as it should.
+    Confirming it is the task author's call.
+- **(b) A short plain `.env` word is skipped only under the new suffix keys.**
+  - **Sound.** Item 4 as written would have undone the owner's earlier rule: `ab` and `x` under `PASS`
+    are redacted, and three existing tests pin that.
+  - The cost: `GITHUB_PAT=abcde` is not matched in text. Main does not match it either.
+
+### Hardening (none blocks)
+
+1. **Command substitution splits the segment.** `_quote_aware_segments` does not treat `$(…)` or
+   backticks as nested quoting. This weakens the guard compared with the pre-fix branch, though not
+   compared with main. The store walker now in main deletes the file it writes.
+2. **The version exemption is wide.**
+   - A password ending in `@<digits>`, such as the B8 shape plus `@2024`, is caught 0 % of the time.
+   - So is `1.<run>*<run>`: `_VERSION` accepts `@`, a dot or a `-`/`+` tail after a leading digit.
+   - Main catches neither.
+3. **The red team's B8 shape is caught 96 %, not every time.** The misses fall under the 3.3 entropy
+   floor. The fixed test shape always passes.
+4. The landing review's items 1, 2, 4, 5, 7, 8 and 10 still apply. Items 3 (one-liners crossing
+   `&&`) and 6 (plain words under `PAT`/`CREDS` keys) are fixed.
+
+### Mutation (a fix-round line)
+
+- **Prediction, written first:** in `_weak_value_ok`, replace
+  `return not (word in ("pin", "passcode") and re.match(r"^\d{4,8}$", value))` with `return True`.
+  - **Must fail:** the red-team prose test's `the pin is 4821` and `pin: 4821`.
+  - **Must stay green:** `test_secrets_falsepos.py` and everything else.
+- **Result:** 4 failures.
+  - The two red-team subtests failed, as predicted.
+  - Two more failed in `test_secrets_falsepos.NothingRedacted.test_real_pins_and_passwords_still_redact`
+    (`the pin is 4821`, `pin: 904412`). I had not predicted them, because I took that file to hold
+    only "nothing redacted" checks. It also holds positive controls. The checks are well coupled.
+- **Revert:** with `git checkout -- solution/lib/say_once/secrets.py`. `git status` and `git diff`
+  are empty.
+
+### Gates
+
+- **Fast suite:** 351 OK, 16.7 s. **No-git run:** OK, skipped 20, 15.3 s.
+- **`tests/run-py39`:** OK, skipped 22.
+- **`claude plugin validate solution`:** passed, with warnings.
+- **`./check`:** only the README FAIL; the secret scan passed (147 files).
+- **Secret search over the fix round's added lines:** nothing.
+- **Merged with main 1e646cf:** `merge-tree` is clean; checked out detached by `commit-tree` in
+  scratch. 393 OK in 17.5 s, against main alone: 363 OK in 17.3 s.
+- **`merge-tree` against `fix/blind-a` (62c22e2) and `fix/blind-b` (1d3ee52):** both clean.
+- The scratch worktrees were removed and no branch was created.
+- Hook cost was not measured again. The fix round does not change the tree walk.
