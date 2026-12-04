@@ -22,11 +22,17 @@ from say_once.main import Parser
 _WEAK_CUES = [
     r"\buntil\b", r"\bbecause\b", r"\bdon'?t\b", r"\bdo not\b", r"\bno,", r"\bactually\b",
     r"\bwe use\b", r"\balways\b", r"\bnever\b",
-]
-_STRONG_CUES = [
+    # Every strong cue counts as weak inside a question, or in a "let's keep going" phrasing.
     r"\bfrom now on\b", r"\bwe decided\b", r"\bwe agreed\b", r"\bremember that\b",
     r"\bin this project\b", r"\blet'?s keep\b", r"\bleave\b[^.!?\n]{0,60}?\balone\b",
 ]
+# Strong only when the sentence holding the cue does not end in "?".
+_STRONG_CUES = [cue + r"(?![^.!?\n]*\?)" for cue in (
+    r"\bfrom now on\b", r"\bwe decided\b", r"\bwe agreed\b", r"\bremember that\b",
+    r"\bin this project\b",
+    r"\blet'?s keep\b(?!\s+(?:going|trying|looking|it\s+(?:going|up))\b)",
+    r"\bleave\b[^.!?\n]{0,60}?\balone\b",
+)]
 _ALWAYS_NEVER = re.compile(r"\b(?:always|never)\b", re.I)
 _BECAUSE = re.compile(r"\bbecause\b", re.I)
 _WEAK = re.compile("|".join(_WEAK_CUES + _STRONG_CUES), re.I)
