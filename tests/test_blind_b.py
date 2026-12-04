@@ -291,11 +291,53 @@ class Signatures(unittest.TestCase):
         self.assertIsNone(failures.signature("npm --registry https://x test"))
         self.assertIsNone(failures.signature("npx --token abc123 tool"))
         self.assertIsNone(failures.signature("yarn admin:pw@h"))
-        self.assertIsNone(failures.signature("python3 " + "y" * 30 + ".py"))
+        self.assertIsNone(failures.signature("npx " + "y" * 30))
+        self.assertEqual(failures.signature("bash ./scripts/" + "y" * 30 + ".sh"),
+                         "bash ./scripts/" + "y" * 30 + ".sh")
 
-    def test_a_colon_word_after_a_plain_run_word_is_cut(self):
+    def test_a_colon_alone_is_not_a_secret(self):
         self.assertEqual(failures.signature("npm run build:css"), "npm run build:css")
-        self.assertEqual(failures.signature("npm exec admin:pw"), "npm exec")
+        self.assertEqual(failures.signature("gradle :app:test"), "gradle :app:test")
+        self.assertEqual(failures.signature("./gradlew :app:test"), "./gradlew :app:test")
+
+    def test_common_commands_keep_their_lesson(self):
+        """Fix round, item 1: each is at least as specific as main's signature."""
+        cases = {
+            "make -j8 test": "make test", "make -k test": "make test",
+            "make -B test": "make test", "make --jobs 4 test": "make test",
+            "npm --loglevel error test": "npm error",
+            "python -u manage.py test": "python manage.py test",
+            "python -W error -m pytest": "python -m pytest",
+            "mvn -B test": "mvn test", "mvn -pl core test": "mvn core",
+            "tox -e py39": "tox py39",
+        }
+        for command, want in cases.items():
+            self.assertEqual(failures.signature(command), want, command)
+
+    def test_secret_flags_and_urls_are_still_cut(self):
+        pw = "hunter2" + "plain"
+        for command, want in {
+                "mysql -u root -p%s" % pw: "mysql",
+                "mysql --password %s shop" % pw: "mysql",
+                "git clone https://u:%s@h/r" % pw: "git clone",
+                "psql postgres://u:%s@h/db" % pw: None,
+                "tool --api-key %s run" % pw: "tool",
+                "tool --secret %s run" % pw: "tool",
+                "tool -H %s run" % pw: "tool",
+                "tool --auth %s run" % pw: "tool",
+                "tool --pass %s run" % pw: "tool"}.items():
+            sig = failures.signature(command)
+            self.assertEqual(sig, want, command)
+            self.assertNotIn(pw, sig or "")
+
+    def test_a_lesson_matches_the_same_command_with_other_flag_values(self):
+        self.assertTrue(failures.matches("make -j8 test", ["make", "-j4", "test"]))
+        self.assertTrue(failures.matches("make test", ["make", "-j4", "test"]))
+        self.assertFalse(failures.matches("make test", ["make", "build"]))
+        self.assertTrue(failures.matches("npm run lint -- --fix=false",
+                                         ["npm", "run", "lint", "--", "--fix=false"]))
+        self.assertFalse(failures.matches("npm run lint -- --fix=false",
+                                          ["npm", "run", "lint"]))
 
 
 # ---------------------------------------------------------------- Revision 1 item 7: the way on

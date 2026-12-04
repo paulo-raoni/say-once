@@ -29,20 +29,20 @@ _INTERPRETERS = ("python", "python2", "python3", "node", "ruby", "perl", "php", 
                  "zsh", "deno", "bun")
 _PY_VERSIONED = re.compile(r"^python3\.\d+$")
 # Flags of common runners that take the next word as their value.
-_VALUE_FLAGS = ("-C", "-f", "-c", "-p", "-w", "--prefix", "--project", "--config", "--cwd",
+_VALUE_FLAGS = ("-C", "-f", "-c", "-w", "--prefix", "--project", "--config", "--cwd",
                 "--workspace", "--filter", "--file", "--directory", "--manifest-path")
 # A second word after which the next word is also part of the signature.
 _RUN_WORDS = ("run", "run-script", "exec", "x", "compose")
 _SOURCE_EXT = re.compile(r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|rb|sh|go|rs|java|kt|php|pl|json|ya?ml|"
                          r"toml|cfg|ini|txt|md)$")
 _MAX_WORDS = 4
-# A signature keeps plain words only; a word with one of these in it is cut with all that follows.
+# A signature keeps plain words only; a word with `@`, `=` or `://`, or a long one, is cut with
+# all that follows.
 _MAX_WORD = 24
 _RUNNERS = ("npm", "npx", "yarn", "pnpm", "python", "python2", "python3", "make", "gmake")
-# Flags that take no value, so the word after them is still the command's own.
-_BOOL_FLAGS = ("--silent", "--quiet", "-q", "--verbose", "-v", "--no-pager", "--no-color",
-               "--ci", "--locked", "--frozen", "--offline", "--if-present", "--yes", "-y",
-               "--no-install", "--legacy-peer-deps", "--debug", "-s", "-i", "-t", "-d")
+# Flags whose value is a credential: the value is cut, and nothing after it is kept.
+_SECRET_FLAGS = ("-p", "--password", "--pass", "--token", "--auth", "--api-key", "--secret",
+                 "-u", "--user", "-H", "--header")
 _ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
 _WRAPPER_FLAGS_WITH_VALUE = ("-s", "--signal", "-k", "--kill-after", "-n", "--adjustment")
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
@@ -176,13 +176,12 @@ def _is_interpreter(word):
     return base in _INTERPRETERS or bool(_PY_VERSIONED.match(base))
 
 
-def _bad_word(word, sig):
-    """True for a word a signature must not keep: it may hold a secret in plain words."""
-    if len(word) > _MAX_WORD or "@" in word or "=" in word:
-        return True
-    if ":" in word:
-        return not (len(sig) >= 2 and sig[-1] in ("run", "run-script"))  # `npm run x:y` stays
-    return False
+def _bad_word(word, script=False):
+    """True for a word a signature must not keep: it may hold a secret in plain words.
+
+    The script an interpreter runs (`bash ./scripts/some_long_name.sh`) may be long."""
+    return (len(word) > _MAX_WORD and not script) or "@" in word or "=" in word or \
+        "://" in word
 
 
 def _signature(words):
@@ -202,19 +201,22 @@ def _signature(words):
             break
         if w.startswith("-") and len(w) > 1:
             if interp and w == "-m" and i + 1 < len(rest):
-                if _bad_word(rest[i + 1], [first]):
+                if _bad_word(rest[i + 1]):
                     return [first], rest[i + 1]
                 return [first, "-m", rest[i + 1]], None
             if interp and w in ("-c", "-e"):
                 return [first, w], None
-            if w in _VALUE_FLAGS and "=" not in w:
-                i += 1
-            elif "=" not in w and w not in _BOOL_FLAGS and i + 1 < len(rest) and \
-                    not rest[i + 1].startswith("-"):
-                # Any other flag takes the next word as its value: that word, and what
-                # follows it, is where a token or a password sits.
-                cut = rest[i + 1]
+            if w in _SECRET_FLAGS and not (w == "-u" and interp):
+                if i + 1 < len(rest) and not rest[i + 1].startswith("-"):
+                    cut = rest[i + 1]  # the credential, and what follows it, is dropped
+                    break
+            elif w.startswith("-p") and not w.startswith("--") and len(w) > 2 and not interp \
+                    and w != "-pl":
+                cut = w  # `-p<password>`, glued
                 break
+            elif "=" not in w and i + 1 < len(rest) and not rest[i + 1].startswith("-") and \
+                    (w in _VALUE_FLAGS or rest[i + 1].isdigit()):
+                i += 1  # the flag's value: a known one, or a number (`--jobs 4`)
             i += 1
             continue
         if w.isdigit():
@@ -224,16 +226,16 @@ def _signature(words):
     if interp:
         # `python3 manage.py test`: the script, then one plain subcommand after it.
         for n, w in enumerate(positional[:2]):
-            if _bad_word(w, sig) or (n and _is_pathlike(w)):
-                cut = cut or (w if _bad_word(w, sig) else None)
+            if _bad_word(w, script=not n) or (n and _is_pathlike(w)):
+                cut = cut or (w if _bad_word(w, script=not n) else None)
                 break
             sig.append(w)
         return sig[:_MAX_WORDS], cut
     for w in positional:
-        if _is_pathlike(w) or len(sig) >= _MAX_WORDS:
-            break
-        if _bad_word(w, sig):
+        if _bad_word(w):
             cut = w
+            break
+        if _is_pathlike(w) or len(sig) >= _MAX_WORDS:
             break
         sig.append(w)
         if len(sig) == 2 and w not in _RUN_WORDS and not w.startswith("run"):
@@ -246,10 +248,10 @@ def _signature(words):
 def signature_words(words):
     """The signature of one segment (assignments already stripped or not) as a word list.
 
-    It keeps the command and its subcommand words, at most four, and is cut at the first word
-    that may hold a secret in plain words: one with `@`, `=` or a `:` that is not a script
-    name, one over 24 characters, or the value of a flag. When the cut leaves only a runner
-    (`npm`, `make`, ...), there is no signature.
+    It keeps the command and its subcommand words, at most four. Flags are skipped. It is cut at
+    the first word that may hold a secret in plain words: one with `@`, `=` or `://`, one over
+    24 characters, the value of a credential flag (`-p`, `--token`, `-u`, ...), or a word glued
+    to `-p`. When the cut leaves only a runner (`npm`, `make`, ...), there is no signature.
     """
     sig, cut = _signature(words)
     if cut is not None and len(sig) == 1 and os.path.basename(sig[0]) in _RUNNERS:
@@ -296,6 +298,24 @@ def signature(command, env_values=()):
     return segment_signature(_first_segment(segs), env_values)
 
 
+def _norm(words):
+    """Drop flags that sit between words (`make -j8 test` is `make test`), and the number after
+    one. Flags at the end, or after `--`, stay: `npm run lint -- --fix=false` keeps its own."""
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            return out + words[i:]
+        if w.startswith("-") and len(w) > 1 and any(
+                not x.startswith("-") for x in words[i + 1:words.index("--", i)
+                                                    if "--" in words[i:] else None]):
+            i += 2 if i + 1 < len(words) and words[i + 1].isdigit() else 1
+            continue
+        out.append(w)
+        i += 1
+    return out
+
+
 def matches(prefix, words):
     """True when segment `words` runs the `fails` prefix (word prefix, assignments stripped).
 
@@ -306,8 +326,8 @@ def matches(prefix, words):
         want = shlex.split(prefix)
     except ValueError:
         want = prefix.split()
-    want = _strip_env(want)
-    have = _strip_env(words)
+    want = _norm(_strip_env(want))
+    have = _norm(_strip_env(words))
     if not want or have[:len(want)] != want:
         return False
     if len(want) == 1:
