@@ -238,6 +238,13 @@ def cmd_add(argv, ctx):
     for rid in a.supersedes:
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
+    from say_once import enforce  # lazy: enforce imports this module
+    check = enforce.derive_check(rule)
+    if check:
+        try:
+            rule = store.update(rule["id"], {"check": check})
+        except store_mod.RuleError:
+            pass
 
     _say("saved %s" % rule["id"])
     if store.last_hits:
