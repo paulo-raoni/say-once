@@ -377,3 +377,77 @@ One guarantee fails: a secret in a rule file reaches the deny reason. Everything
   with `say-once forget r20261204-41522e`.", then `make test` ran.
 - Afterwards: no `~/say-once-e2e-*` sample, no transcript folder for it, and no `claude -p`
   process. The test's own tearDown asserts that its data subfolder is gone, and it passed.
+
+## Fixes (revision 4, after the landing review)
+
+### 1. Secrets in the refusal (finding 1)
+
+- **Change:** every outgoing string now passes through `_scrubbed(ctx, text)`, which is
+  `secrets.scrub(text, secrets.load_env_values(ctx.root))`, the same as `scope._scrubbed` on main.
+  This covers the deny (prefix, text and why), the nudge and the correction hint.
+- **Test** `Attack.test_hand_edited_rule_secrets_never_go_out`:
+  - After SessionStart, the rule file is edited by hand. Its `text` gets a runtime-built token, its
+    `why` an exact `.env` value, and its `fails` gets `deploy <token>` and `<env value> run`.
+  - Through `bin/say-once hook`, three sessions run `npm test`, `deploy <token>` and
+    `<env value> run`. Each is refused, with the rule id.
+  - A failure nudge and a correction prompt run as well.
+  - Neither value reaches stdout, stderr or any file in the data dir.
+  - It failed first on the old code: the deny read "Use make test with token ghp_… (why: the pass
+    is Plumvalue…".
+
+### 2. "No module named" taken for a network error (finding 3)
+
+- **Change:** the network error codes (`ETIMEDOUT`, `ECONNREFUSED`, `ECONNRESET`, `ENOTFOUND`,
+  `EAI_AGAIN`) are now whole words and case-sensitive. The phrases stay case-insensitive.
+- **Test** `FailureHook.test_python_traceback_is_not_a_network_error`:
+  - A traceback ending "ModuleNotFoundError: No module named foo" after `python3 -m foo` nudges
+    `python3 -m foo`. So does the piped `python -m foo 2>&1 | tail`.
+  - npm output with a real `getaddrinfo ENOTFOUND` gives nothing on either path.
+  - It failed first: there was no nudge, because the old pattern matched "ENOTFOUND" inside
+    "ModuleNotFoundError".
+
+### 3. The read-only checks can now fail (finding 2)
+
+- **Failure path:** `FailureHook.test_read_only_command_gives_nothing` uses `cat missing.txt` with
+  "cat: missing.txt: No such file or directory". The test asserts that the classifier accepts it.
+- **Piped path:** `PipedFailure.test_named_read_only_segment_gives_nothing` uses `rg foo | head`
+  with "bash: line 1: rg: command not found", which names the read-only segment.
+- Both pass on the old code, as expected for hardening. Each was shown to fail by neutering its
+  line (below).
+
+### Mutations (predicted before the run)
+
+All held exactly. Each was reverted from a copy in my own scratch subfolder, which I deleted
+afterwards. `git diff --stat` then showed only the intended changes, and no `__pycache__` was left.
+
+- `if len(hits) != 1 or is_read_only(hits[0])` became `if len(hits) != 1`: only
+  `test_named_read_only_segment_gives_nothing` fails.
+- `if not first or is_read_only(first)` became `if not first`: only
+  `test_read_only_command_gives_nothing` fails.
+- The scrub in `_scrubbed` became the identity: only `test_hand_edited_rule_secrets_never_go_out`
+  fails.
+
+### Gates
+
+- Level 1: 169 tests in about 8.9 s, OK.
+- No-git: OK (1 skipped).
+- `tests/run-py39`: OK (3 skipped). The scoped `(?i:...)` group works on 3.9.
+- 3.9 `ast.parse`: OK.
+- `claude plugin validate solution`: passes, with warnings.
+- `./check`: only the README FAIL; "no secrets" passes.
+- Secret search of `git diff main...HEAD`: zero hits.
+- **End to end not rerun:** the hooks' outgoing text keeps its shape, and the scrub changes only
+  secret values.
+
+### Not changed
+
+The review's other hardening points are left as they are:
+- `Cannot find module` and `:\s*not found` in test logs;
+- `say-once` anywhere in the command lets it through;
+- the first word is compared literally, not by basename;
+- plain-word secrets cannot be recognized.
+
+Revision 4 asks only for the three fixes above.
+
+This branch is based on main before S2 merged. The reviewer's `git merge-tree` against main was
+clean. I did not rebase, because the task does not ask for it.
