@@ -1079,3 +1079,82 @@ is a claim; the diff is the evidence.
   - `sh -n`: passes;
   - `./check` and the secret search: run with this file staged, see this commit;
   - E2E: not rerun, because the hooks are untouched.
+
+## Landing review 3
+
+Independent landing review of revision 7 (commits after `1179170`: `54908ef`, `e351320`), against
+the owner's rule: rework only for a regression or a secret of a known shape getting through.
+
+### Verdict: land
+
+Finding 1 of `## Landing review 2` is fixed, nothing that the slice guarantees got worse, and every
+gate is green. A before/after probe (the plugin of `1179170` and of `HEAD`, exported side by side,
+the same inputs, fake values built at runtime, each case in a fresh temp project through
+`bin/say-once add` and a `PreToolUse` Edit of CLAUDE.md) differs only in the article phrasings,
+all in the right direction.
+
+### Findings
+
+1. **Finding 1 of landing review 2 is fixed.** With a 9-character mixed value: "the password is
+   the X", "is a X", "is an X" and "is set to the X": at `1179170` the value was stored in the
+   rule and the CLAUDE.md edit allowed; now it is redacted in the rule and the edit is refused.
+   Also fixed by the same line: "the password was the X", "the token is now the X", "the api key
+   is a X", "the secret is also the X".
+2. **The five sentences of revision 6 still pass.** Each is saved by `say-once add` without
+   `[secret]` and allowed in a CLAUDE.md edit, at `1179170` and at `HEAD`. So are "A password is
+   needed to log in.", "The token is valid for one hour.", "The password was rotated.", "The
+   token is a required header." and "the secret is an empty string" (state word after the article).
+3. **Unchanged guarantees** (before and after identical): every ./check token shape (sk, sk-ant,
+   the five gh prefixes, github_pat, npm, AKIA, xox, private-key header, URL credentials, Bearer)
+   and random strings of 24, 32 and 40 characters are redacted in rule text and refused in
+   CLAUDE.md edits. Exact `.env` values, letters-only and mixed, under JWT_SECRET,
+   MYSQL_ROOT_PASSWORD, DJANGO_SECRET_KEY, AWS_SECRET_ACCESS_KEY, DB_PASS, SMTP_PASS, APIKEY and the
+   glued PGPASSWORD, JWTSECRET, GITHUBTOKEN, OPENAIKEY, MAILPASS are redacted and refused.
+   `.say-once` writes (Write, `>`, `sed -i`, `tee`, `rm -rf`) are refused, reads (`cat`, `ls`)
+   allowed. Ordinary CLAUDE.md edits ("Use pnpm, not npm.", "Auth is handled by the gateway.",
+   "monkey: banana", "the tokenizer is fast", a rules list) are allowed.
+4. **The diff matches `## Fixes 4`.** Only `secrets.py` (`the|a|an` back in `_CONNECTORS`, out of
+   `_STATE_WORDS`, comment updated) and the four new test phrasings changed, plus the audit.
+
+### For hardening (not blockers)
+
+- **An article followed by an ordinary noun is read as a value again.** "The token is a JWT
+  signed by auth.", "The password is the one in the vault." and "The API key is a string." were
+  kept whole and allowed at `1179170`; now the noun is replaced by `[secret]` and the CLAUDE.md
+  edit is refused. This is the direct cost of the repair revision 7 orders (articles skipped,
+  then the next word judged), and it is identical to `e5175de`, before revision 6. It is a false
+  refusal, never a leak, so it is not counted as a regression here; the owner can overrule.
+  S7 could judge the word after the article (a plain lower-case dictionary word is unlikely to
+  be a password).
+- In "The API key is a string." the trailing period is swallowed into the redaction (the value
+  pattern allows `.`); cosmetic, same at `e5175de`.
+- The hardening lists of the two earlier landing reviews still stand unchanged.
+
+### Mutation
+
+- **Prediction, written before the change:** in `secrets.py`, drop `|the|a|an` from the second
+  line of `_CONNECTORS` (articles then neither skipped nor state words). Exactly four test
+  methods fail, seven subtests: `StateWords.test_values_still_redacted` (the four article
+  phrasings), and the "same in staging" subtest of `StateWords.test_state_sentences_survive`,
+  `SecretsIntoInstructions.test_state_sentences_allowed` and
+  `StoreCase.test_state_sentences_saved_as_written`. Everything else stays green. The executor
+  recorded no mutation; this one is the line revision 7 hinges on.
+- **Outcome:** 135 run, `FAILED (failures=7)`, exactly the seven predicted subtests in the four
+  predicted methods. Nothing else failed.
+- **Reverted** with `git checkout`. Afterwards `git status --short` and `git diff --stat` were
+  both empty.
+
+### Gates
+
+| Gate | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests` | 135 tests, OK, 7.2 s (7.3 s wall) |
+| `SAY_ONCE_TEST_NO_GIT=1` | 135 tests, OK, 1 skipped |
+| `tests/run-py39` | 135 tests, OK, 3 skipped |
+| `claude plugin validate solution` | passed, with warnings (README has no marketplace install line) |
+| `claude plugin validate .` | passed |
+| `./check` | PASS on "no secrets" (51 files); the README FAIL and the `.worklog` WARN are expected on this branch |
+| Secret search, ./check's patterns over the added lines of `git diff main...HEAD` | 0 hits in 5220 added lines (the pattern, read from `check` at runtime, was seen matching a planted runtime-built value first) |
+| `git merge-tree --write-tree main HEAD` | exit 0, a tree id, no conflict |
+
+E2E not rerun: revision 7 touches only the scrubber and its tests, not the hooks.
