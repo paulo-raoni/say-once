@@ -7,13 +7,13 @@ from say_once import secrets
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-TEXT_TOOLS = ("Write", "Edit", "MultiEdit")
+TEXT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md")
 
 STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), never by editing "
                  ".say-once/ directly.")
 
-_NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules")
+_NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
@@ -31,13 +31,16 @@ _STORE_ANYWHERE = re.compile(r"\.say-once(?![A-Za-z0-9_-])")
 _PATH_EXPANSION = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
+_STORE_ONE_LINER = re.compile(
+    r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby)\s+(?:\S+\s+)*?"
+    r"-[A-Za-z]*[ce](?=$|\s|['\"])")
 _PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
 
 _INSTRUCTION = r"""['"]?[^\s'"|;&<>]*(?:CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules/[^\s'"|;&<>]*)"""
 _WRITE_INSTRUCTION = re.compile(
     r">>?\|?\s*" + _INSTRUCTION + r"|\btee\b[^|;&]*" + _INSTRUCTION
     + r"|\b(?:cp|mv|install|rsync|dd|ln)\b[^|;&]*" + _INSTRUCTION
-    + r"|\bsed\b[^|;&]*\s-[A-Za-z]*i[^|;&]*" + _INSTRUCTION)
+    + r"|\bsed\b[^|;&]*\s-[A-Za-z]*i[^|;&]*" + _INSTRUCTION, re.I)
 # A secret source in a command that writes an instruction file (a coarse rule, accepted: CLAUDE.md
 # is better edited with the Edit tool, whose new text the scrubber sees).
 # An env file, after quotes and backslashes are removed: .env, .env*, ?env, *env, .e?v, [.]env.
@@ -56,24 +59,44 @@ def _parts(path):
     return [p for p in re.split(r"[\\/]+", path or "") if p]
 
 
-def _in_store(path):
-    return STORE_DIR in _parts(path)
+def _resolved(path, root=None):
+    """The real path of `path` (symlinks followed), relative paths taken from the project."""
+    try:
+        if root and not os.path.isabs(path):
+            path = os.path.join(root, path)
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        return path
 
 
-def _is_instructions(path):
-    parts = _parts(path)
-    if not parts:
-        return False
-    if parts[-1] in INSTRUCTION_NAMES:
-        return True
-    for i in range(len(parts) - 1):
-        if parts[i] == ".claude" and parts[i + 1] == "rules":
+def _paths(path, root=None):
+    """The path as written and, when it differs, where it really points."""
+    real = _resolved(path, root)
+    return (path, real) if real != path else (path,)
+
+
+def _in_store(path, root=None):
+    return any(STORE_DIR in _parts(p) for p in _paths(path, root))
+
+
+_INSTRUCTION_LOWER = tuple(n.lower() for n in INSTRUCTION_NAMES)
+
+
+def _is_instructions(path, root=None):
+    for candidate in _paths(path, root):
+        parts = [p.lower() for p in _parts(candidate)]
+        if not parts:
+            continue
+        if parts[-1] in _INSTRUCTION_LOWER:
             return True
+        for i in range(len(parts) - 1):
+            if parts[i] == ".claude" and parts[i + 1] == "rules":
+                return True
     return False
 
 
 def _new_texts(tool_input):
-    texts = [tool_input.get("content"), tool_input.get("new_string")]
+    texts = [tool_input.get("content"), tool_input.get("new_string"), tool_input.get("new_source")]
     for edit in tool_input.get("edits") or []:
         if isinstance(edit, dict):
             texts.append(edit.get("new_string"))
@@ -81,7 +104,7 @@ def _new_texts(tool_input):
 
 
 def _secret_kinds(texts, root, use_entropy):
-    env_values = secrets.load_env_values(root)
+    env_values = secrets.load_env_values(root) if root else []
     kinds = set()
     for text in texts:
         _, hits = secrets.scrub(text, env_values, use_entropy=use_entropy)
@@ -139,9 +162,49 @@ def _segment_writes_store(segment, whole):
     return bool(via_variable)
 
 
+def _quote_aware_segments(command):
+    """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
+    quoted argument stays in its command."""
+    segments, current, quote, i = [], [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            current.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                i += 1
+                current.append(command[i])
+            elif ch == quote:
+                quote = None
+        elif ch == "\\" and i + 1 < len(command):
+            current.append(ch + command[i + 1])
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+            current.append(ch)
+        elif ch in ";&|\n":
+            segments.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    segments.append("".join(current))
+    return segments
+
+
+def _one_liner_names_store(command):
+    """A python, node, perl or ruby one-liner (-c or -e) whose code names .say-once, inside its
+    own command segment: `node -e '...' && cat .say-once/x` is two commands. A separator inside
+    the quoted code cannot split it."""
+    for segment in _quote_aware_segments(command):
+        for m in _STORE_ONE_LINER.finditer(segment):
+            if _STORE_ANYWHERE.search(segment[m.start():]):
+                return True
+    return False
+
+
 def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
-    if _REDIRECT_INTO_STORE.search(command):
+    if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
         return True
     return any(_segment_writes_store(seg, command) for seg in _SEGMENT_SPLIT.split(command))
 
@@ -154,13 +217,36 @@ def bash_writes_instruction(command):
     return bool(_ONE_LINER.search(command) and _NAMES_INSTRUCTIONS.search(command))
 
 
+def _brace_forms(text, limit=64):
+    """Brace expansions of `text` ({e,}nv -> env, nv), up to `limit` forms."""
+    forms = [text]
+    for _ in range(4):
+        grown = []
+        for form in forms:
+            m = re.search(r"\{([^{}]*,[^{}]*)\}", form)
+            if not m:
+                grown.append(form)
+                continue
+            for alt in m.group(1).split(","):
+                grown.append(form[:m.start()] + alt + form[m.end():])
+        forms = grown[:limit]
+    return forms
+
+
+def names_env_file(command):
+    """True when a command names an env file, also as a shell glob or brace form:
+    .env, .e?v, .[e]nv, .{e,}nv, *.env."""
+    unquoted = re.sub(r"['\"\\]", "", command)
+    unquoted = re.sub(r"\[([^\]\[])\]", r"\1", unquoted)
+    return any(_ENV_REF.search(form) for form in _brace_forms(unquoted))
+
+
 def bash_writes_secret_source(command):
     """True when a command writing an instruction file also holds a secret source: an env file,
     an environment reader, or any $-expansion or command substitution."""
     if not bash_writes_instruction(command):
         return False
-    unquoted = re.sub(r"['\"\\]", "", command)
-    return bool(_ENV_REF.search(unquoted) or _ENV_READERS.search(command)
+    return bool(names_env_file(command) or _ENV_READERS.search(command)
                 or _SUBSTITUTION.search(command))
 
 
@@ -173,9 +259,9 @@ def on_PreToolUse(payload, ctx):
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         if not isinstance(path, str):
             return None
-        if _in_store(path):
+        if _in_store(path, ctx.root):
             return {"deny": STORE_REFUSAL}
-        if tool in TEXT_TOOLS and _is_instructions(path):
+        if tool in TEXT_TOOLS and _is_instructions(path, ctx.root):
             kinds = _secret_kinds(_new_texts(tool_input), ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, os.path.basename(path))}
@@ -193,7 +279,12 @@ def on_PreToolUse(payload, ctx):
                                 "substitution, which may put a secret there. Edit the file with "
                                 "the Edit tool instead, and say where a secret lives rather "
                                 "than its value."}
-            kinds = _secret_kinds([_IDS.sub("ID", command)], ctx.root, use_entropy=True)
+            # The .env values are matched on the raw command first: a hex or UUID value would
+            # otherwise be turned into "ID" before it could match. Only the entropy step sees
+            # the id-normalised text.
+            kinds = set(_secret_kinds([command], ctx.root, use_entropy=False))
+            kinds.update(_secret_kinds([_IDS.sub("ID", command)], None, use_entropy=True))
+            kinds = sorted(kinds)
             if kinds:
                 return {"deny": _secret_refusal(kinds, "an instruction file")}
     return None

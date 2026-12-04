@@ -4,6 +4,9 @@ scrub(text, env_values) -> (clean_text, hits). `hits` holds kinds only, never va
 Every hit is replaced with SECRET. Values read from .env files are held in memory only.
 """
 
+import base64
+import binascii
+import functools
 import math
 import os
 import re
@@ -33,11 +36,17 @@ _TOKENS = [
 # authtoken, OPENAIKEY, MAILPASS), since "monkey", "compass" and "author" must not count.
 _SECRET_WORDS = ("key", "secret", "token", "pass", "password", "passwd", "passphrase", "pwd",
                  "auth", "credential", "private", "salt", "cookie", "session", "dsn")
-_LONG_WORDS = ("password", "passwd", "secret", "token", "credential", "authorization")
+_LONG_WORDS = ("password", "passwd", "secret", "token", "credential", "authorization",
+               "passphrase")
+# Short words that are secret only as the whole key or its last part (DB_PW, GITHUB_PAT,
+# ADMIN_PIN), never in the middle (PAT_SCOPES, CREDS_PROVIDER, SEED_FILE).
+_SUFFIX_WORDS = ("pw", "pin", "passcode", "creds", "pat", "otp", "signature", "seed", "hmac")
+# Of those, the names whose value is often a number, a version or a word, not a secret.
+_WEAK_WORDS = ("seed", "signature", "pin", "passcode")
 _SHORT_WORDS = ("key", "pass", "pwd", "auth")
 _SECRET_PREFIXES = ("api", "access", "auth", "client", "secret", "private", "master", "admin",
                     "db", "app", "refresh", "session", "signing", "encryption", "ssh", "root",
-                    "user", "account", "service", "bearer", "id", "openai", "stripe", "xapi")
+                    "user", "account", "service", "bearer", "id", "openai", "stripe", "xapi", "basic", "npm")
 _EXTRA_PREFIXES = {"pass": ("mail",)}
 _NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
@@ -62,7 +71,46 @@ def is_secret_name(name):
     parts = []
     for chunk in re.split(r"[_.\-\s]+", name or ""):
         parts += _NAME_PART.findall(chunk)
-    return any(_secret_part(p) for p in parts)
+    if any(_secret_part(p) for p in parts):
+        return True
+    return bool(parts) and _suffix_secret(parts[-1])
+
+
+def _suffix_secret(part):
+    part = part.lower()
+    return (part in _SUFFIX_WORDS or (part.endswith("s") and part[:-1] in _SUFFIX_WORDS)
+            or part.endswith(("signature", "passcode")))
+
+
+def _suffix_only_name(name):
+    """True when `name` is secret only through a suffix word (PW, PIN, PAT, SEED...), not through
+    a word the owner's earlier rule already covered."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    return not any(_secret_part(p) for p in parts)
+
+
+def _last_word(name):
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    word = parts[-1].lower() if parts else ""
+    for w in _WEAK_WORDS:
+        if word.rstrip("s") == w or word.endswith(w):
+            return w
+    return word
+
+
+def _only_weak_name(name):
+    """True when `name` is secret only through a weak word (seed, signature, pin, passcode)."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    if any(_secret_part(p) for p in parts):
+        return False
+    return bool(parts) and parts[-1].lower().rstrip("s") in _WEAK_WORDS or (
+        bool(parts) and parts[-1].lower().endswith(("signature", "passcode")))
 
 
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
@@ -85,8 +133,8 @@ _ASSIGN = re.compile(
 # Long keywords allow up to 40 characters of the same sentence before the separator;
 # the short ones (pass, pw) must be followed by it directly. Connecting words ("set to", "now",
 # "stored as") are skipped to reach the value; a quoted value is redacted up to its closing quote.
-_PROSE_LONG = r"password|passwd|passphrase|pwd|secret|token|api[ _-]?key|apikey"
-_PROSE_SHORT = r"pass|pw"
+_PROSE_LONG = r"password|passwd|passphrase|passcode|pwd|secret|token|api[ _-]?key|apikey"
+_PROSE_SHORT = r"pass|pw|pin"
 _CONNECTORS = (r"(?:(?:set|changed|updated|rotated)\s+to|stored\s+as|kept\s+as|now|still|"
                r"currently|also|just|actually|the|a|an)")
 # After "is" or "was" and any connecting words (articles included), these words mean "no value
@@ -99,7 +147,7 @@ _STATE_WORDS = {
 _PROSE = re.compile(
     r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("
     + _PROSE_SHORT + r")())(\s*[:=]\s*|\s+(?:is|was)\s+)((?:" + _CONNECTORS + r"\s+)*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;\"'\\]+)")
+    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -111,10 +159,32 @@ _LOCATION = re.compile(
 _ENTROPIC = re.compile(r"[A-Za-z0-9+/_=-]{24,}")
 _PLAIN_WORD = re.compile(r"^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+|\d+)$")
 
-_ENV_SKIP_DIRS = {".git", "node_modules", ".say-once"}
+# A random password with punctuation: a whitespace-delimited token of 12 or more characters with
+# a character outside [A-Za-z0-9_./:-], entropy of 3.3 bits or more, and not a path, a URL
+# without credentials, an email address or Markdown punctuation.
+_TOKEN = re.compile(r"\S{12,}")
+_WRAP_OPEN = "`*\"'([<{"
+_WRAP_CLOSE = "`*\"')]>}.,;:!?"
+# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [ (the critique's
+# rule): = @ < > , { and % alone never make a token a password.
+_PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
+_NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
+_FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
+_VERSION = re.compile(
+    r"^(?:[A-Za-z0-9_@./-]*@)?[\^~<>=v]*\d+(?:\.[0-9A-Za-z*]+)*(?:[-+][0-9A-Za-z.-]+)?"
+    r"(?:,[\^~<>=]*\d[0-9A-Za-z.*-]*)*%?$")
+_HASH_ALGO = re.compile(r"^(?:hmac[-_]?)?(?:sha-?\d{1,3}(?:[-_/]\d+)?|md[45]|blake2[bs]?|"
+                        r"ripemd\d*|crc32|[HRE]S\d{3})$", re.I)
+_PLAIN_URL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^@]*$")
+_EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}$")
+_TOKEN_MIN_LEN = 12
+_TOKEN_MIN_ENTROPY = 3.3
+
+_ENV_SKIP_DIRS = {".git", "node_modules", ".say-once", "vendor", "vendored", "third_party",
+                  "site-packages", "venv", ".venv", "bower_components", "__pycache__"}
+_ENV_MAX_FILES = 200
 _ENV_SKIP_FILES = {".env.example", ".env.sample", ".env.template"}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$")
-_ENV_MAX_DEPTH = 4
 
 
 def entropy(s):
@@ -153,10 +223,68 @@ def _entropic_run(run, before):
     return run, False
 
 
+def _core_bounds(tok):
+    """Start and end of the token without Markdown or prose punctuation around it."""
+    a, b = 0, len(tok)
+    while a < b and tok[a] in _WRAP_OPEN:
+        a += 1
+    while b > a and tok[b - 1] in _WRAP_CLOSE:
+        b -= 1
+    return a, b
+
+
+def _plain_value(value):
+    """A value that is never a secret: digits only, or a version."""
+    return bool(re.match(r"^\d+%?$", value) or _VERSION.match(value))
+
+
+def _is_password_token(core):
+    # --name=value, -Dname=value and NAME=value: only the value is judged.
+    assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
+    if assignment:
+        core = assignment.group(1)
+    if _plain_value(core) or _VERSION.match(core.split("@")[-1]) and "@" in core:
+        return False
+    if len(core) < _TOKEN_MIN_LEN or SECRET in core:
+        return False
+    if not _PASSWORD_CHARS.search(core) or _NOT_PASSWORD_CHARS.search(core):
+        return False
+    if _PLAIN_URL.match(core) or _EMAIL.match(core):
+        return False
+    if re.match(r"^[-|:=#>~_*+.\s]+$", core):
+        return False
+    # Plain words joined by punctuation (try-plugin's, add|learn|strike, ValueError(f): prose or
+    # code. A random password has runs that are no plain word.
+    runs = [r for r in re.split(r"[^A-Za-z0-9]+", core) if r]
+    if all(r.isalpha() for r in runs) and not any(c.isdigit() for c in core):
+        return False
+    if "/" in core:
+        segments = core.split("/")
+        if (core.startswith(("/", "~")) or core[:1] == "."
+                or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg)):
+            return False
+    return entropy(core) >= _TOKEN_MIN_ENTROPY
+
+
+def _scrub_password_tokens(text):
+    found = []
+
+    def tok(m):
+        a, b = _core_bounds(m.group(0))
+        core = m.group(0)[a:b]
+        if not _is_password_token(core):
+            return m.group(0)
+        found.append(core)
+        return m.group(0)[:a] + SECRET + m.group(0)[b:]
+    return _TOKEN.sub(tok, text), bool(found)
+
+
 def _is_env_file(name):
     if name in _ENV_SKIP_FILES:
         return False
-    return name == ".env" or name == ".envrc" or name.startswith(".env.")
+    if name.endswith((".example", ".sample", ".template")):
+        return False
+    return name == ".envrc" or name == ".env" or name.startswith(".env.") or name.endswith(".env")
 
 
 def _parse_env_value(raw):
@@ -180,19 +308,21 @@ def load_env_values(root):
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
     taken, at any length; under any other key only values that are not clearly harmless.
 
-    Reads .env, .env.*, .envrc at any depth up to 4, skipping .git and node_modules
-    and the example/sample/template files.
+    Reads .env, .env.*, *.env and .envrc at any depth, at most 200 files, skipping .git,
+    node_modules, vendored folders and the example/sample/template files.
     """
     values = set()
     if not root or not os.path.isdir(root):
         return []
-    base_depth = root.rstrip(os.sep).count(os.sep)
+    seen = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
-        dirnames[:] = [d for d in dirnames if d not in _ENV_SKIP_DIRS and depth < _ENV_MAX_DEPTH]
-        for name in filenames:
+        dirnames[:] = sorted(d for d in dirnames if d not in _ENV_SKIP_DIRS)
+        for name in sorted(filenames):
             if not _is_env_file(name):
                 continue
+            seen += 1
+            if seen > _ENV_MAX_FILES:
+                return sorted(values, key=len, reverse=True)
             try:
                 with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as f:
                     lines = f.read().splitlines()
@@ -207,29 +337,105 @@ def load_env_values(root):
                 key, value = m.group(1), _parse_env_value(m.group(2))
                 if not value or _ALWAYS_HARMLESS.match(value):
                     continue
+                if (len(value) < _MIN_PLAIN_WORD and re.match(r"^[A-Za-z]+$", value)
+                        and _suffix_only_name(key)):
+                    continue
                 if (is_secret_name(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
     return sorted(values, key=len, reverse=True)
 
 
+# Zero-width and other format characters (Unicode category Cf). Removed on a copy used for
+# matching only, never from the text that is returned.
+_FORMAT_CHARS = re.compile("[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f"
+                           "\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
+_ALL_DIGITS = re.compile(r"^\d+$")
+_MIN_ENCODED = 8
+_MIN_PLAIN_WORD = 6  # a plain word shorter than this is never matched in text
+
+
+@functools.lru_cache(maxsize=1024)
 def _env_forms(value):
+    """The raw and URL-quoted forms of a value, plus its base64 (standard and URL-safe, padded
+    and not) and hex forms when it has 8 characters or more."""
     forms = {value, quote(value, safe=""), quote_plus(value, safe="")}
-    return sorted(forms, key=len, reverse=True)
+    if len(value) >= _MIN_ENCODED:
+        raw = value.encode("utf-8")
+        for b64 in (base64.b64encode(raw), base64.urlsafe_b64encode(raw)):
+            text = b64.decode("ascii")
+            forms.update((text, text.rstrip("=")))
+        hexed = binascii.hexlify(raw).decode("ascii")
+        forms.update((hexed, hexed.upper()))
+    return tuple(sorted(forms, key=len, reverse=True))
+
+
+def _form_pattern(form):
+    """How a form must stand in the text, or None for a plain substring match."""
+    if _ALL_DIGITS.match(form):
+        # A whole number: not inside a longer number, a date, a version or a decimal.
+        return (r"(?<![0-9])(?<![0-9][-./:])" + re.escape(form) + r"(?![0-9])(?![-./:][0-9])")
+    if len(form) < _SHORT_VALUE:
+        return r"(?<![A-Za-z0-9])" + re.escape(form) + r"(?![A-Za-z0-9])"
+    return None
+
+
+def _scrub_env(text, env_values, hits):
+    """Replace every .env value, in each of its forms. Format characters are ignored when
+    matching and, inside a match, replaced with it; elsewhere they stay."""
+    if not env_values:
+        return text
+    mapping = None
+    clean = text
+    if _FORMAT_CHARS.search(text):
+        keep = [i for i, ch in enumerate(text) if not _FORMAT_CHARS.match(ch)]
+        clean = "".join(text[i] for i in keep)
+        mapping = keep
+    spans = []
+    for value in env_values:
+        for form in _env_forms(value):
+            if not form or form not in clean:
+                continue
+            pattern = _form_pattern(form)
+            if pattern is None:
+                found = [(m.start(), m.end()) for m in re.finditer(re.escape(form), clean)]
+            else:
+                found = [(m.start(), m.end()) for m in re.finditer(pattern, clean)]
+            spans.extend(found)
+    if not spans:
+        return text
+    hits.add(".env value")
+    if mapping is not None:
+        spans = [(mapping[a], mapping[b - 1] + 1) for a, b in spans]
+    spans.sort()
+    out, pos = [], 0
+    for a, b in spans:
+        if a < pos:
+            if b > pos:
+                pos = b
+            continue
+        out.append(text[pos:a])
+        out.append(SECRET)
+        pos = b
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _weak_value_ok(word, value):
+    """For seed, signature, pin and passcode: a value that says nothing secret."""
+    value = value.strip("\"'").rstrip(".,;:!?")
+    if not value:
+        return True
+    if value.lower() in ("true", "false") or re.match(r"^[a-z]+$", value):
+        return True
+    if _HASH_ALGO.match(value) or _VERSION.match(value):
+        # A PIN is a whole number of 4 to 8 digits; every other number or version is not.
+        return not (word in ("pin", "passcode") and re.match(r"^\d{4,8}$", value))
+    return False
 
 
 def _scrub_once(text, env_values, use_entropy, hits):
-    for value in env_values or ():
-        for form in _env_forms(value):
-            if not form or form not in text:
-                continue
-            if len(form) < _SHORT_VALUE:
-                pattern = r"(?<![A-Za-z0-9])" + re.escape(form) + r"(?![A-Za-z0-9])"
-                text, n = re.subn(pattern, SECRET, text)
-            else:
-                text, n = text.replace(form, SECRET), 1
-            if n:
-                hits.add(".env value")
+    text = _scrub_env(text, env_values, hits)
 
     for kind, pattern, repl in _TOKENS:
         text, n = pattern.subn(repl, text)
@@ -240,6 +446,8 @@ def _scrub_once(text, env_values, use_entropy, hits):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         if not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET):
+            return m.group(0)
+        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
             return m.group(0)
         if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
             return m.group(0)
@@ -257,6 +465,9 @@ def _scrub_once(text, env_values, use_entropy, hits):
         if m.group(5).strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
             return m.group(0)
+        keyword = (m.group(1) or m.group(3) or "").lower()
+        if keyword in ("pin", "passcode") and _weak_value_ok(keyword, bare):
+            return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
         return m.group(0)[:m.start(7) - m.start(0)] + quote + SECRET + quote
@@ -270,6 +481,9 @@ def _scrub_once(text, env_values, use_entropy, hits):
                 hits.add("high-entropy string")
             return out
         text = _ENTROPIC.sub(ent, text)
+        text, found = _scrub_password_tokens(text)
+        if found:
+            hits.add("password-like string")
     return text
 
 
