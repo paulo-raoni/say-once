@@ -214,8 +214,9 @@ def cmd_add(argv, ctx):
              % ", ".join(store.last_hits))
     overlaps = store.overlapping(rule)
     if overlaps:
-        _say("Active rules with an overlapping scope. If the new rule contradicts one, retire "
-             "it with `say-once forget <id>` (or re-add with --supersedes <id>):")
+        _say("Active rules with an overlapping scope. If the new rule replaces one, run "
+             "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
+             "`say-once forget <id>`:")
         for other in overlaps:
             _say("  " + _describe(other))
     if store_mod.is_global(rule):
