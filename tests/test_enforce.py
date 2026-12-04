@@ -336,6 +336,75 @@ class Secrets(EnforceCase):
         return "\n".join(chunks)
 
 
+class FixRound(EnforceCase):
+    """Revision 3: redirects in a say-once segment, lifts however spelled, two missing pins."""
+
+    def blocked(self):
+        rid = self.rule(glob="web/legacy/**", mode="block", strikes=2)
+        self.show(rid)
+        return rid
+
+    def test_redirect_from_a_say_once_segment_is_judged(self):
+        self.blocked()
+        for cmd in ("say-once list > web/legacy/y",
+                    "say-once list >> web/legacy/page.html",
+                    '"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list > web/legacy/y'):
+            out = self.pre("Bash", command=cmd)
+            self.assertEqual(out.get("permissionDecision"), "deny", cmd)
+            self.assertIn("blocked by rule", out["permissionDecisionReason"], cmd)
+        self.assertEqual(self.pre("Bash", command="say-once list > /tmp/x"), {})
+
+    def test_lift_spellings_need_the_person(self):
+        rid = self.blocked()
+        forms = ("say-once unblock %s&" % rid,
+                 "say-once unblock %s>/dev/null" % rid,
+                 "echo %s | xargs say-once unblock" % rid,
+                 "I=%s; say-once unblock $I" % rid,
+                 "I=%s; say-once forget $I" % rid,
+                 "say-once add --text t --quote q --by person --supersedes \"$I\"")
+        for cmd in forms:
+            out = self.pre("Bash", command=cmd)
+            self.assertEqual(out.get("permissionDecision"), "deny", cmd)
+            self.assertIn("only the person can lift a block", out["permissionDecisionReason"])
+        self.prompt("unblock %s please" % rid)
+        self.assertEqual(self.pre("Bash", command="say-once unblock %s" % rid), {})
+
+    def test_forget_without_literal_id_passes_when_nothing_is_blocked(self):
+        self.rule("Use tabs", paths=())
+        self.assertEqual(self.pre("Bash", command="I=x; say-once forget $I"), {})
+
+    def test_pre_tool_use_never_counts(self):
+        rid = self.rule(glob="web/legacy/**")
+        self.show(rid)
+        self.edit("pre")
+        self.pre("Bash", command="echo y > web/legacy/page.html")
+        self.assertEqual(self.strikes(rid), (0, "remind"))
+
+    def test_secret_in_check_reaches_nothing(self):
+        tok = gh_token()
+        for check in ({"tool": "Write", "glob": "web/legacy/**/" + tok},
+                      {"tool": "Bash", "prefix": "curl -H " + tok}):
+            rid = self.rule(paths=())
+            path = os.path.join(self.proj, ".say-once", "rules", rid + ".json")
+            rec = self.read_rule(rid)
+            rec.update(check=check, mode="block", strikes=2)
+            with open(path, "w") as f:
+                json.dump(rec, f)
+            if "glob" in check:
+                out = self.pre("Write", file_path=os.path.join(self.proj, "web", "legacy",
+                                                               "a", tok), content="y")
+                more = self.pre("Bash", command="git add web/legacy/a/" + tok)
+                self.assertIn("which rule %s blocks" % rid, more.get("additionalContext", ""))
+            else:
+                out = self.pre("Bash", command="curl -H " + tok + " https://x.example")
+                more = {}
+            self.assertEqual(out.get("permissionDecision"), "deny", check)
+            self.assertIn(rid, out["permissionDecisionReason"])
+            blob = json.dumps([out, more])
+            self.assertNotIn(tok, blob)
+            store.Store(self.proj).update(rid, {"status": "retired"})
+
+
 class HookContract(EnforceCase):
     def test_subprocess_deny_shape(self):
         rid = self.rule(glob="web/legacy/**", mode="block", strikes=2)

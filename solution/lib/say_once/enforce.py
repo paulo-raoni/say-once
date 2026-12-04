@@ -36,7 +36,7 @@ LIFT_VERBS = ("unblock", "forget", "supersede")
 _LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
 _ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
 _CLI_NAMES = ("say-once", "say_once_run.py")
-_WRITERS = ("tee", "rm", "touch", "truncate", "cp", "mv", "sed", "perl")
+_SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
 _CUES = re.compile(
     r"\b(?:did|doing|done) (?:it|that|this) again\b|\byou\b(?:\W+\w+){0,6}?\W+again\b"
@@ -53,6 +53,9 @@ _STOP = frozenset((
 
 BLOCK_LINE = ("say-once: blocked by rule %s: %s. Only the person can lift this: they type "
               "`/say-once:unblock %s`.")
+NO_ID_REFUSAL = ("say-once: only the person can lift a block. This command names no rule id "
+                 "say-once can read, so it is refused. The person lifts a block by typing "
+                 "`/say-once:unblock <id>`.")
 LIFT_REFUSAL = ("say-once: only the person can lift a block. Rule %s is blocked: %s. The "
                 "person lifts it by typing `/say-once:unblock %s`.")
 
@@ -129,26 +132,39 @@ def cli_calls(command, depth=0):
     return out
 
 
+def _shell_word(word):
+    """A word without a glued redirect, `&`, `;`, `|` or `)`: `r…-abc123>/dev/null` -> the id."""
+    return _SHELL_TAIL.sub("", word)
+
+
 def lift_targets(command):
-    """Ids a Bash command would unblock, retire or supersede through the CLI."""
-    ids = []
+    """(verb, id) for each lift a Bash command would run through the CLI: unblock, forget,
+    supersede, add --supersedes. The id is None when no literal id can be read (`$I`, xargs)."""
+    out = []
     for args in cli_calls(command):
+        args = [_shell_word(w) for w in args]
         if not args:
             continue
         verb, rest = args[0], args[1:]
-        found = []
         if verb in LIFT_VERBS:
             found = [w for w in rest if store_mod.ID_RE.match(w)]
+            operands = [w for w in rest if w and not w.startswith("-")]
+            if not operands or not store_mod.ID_RE.match(operands[0]):
+                out.append((verb, None))
         elif verb == "add":
+            found = []
             for i, w in enumerate(rest):
-                if w == "--supersedes" and i + 1 < len(rest):
-                    found.append(rest[i + 1])
+                if w == "--supersedes":
+                    found.append(rest[i + 1] if i + 1 < len(rest) else "")
                 elif w.startswith("--supersedes="):
                     found.append(w.split("=", 1)[1])
-        for rid in found:
-            if store_mod.ID_RE.match(rid):
-                ids.append((verb, rid))
-    return ids
+            if any(not store_mod.ID_RE.match(w) for w in found):
+                out.append((verb, None))
+            found = [w for w in found if store_mod.ID_RE.match(w)]
+        else:
+            continue
+        out += [(verb, rid) for rid in found]
+    return out
 
 
 # ---------------------------------------------------------------- what breaks a rule
@@ -219,7 +235,8 @@ def breaks(rule, tool, tool_input, root, cwd):
     found = None
     for words, targets, seg_cwd in _segments(command, root, cwd):
         if words and _cli_name(words[0]):
-            continue
+            # The CLI's own words are exempt; where it writes its output is not.
+            words = []
         if prefix and scope.prefix_matches(prefix, words):
             return "sure"
         if glob and any(_in_glob(glob, p, root, seg_cwd) for p in _written_paths(words, targets)):
@@ -307,7 +324,15 @@ def on_PreToolUse(payload, ctx):
         contexts, denies = [], []
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
             seen = set()
+            any_blocked = any(r["mode"] == "block" for r in rules)
+            person_asked = bool(state.get(ctx, UNBLOCK_OK))
             for verb, rid in lift_targets(tool_input["command"]):
+                if rid is None:
+                    if (verb == "unblock" or any_blocked) and not person_asked \
+                            and None not in seen:
+                        seen.add(None)
+                        denies.append(NO_ID_REFUSAL)
+                    continue
                 rule = by_id.get(rid)
                 needs_person = verb == "unblock" or (rule is not None and rule["mode"] == "block")
                 if rid in seen or not needs_person or state.has_item(ctx, UNBLOCK_OK, rid):
