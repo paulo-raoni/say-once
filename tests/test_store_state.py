@@ -39,6 +39,14 @@ class StoreCase(unittest.TestCase):
         self.assertEqual((kinds, skipped, unknown), ([], [], 0))
         self.assertEqual(self.store.get(rule["id"])["source"]["session_id"], UUID)
 
+    def test_phrasings_never_stored(self):
+        for name, text, needle in support.phrasing_cases():
+            with self.subTest(case=name):
+                rule = self.store.add(self.base(text="rule " + str(len(name)), why=text,
+                                                source={"session_id": UUID, "quote": text}))
+                with open(os.path.join(self.store.dir, rule["id"] + ".json")) as f:
+                    self.assertNotIn(needle, f.read())
+
     def test_free_text_sha_is_redacted_by_entropy(self):
         rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
         self.assertIn("[secret]", rule["text"])

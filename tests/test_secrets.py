@@ -89,6 +89,37 @@ class Entropy(unittest.TestCase):
             self.assertEqual(scrub(text, use_entropy=False), (text, []))
 
 
+class Phrasings(unittest.TestCase):
+    """Review finding 1: each phrasing is redacted; ordinary paths still survive."""
+
+    def test_each_phrasing_is_redacted(self):
+        for name, text, needle in support.phrasing_cases():
+            with self.subTest(case=name):
+                clean, hits = scrub(text)
+                self.assertNotIn(needle, clean)
+                self.assertTrue(hits)
+
+    def test_paths_with_slashes_survive(self):
+        for text in ("see src/components/profile/UserProfileCard2.tsx",
+                     "/usr/local/lib/python3.9/site-packages/requests",
+                     "run ./scripts/make-sample ~/projects/sample-app-2024",
+                     "docs/adr/0003-use-postgres-for-storage-and-queues.md",
+                     "apps/api/v2/handlers/users_controller_2024.py"):
+            with self.subTest(text=text):
+                self.assertEqual(scrub(text), (text, []))
+
+    def test_where_it_lives_survives(self):
+        for text in ("the API token is in .env as API_TOKEN",
+                     "the password is stored in the vault",
+                     'password: "two words"'):
+            with self.subTest(text=text):
+                clean, _ = scrub(text)
+                if text.startswith("password:"):
+                    self.assertNotIn("two words", clean)
+                else:
+                    self.assertEqual(clean, text)
+
+
 class Truncation(unittest.TestCase):
     def test_secret_across_the_cut(self):
         token = support.gh_token()

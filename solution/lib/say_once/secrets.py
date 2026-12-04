@@ -29,17 +29,33 @@ _TOKENS = [
 _SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|DSN|AUTH", re.I)
 
 # NAME=value and export NAME=value; the name is judged by _SECRET_NAME.
+# NAME=value, export NAME=value, NAME = value, NAME: value, "name": "value" (JSON and YAML).
+# The name is judged by _SECRET_NAME.
 _ASSIGN = re.compile(
-    r"(?<![A-Za-z0-9_])((?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`]+)")
+    r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
+    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`,}\\]+)")
 
-# Prose: "password is X", "api key: X", "token=X".
+# Prose: "password is X", "the password for staging is X", "api key: X", "pw=X".
+# Long keywords allow up to 40 characters of the same sentence before the separator;
+# the short ones (pass, pw) must be followed by it directly.
+_PROSE_LONG = r"password|passwd|passphrase|pwd|secret|token|api[ _-]?key|apikey"
+_PROSE_SHORT = r"pass|pw"
 _PROSE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])(password|passwd|pwd|secret|token|api[ _-]?key|apikey)"
-    r"(\s*[:=]\s*|\s+is\s+)([^\s,;\"']+)")
+    r"(?i)(?<![A-Za-z0-9_])(?:(" + _PROSE_LONG + r")([^.!?\n:=\"']{0,40}?)|(" + _PROSE_SHORT
+    + r")())(\s*[:=]\s*|\s+is\s+)([^\s,;\"'\\]+)")
 
-# High entropy: no '/', so paths are judged segment by segment.
-_ENTROPIC = re.compile(r"[A-Za-z0-9+_=-]{24,}")
+# A value that starts with one of these words says where a secret lives, not what it is.
+_NOT_A_VALUE = {
+    "a", "an", "at", "the", "in", "on", "from", "under", "inside", "via", "per", "here",
+    "there", "not", "never", "always", "only", "also", "now", "still", "stored", "kept", "held",
+    "set", "saved", "loaded", "read", "located", "managed", "provided", "available", "defined",
+    "required", "missing", "empty", "rotated", "secret", "secrets", "same", "different",
+}
+
+# High entropy. A run holding '/' is judged whole only when it has no path shape (no leading
+# '/', './' or '~', and no segment that is a plain word); a path is judged segment by segment.
+_ENTROPIC = re.compile(r"[A-Za-z0-9+/_=-]{24,}")
+_PLAIN_WORD = re.compile(r"^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+|\d+)$")
 
 _ENV_SKIP_DIRS = {".git", "node_modules", ".say-once"}
 _ENV_SKIP_FILES = {".env.example", ".env.sample", ".env.template"}
@@ -58,9 +74,29 @@ def entropy(s):
     return -sum(c / n * math.log(c / n, 2) for c in counts.values())
 
 
+def _is_wordy(s):
+    """True for kebab or snake runs of plain words and numbers: 0003-use-postgres-for-storage."""
+    parts = [p for p in re.split(r"[-_]+", s) if p]
+    return len(parts) >= 2 and all(_PLAIN_WORD.match(p) for p in parts)
+
+
 def _looks_entropic(s):
-    return (any(c.isalpha() for c in s) and any(c.isdigit() for c in s)
-            and entropy(s) >= 3.5)
+    return (len(s) >= 24 and any(c.isalpha() for c in s) and any(c.isdigit() for c in s)
+            and not _is_wordy(s) and entropy(s) >= 3.5)
+
+
+def _entropic_run(run, before):
+    """Return the run with high-entropy parts replaced, and whether any were."""
+    if "/" in run:
+        segments = run.split("/")
+        path_shape = (run.startswith("/") or before in (".", "~")
+                      or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg))
+        if path_shape:
+            out = [SECRET if _looks_entropic(seg) else seg for seg in segments]
+            return "/".join(out), out != segments
+    if _looks_entropic(run):
+        return SECRET, True
+    return run, False
 
 
 def _is_env_file(name):
@@ -136,28 +172,32 @@ def _scrub_once(text, env_values, use_entropy, hits):
             hits.add(kind)
 
     def assign(m):
-        name, value = m.group(2), m.group(3)
+        name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         if not _SECRET_NAME.search(name) or len(bare) < 4 or bare.startswith(SECRET):
             return m.group(0)
+        if ":" in m.group(1) and bare.split()[0].lower() in _NOT_A_VALUE:
+            return m.group(0)
         hits.add("secret assignment")
-        return m.group(1) + SECRET
+        quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
+        return m.group(1) + quote + SECRET + quote
     text = _ASSIGN.sub(assign, text)
 
     def prose(m):
-        value = m.group(3)
-        if value.startswith(SECRET) or value.startswith("["):
+        value = m.group(6)
+        if value.startswith(SECRET) or value.startswith("[") or value.lower() in _NOT_A_VALUE:
             return m.group(0)
         hits.add("secret in prose")
-        return m.group(1) + m.group(2) + SECRET
+        return m.group(0)[:m.start(6) - m.start(0)] + SECRET
     text = _PROSE.sub(prose, text)
 
     if use_entropy:
         def ent(m):
-            if _looks_entropic(m.group(0)):
+            before = text[m.start() - 1] if m.start() else ""
+            out, found = _entropic_run(m.group(0), before)
+            if found:
                 hits.add("high-entropy string")
-                return SECRET
-            return m.group(0)
+            return out
         text = _ENTROPIC.sub(ent, text)
     return text
 

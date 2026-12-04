@@ -131,3 +131,20 @@ class ProjectCase(unittest.TestCase):
                 self.assertNotIn(needle, out.stderr, "found on stderr")
             else:
                 self.assertNotIn(needle, out)
+
+
+def phrasing_cases():
+    """Review finding 1: secret phrasings, as (name, text, needle). Built at runtime."""
+    v = "Plum" + "Tree" + "42x"
+    aws = "wJa" + "lrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+    return [
+        ("prose with words between", "the password for staging is " + v, v),
+        ("pass is", "the db pass is " + v, v),
+        ("pw=", "use pw=" + v + " there", v),
+        ("passphrase is", "the passphrase is " + v, v),
+        ("assignment with spaces", "aws_secret_access_key = " + v, v),
+        ("assignment with colon", "API_TOKEN : " + v, v),
+        ("json", '{"api_key": "' + v + '"}', v),
+        ("yaml", "api_key: " + v, v),
+        ("aws secret key", "aws key " + aws + " here", aws[:13]),
+    ]
