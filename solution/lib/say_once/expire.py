@@ -1,0 +1,746 @@
+"""Job 2: know when a rule stops applying.
+
+`applies(rule, ctx)` answers whether a rule's `until` condition still holds; S2 and S3 call it on
+tool calls, so it only reads (git checks cached on `ctx`, no search, no write).
+
+Hooks:
+- SessionStart: end rules whose condition is met (arming or disarming branch conditions on the
+  way), ask once about conditions only the person can confirm, mark rules whose anchor path is
+  gone as stale (or active again when it is back), and flag paths in the project's CLAUDE.md that
+  no longer exist. Never edits CLAUDE.md.
+- UserPromptSubmit: the same ending check, only when git HEAD or the default branch moved; and a
+  one-line nudge when the prompt says a rule's condition happened.
+
+Fails open: any error means "applies", or no answer. Every outgoing line passes the scrubber.
+The session state holds rule ids and salted hashes only.
+"""
+
+import datetime
+import hashlib
+import os
+import re
+import subprocess
+import time
+
+from say_once import secrets
+from say_once import state
+from say_once import store as store_mod
+
+GIT_TIMEOUT = 3.0
+GIT_BUDGET = 2.0
+TEXT_ASK_MAX = 3
+CLAUDE_MD_MAX = 5
+INDEX_MAX_GIT = 50000
+WALK_MAX = 2000
+WALK_DEPTH = 6
+DELETED_LOOKBACK = 300
+SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
+             "__pycache__", ".next"}
+COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
+
+BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
+SHA = re.compile(r"^[0-9a-f]{40}$")
+COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|no longer)\b", re.I)
+WORD = re.compile(r"[A-Za-z0-9]{4,}")
+STOP_WORDS = {"this", "that", "with", "from", "have", "been", "when", "will", "then", "there",
+              "until", "after", "before", "into", "what", "they", "them", "their", "merged",
+              "done", "finished", "shipped", "landed", "over", "longer", "branch", "is",
+              "were", "once", "about"}
+
+# CLAUDE.md path heuristic (critique finding 8).
+EXTENSIONS = (".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".json", ".toml", ".yaml",
+              ".yml", ".md", ".sh", ".go", ".rs", ".rb", ".java", ".kt", ".php", ".cs", ".html",
+              ".css", ".scss", ".sql", ".ini", ".cfg", ".lock")
+# Product names that end in a source extension and are not files.
+NOT_FILES = {"node.js", "next.js", "nuxt.js", "vue.js", "express.js", "react.js", "three.js",
+             "d3.js", "chart.js", "p5.js", "deno.js", "ember.js", "backbone.js", "angular.js"}
+_BACKTICK = re.compile(r"`([^`\n]+)`")
+_LINK = re.compile(r"\]\(([^)\s]+)\)")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_BAD_CHARS = re.compile(r"[*?{}<>$|\\\s]")
+_LINE_SUFFIX = re.compile(r":\d+(?::\d+)?$")
+
+
+# ---------------------------------------------------------------- per-call cache and git
+
+class _Cache(object):
+    def __init__(self):
+        self.spent = 0.0
+        self.git = {}
+        self.env = None
+        self.index = None
+        self.renames = None
+        self.tops = None
+
+
+def _cache(ctx, fresh=False):
+    c = getattr(ctx, "_expire_cache", None)
+    if fresh or c is None:
+        c = _Cache()
+        try:
+            ctx._expire_cache = c
+        except Exception:
+            pass
+    return c
+
+
+def _git_env(root):
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(root))
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(k, None)
+    return env
+
+
+def _git_run(ctx, args, input_text=None):
+    """Run git in ctx.root: (returncode, stdout) or None on timeout, missing git or budget out."""
+    c = _cache(ctx)
+    remaining = GIT_BUDGET - c.spent
+    if remaining <= 0.05:
+        return None
+    start = time.monotonic()
+    try:
+        out = subprocess.run(
+            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
+            stdin=subprocess.DEVNULL if input_text is None else None,
+            input=None if input_text is None else input_text.encode("utf-8", "surrogateescape"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=min(GIT_TIMEOUT, remaining), check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    finally:
+        c.spent += time.monotonic() - start
+    return out.returncode, out.stdout.decode("utf-8", "replace")
+
+
+def _git(ctx, *args):
+    """Cached git call: (returncode, stdout), or None."""
+    c = _cache(ctx)
+    if args not in c.git:
+        c.git[args] = _git_run(ctx, args)
+    return c.git[args]
+
+
+def _refs(ctx):
+    """{refname: sha} for local branches and origin's, plus origin/HEAD's target; None without git."""
+    r = _git(ctx, "for-each-ref", "--format=%(objectname) %(refname) %(symref)",
+             "refs/heads", "refs/remotes/origin")
+    if r is None or r[0] != 0:
+        return None
+    refs, symref = {}, None
+    for line in r[1].splitlines():
+        bits = line.split(" ")
+        if len(bits) < 2:
+            continue
+        refs[bits[1]] = bits[0]
+        if bits[1] == "refs/remotes/origin/HEAD" and len(bits) > 2 and bits[2]:
+            symref = bits[2]
+    refs[None] = symref
+    return refs
+
+
+def default_branch(ctx):
+    """(name, [refs that hold it]) or (None, []): origin/HEAD, init.defaultBranch, main, master."""
+    refs = _refs(ctx)
+    if refs is None:
+        return None, []
+    names = []
+    sym = refs.get(None)
+    if sym and sym.startswith("refs/remotes/origin/"):
+        names.append(sym[len("refs/remotes/origin/"):])
+    r = _git(ctx, "config", "--get", "init.defaultBranch")
+    if r is not None and r[0] == 0 and r[1].strip():
+        names.append(r[1].strip())
+    names += ["main", "master"]
+    for name in names:
+        if not BRANCH_NAME.match(name) or name.startswith("-"):
+            continue
+        held = [ref for ref in ("refs/heads/" + name, "refs/remotes/origin/" + name)
+                if ref in refs]
+        if held:
+            return name, held
+    return None, []
+
+
+def _is_ancestor(ctx, sha, refs):
+    """True if `sha` is in any of `refs`; None when git could not say."""
+    if not sha or not SHA.match(sha):
+        return None
+    answer = False
+    for ref in refs:
+        r = _git(ctx, "merge-base", "--is-ancestor", sha, ref)
+        if r is None or r[0] not in (0, 1):
+            return None
+        if r[0] == 0:
+            answer = True
+            break
+    return answer
+
+
+def _default_then(ctx, refs, said_at):
+    """The default branch's tip as the rule was said (by commit date), per ref held."""
+    out = []
+    for ref in refs:
+        # First parent only: after a merge, the merged branch's own older commits are
+        # reachable from the default branch but were never its tip.
+        r = _git(ctx, "rev-list", "-1", "--first-parent", "--before=" + said_at, ref)
+        if r is not None and r[0] == 0 and SHA.match(r[1].strip()):
+            out.append(r[1].strip())
+    return out
+
+
+def _commit_exists(ctx, sha):
+    r = _git(ctx, "cat-file", "-e", sha + "^{commit}")
+    return r is not None and r[0] == 0
+
+
+# ---------------------------------------------------------------- conditions
+
+def _usable_name(name):
+    return (isinstance(name, str) and bool(BRANCH_NAME.match(name)) and not name.startswith("-")
+            and secrets.SECRET not in name and ".." not in name)
+
+
+def _branch(rule, ctx):
+    """(met, reason, new_tip): new_tip is the tip to store, or the stored one when unchanged.
+
+    Armed means the branch had commits of its own: its tip was not in the default branch as it
+    stood when the rule was said. Only an armed tip that is now in the default branch, or an
+    armed branch that is gone everywhere, meets the condition.
+    """
+    cond = rule["until"]["branch"]
+    name, stored = cond.get("name"), cond.get("tip")
+    if not _usable_name(name):
+        return False, "", stored
+    refs = _refs(ctx)
+    if refs is None:
+        return False, "", stored
+    default_name, default_refs = default_branch(ctx)
+    if not default_refs:
+        return False, "", stored
+    then = _default_then(ctx, default_refs, rule["said_at"])
+    tip = stored
+    if tip and then and _is_ancestor(ctx, tip, then):
+        tip = None  # recorded on a branch with no commits of its own: not evidence (disarm)
+    current = refs.get("refs/heads/" + name) or refs.get("refs/remotes/origin/" + name)
+    candidate = tip or current
+    if not candidate:
+        return False, "", tip
+    if then:
+        fresh = _is_ancestor(ctx, candidate, then)
+        if fresh is None:
+            return False, "", stored
+        if fresh:
+            return False, "", tip
+    merged = _is_ancestor(ctx, candidate, default_refs)
+    if merged is None:
+        return False, "", stored
+    if merged:
+        return True, "branch %s was merged into %s" % (name, default_name), candidate
+    if not tip:
+        return False, "", candidate  # arm: the branch has commits of its own now
+    gone = ("refs/heads/" + name not in refs and "refs/remotes/origin/" + name not in refs)
+    if gone and _commit_exists(ctx, tip):
+        return True, "branch %s no longer exists" % name, tip
+    return False, "", tip
+
+
+def _rel_exists(root, path):
+    if not isinstance(path, str) or not path:
+        return False
+    return os.path.lexists(os.path.join(root, path))
+
+
+def _evaluate(rule, ctx):
+    """(met, reason, changes) for a rule's until condition; changes is a dict for store.update."""
+    until = rule.get("until") or {}
+    if "date" in until:
+        day = datetime.date.fromisoformat(until["date"])
+        now = ctx.now or datetime.datetime.now(datetime.timezone.utc)
+        today = now.astimezone(datetime.timezone.utc).date()
+        if today > day:
+            return True, "date %s passed" % until["date"], {}
+        return False, "", {}
+    if "path_exists" in until:
+        if _rel_exists(ctx.root, until["path_exists"]):
+            return True, "%s now exists" % until["path_exists"], {}
+        return False, "", {}
+    if "path_absent" in until:
+        if not _rel_exists(ctx.root, until["path_absent"]):
+            return True, "%s is gone" % until["path_absent"], {}
+        return False, "", {}
+    if "branch" in until:
+        met, reason, tip = _branch(rule, ctx)
+        changes = {}
+        if tip != until["branch"].get("tip"):
+            changes = {"until": {"branch": {"name": until["branch"]["name"], "tip": tip}}}
+        return met, reason, changes
+    return False, "", {}
+
+
+def applies(rule, ctx):
+    """False when the rule's until condition is met now; any doubt or error means True."""
+    try:
+        met, _, _ = _evaluate(rule, ctx)
+        return not met
+    except Exception:
+        return True
+
+
+def _text_like(rule):
+    until = rule.get("until") or {}
+    if "text" in until:
+        return until["text"]
+    if "branch" in until:
+        b = until["branch"]
+        if not _usable_name(b.get("name")) and not b.get("tip"):
+            return "branch %s is merged" % b.get("name", "")
+    return None
+
+
+def _condition(rule):
+    until = rule.get("until") or {}
+    if "date" in until:
+        return until["date"]
+    if "path_exists" in until:
+        return "`%s` exists" % until["path_exists"]
+    if "path_absent" in until:
+        return "`%s` is gone" % until["path_absent"]
+    if "branch" in until:
+        return "branch %s is merged" % until["branch"].get("name", "")
+    return until.get("text", "")
+
+
+# ---------------------------------------------------------------- helpers
+
+def _env(ctx):
+    c = _cache(ctx)
+    if c.env is None:
+        c.env = secrets.load_env_values(ctx.root)
+    return c.env
+
+
+def _store(ctx):
+    return store_mod.Store(ctx.root, now=ctx.now, env_values=_env(ctx))
+
+
+def _salted(ctx, *parts):
+    text = "\0".join((ctx.session_id or "unknown",) + parts)
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:32]
+
+
+def _once(ctx, key, item):
+    """True the first time `item` is seen under `key` this session (always true without state)."""
+    try:
+        if state.has_item(ctx, key, item):
+            return False
+        state.add_item(ctx, key, item)
+    except ValueError:
+        pass
+    return True
+
+
+def _scrub(ctx, lines):
+    out = []
+    for line in lines:
+        clean, _ = secrets.scrub(line, _env(ctx), use_entropy=True)
+        out.append(clean)
+    return out
+
+
+def _answer(ctx, lines):
+    lines = [ln for ln in _scrub(ctx, lines) if ln]
+    return {"context": "\n".join(lines)} if lines else None
+
+
+def _head_hash(ctx):
+    name, refs = default_branch(ctx)
+    args = ("rev-parse", "HEAD") + ((refs[0],) if refs else ())
+    r = _git(ctx, *args)
+    if r is None or r[0] != 0:
+        return None
+    return _salted(ctx, "head", r[1].strip())
+
+
+# ---------------------------------------------------------------- ending rules
+
+def _end_rules(ctx, store):
+    """Expire every active rule whose condition is met; return (lines, ids ended)."""
+    lines, ended = [], set()
+    for rule in store.list("active"):
+        until = rule.get("until") or {}
+        if not until or "text" in until:
+            continue
+        try:
+            met, reason, changes = _evaluate(rule, ctx)
+        except Exception:
+            continue
+        if met:
+            in_block = store_mod.in_block_on_disk(ctx.root, rule)
+            rec = store.update(rule["id"], dict(changes, status="expired", status_reason=reason))
+            ended.add(rule["id"])
+            if in_block:
+                lines.append("say-once: rule ended: %s (%s); it is still listed in CLAUDE.md."
+                             % (rec["text"], rec["status_reason"]))
+            else:
+                lines.append("say-once: rule ended: %s (%s)." % (rec["text"],
+                                                                 rec["status_reason"]))
+        elif changes:
+            store.update(rule["id"], changes)
+    return lines, ended
+
+
+def _ask_text(ctx, rules):
+    lines, more = [], 0
+    for rule in rules:
+        cond = _text_like(rule)
+        if cond is None or state.has_item(ctx, "asked", rule["id"]):
+            continue
+        if len(lines) >= TEXT_ASK_MAX:
+            more += 1
+            continue
+        _once(ctx, "asked", rule["id"])
+        lines.append('say-once: rule %s holds until "%s". If the person says that has happened, '
+                     'retire it with `say-once forget %s --why "<what happened>"`.'
+                     % (rule["id"], cond, rule["id"]))
+    if more:
+        lines.append("say-once: and %d more rule(s) that hold until something the person must "
+                     "confirm: `say-once list`." % more)
+    return lines
+
+
+# ---------------------------------------------------------------- paths: index and renames
+
+def _index(ctx):
+    """Relative file paths of the project: git ls-files, else a sorted capped walk."""
+    c = _cache(ctx)
+    if c.index is not None:
+        return c.index
+    r = _git(ctx, "ls-files", "-co", "--exclude-standard")
+    if r is not None and r[0] == 0:
+        c.index = r[1].splitlines()[:INDEX_MAX_GIT]
+        return c.index
+    out = []
+    base = ctx.root.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, filenames in os.walk(ctx.root):
+        depth = dirpath.rstrip(os.sep).count(os.sep) - base
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and depth < WALK_DEPTH)
+        for name in sorted(filenames):
+            out.append(os.path.relpath(os.path.join(dirpath, name), ctx.root))
+            if len(out) >= WALK_MAX:
+                c.index = out
+                return out
+    c.index = out
+    return out
+
+
+def _renames(ctx):
+    """{old path: set(new paths)} from recent history and the index."""
+    c = _cache(ctx)
+    if c.renames is not None:
+        return c.renames
+    found = {}
+    _, refs = default_branch(ctx)
+    base = None
+    if refs:
+        r = _git(ctx, "rev-list", "-n", "21", refs[0])
+        if r is not None and r[0] == 0 and r[1].split():
+            base = r[1].split()[-1]
+    if base:
+        r = _git(ctx, "diff", "--name-status", "-M", base, "HEAD")
+        if r is not None and r[0] == 0:
+            for line in r[1].splitlines():
+                bits = line.split("\t")
+                if len(bits) == 3 and bits[0].startswith("R"):
+                    found.setdefault(bits[1], set()).add(bits[2])
+    r = _git(ctx, "status", "--porcelain")
+    if r is not None and r[0] == 0:
+        for line in r[1].splitlines():
+            if line[:1] == "R" and " -> " in line[3:]:
+                old, new = line[3:].split(" -> ", 1)
+                if not old.startswith('"') and not new.startswith('"'):
+                    found.setdefault(old, set()).add(new)
+    c.renames = found
+    return found
+
+
+def _likely_new_place(ctx, path):
+    """The one place a missing path most likely moved to, or None."""
+    news = {p for p in _renames(ctx).get(path, ()) if _rel_exists(ctx.root, p)}
+    if len(news) == 1:
+        return next(iter(news))
+    if news:
+        return None
+    name = os.path.basename(path.rstrip("/"))
+    if not name:
+        return None
+    same = [p for p in _index(ctx) if os.path.basename(p) == name and p != path]
+    return same[0] if len(same) == 1 else None
+
+
+def _ignored(ctx, paths):
+    """The subset of `paths` git ignores (empty without git)."""
+    if not paths:
+        return set()
+    r = _git_run(ctx, ["check-ignore", "--stdin"], input_text="\n".join(paths) + "\n")
+    if r is None or r[0] not in (0, 1):
+        return set()
+    return set(r[1].splitlines())
+
+
+def _in_default(ctx, path):
+    """True/False whether the default branch's tree holds `path`; None without git."""
+    _, refs = default_branch(ctx)
+    if not refs:
+        return None
+    for ref in refs:
+        r = _git(ctx, "cat-file", "-e", "%s:%s" % (ref, path))
+        if r is None:
+            return None
+        if r[0] == 0:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- stale anchors
+
+def _anchors(ctx, store, ended):
+    lines = []
+    for rule in store.list("stale"):
+        anchors = rule.get("anchors") or []
+        if anchors and rule["status_reason"].endswith("no longer exists") and \
+                all(_rel_exists(ctx.root, a) for a in anchors):
+            store.update(rule["id"], {"status": "active", "status_reason": ""})
+            lines.append("say-once: rule %s is active again: the paths it talks about exist "
+                         "again." % rule["id"])
+    for rule in store.list("active"):
+        if rule["id"] in ended:
+            continue
+        missing = [a for a in rule.get("anchors") or []
+                   if not any(ch in a for ch in "*?[") and not _rel_exists(ctx.root, a)]
+        if not missing:
+            continue
+        path = missing[0]
+        if not _once(ctx, "asked", _salted(ctx, "anchor", rule["id"], path)):
+            continue
+        in_default = _in_default(ctx, path)
+        if in_default is False and path not in _ignored(ctx, [path]):
+            store.update(rule["id"], {"status": "stale",
+                                      "status_reason": "%s no longer exists" % path})
+        line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
+                "whether to update or retire it (`say-once forget %s`, then `say-once add` with "
+                "the new path)." % (rule["id"], path, rule["id"]))
+        found = _likely_new_place(ctx, path)
+        if found:
+            line += " It may now be `%s`." % found
+        lines.append(line)
+    return lines
+
+
+# ---------------------------------------------------------------- CLAUDE.md paths
+
+def _clean_token(raw):
+    tok = raw.strip()
+    while tok and tok[0] in "([<\"'":
+        if tok[0] == "<" and tok.endswith(">"):
+            return None  # <placeholder>
+        tok = tok[1:]
+    while tok and tok[-1] in ")]>\"'.,;:!?":
+        tok = tok[:-1]
+    tok = _LINE_SUFFIX.sub("", tok)
+    if "#" in tok:
+        tok = tok.split("#", 1)[0]
+    return tok or None
+
+
+def _root_real(ctx):
+    return os.path.realpath(ctx.root)
+
+
+def _deleted_tops(ctx):
+    """First path segments that existed in recent history (deleted files' top folders)."""
+    c = _cache(ctx)
+    if c.tops is not None:
+        return c.tops
+    tops = set()
+    r = _git(ctx, "log", "--no-renames", "--diff-filter=D", "--name-only", "--format=",
+             "-n", str(DELETED_LOOKBACK))
+    if r is not None and r[0] == 0:
+        for line in r[1].splitlines():
+            if line.strip():
+                tops.add(line.strip().split("/", 1)[0])
+    c.tops = tops
+    return tops
+
+
+def path_token(ctx, raw, quoted):
+    """The project-relative path a CLAUDE.md token names, or None when it is not a path.
+
+    `quoted` is True for a backticked span or a link target, False for a bare word.
+    """
+    if "://" in raw or "..." in raw:
+        return None
+    tok = _clean_token(raw)
+    if not tok or _BAD_CHARS.search(tok) or "..." in tok or ":" in tok:
+        return None
+    if tok.startswith("@") or tok.startswith("~"):
+        return None
+    if tok.startswith("/"):
+        real = os.path.realpath(tok)
+        root = _root_real(ctx)
+        if not real.startswith(root + os.sep):
+            return None
+        tok = os.path.relpath(real, root)
+    while tok.startswith("./"):
+        tok = tok[2:]
+    if not tok or tok.startswith("../") or tok == "..":
+        return None
+    if "/" in tok:
+        first = tok.split("/", 1)[0]
+        if not first:
+            return None
+        if not os.path.isdir(os.path.join(ctx.root, first)) and \
+                first not in _deleted_tops(ctx):
+            return None
+        return tok
+    if not quoted:
+        return None
+    low = tok.lower()
+    if low in NOT_FILES or not low.endswith(EXTENSIONS) or low.startswith("."):
+        return None
+    return tok
+
+
+def _md_candidates(text):
+    """(line number, token, quoted) for every path-like candidate outside the say-once block."""
+    out = []
+    in_block = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if store_mod.BLOCK_START in line:
+            in_block = True
+        if in_block:
+            if store_mod.BLOCK_END in line:
+                in_block = False
+            continue
+        if _FENCE.match(line):
+            continue
+        rest = line
+        for m in _BACKTICK.finditer(line):
+            out.append((n, m.group(1), True))
+        rest = _BACKTICK.sub(" ", rest)
+        for m in _LINK.finditer(rest):
+            out.append((n, m.group(1), True))
+        rest = _LINK.sub(" ", rest)
+        for word in rest.split():
+            if "/" in word:
+                out.append((n, word, False))
+    return out
+
+
+def _missing(ctx, tok):
+    if "/" in tok:
+        return not _rel_exists(ctx.root, tok.rstrip("/") or tok)
+    if _rel_exists(ctx.root, tok):
+        return False
+    return not any(os.path.basename(p) == tok for p in _index(ctx))
+
+
+def _claude_md(ctx):
+    try:
+        with open(os.path.join(ctx.root, "CLAUDE.md"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return []
+    found, seen = [], set()
+    for n, raw, quoted in _md_candidates(text):
+        tok = path_token(ctx, raw, quoted)
+        if tok is None or tok in seen:
+            continue
+        seen.add(tok)
+        if _missing(ctx, tok):
+            found.append((n, tok))
+    if not found:
+        return []
+    ignored = _ignored(ctx, [t for _, t in found])
+    found = [(n, t) for n, t in found if t not in ignored and t.rstrip("/") not in ignored]
+    lines, more = [], 0
+    for n, tok in found:
+        key = _salted(ctx, "md", tok)
+        if state.has_item(ctx, "stale_md", key):
+            continue
+        if len(lines) >= CLAUDE_MD_MAX:
+            more += 1
+            continue
+        _once(ctx, "stale_md", key)
+        hint = _likely_new_place(ctx, tok)
+        lines.append("say-once: CLAUDE.md line %d names `%s`, which no longer exists%s. Propose "
+                     "an edit to the person." % (n, tok, "; it may now be `%s`" % hint
+                                                 if hint else ""))
+    if more:
+        lines.append("say-once: and %d more path(s) in CLAUDE.md that no longer exist." % more)
+    return lines
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_SessionStart(payload, ctx):
+    try:
+        _cache(ctx, fresh=True)
+        if payload.get("source") == "compact":
+            for key in COMPACT_RESETS:
+                state.reset(ctx, key)
+        store = _store(ctx)
+        lines, ended = [], set()
+        if os.path.isdir(store.dir):
+            ended_lines, ended = _end_rules(ctx, store)
+            lines += ended_lines
+            lines += _ask_text(ctx, store.list("active"))
+            lines += _anchors(ctx, store, ended)
+        lines += _claude_md(ctx)
+        digest = _head_hash(ctx)
+        if digest:
+            state.set(ctx, "head", digest)
+        return _answer(ctx, lines)
+    except Exception:
+        return None
+
+
+def _nudges(ctx, store, prompt):
+    if not isinstance(prompt, str) or not COMPLETION.search(prompt):
+        return []
+    said = {w.lower() for w in WORD.findall(prompt)}
+    lines = []
+    for rule in store.list("active"):
+        until = rule.get("until") or {}
+        if not until or "date" in until:
+            continue
+        value = until.get("text") or until.get("path_exists") or until.get("path_absent") or \
+            (until.get("branch") or {}).get("name") or ""
+        words = {w.lower() for w in WORD.findall(value)} - STOP_WORDS
+        if not words & said:
+            continue
+        if not _once(ctx, "nudged", rule["id"]):
+            continue
+        lines.append("say-once: if %s no longer applies (it held until %s), retire it with "
+                     "`say-once forget %s`." % (rule["text"], _condition(rule), rule["id"]))
+    return lines
+
+
+def on_UserPromptSubmit(payload, ctx):
+    try:
+        _cache(ctx, fresh=True)
+        store = _store(ctx)
+        if not os.path.isdir(store.dir):
+            return None
+        lines = []
+        digest = _head_hash(ctx)
+        if digest and state.get(ctx, "head") != digest:
+            state.set(ctx, "head", digest)
+            ended_lines, _ = _end_rules(ctx, store)
+            lines += ended_lines
+        lines += _nudges(ctx, store, payload.get("prompt"))
+        return _answer(ctx, lines)
+    except Exception:
+        return None

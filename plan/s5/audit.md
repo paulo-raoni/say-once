@@ -1,0 +1,149 @@
+# S5 audit: know when a rule stops applying
+
+Executor's report for `feat/s5-expire`. These are claims; the diff is the evidence.
+
+## Visible result
+
+The end-to-end run (gate 6) was run once and **failed at session 1**, for a reason outside this
+slice (see "Blocked"). The same scenario was then driven through the hooks directly, with no model
+(`say-once add --until-branch redesign` stands in for Claude's save), on a sample from
+`scripts/make-sample`:
+
+- After a commit on `redesign`, the rule, then `git merge --no-ff redesign` on the default branch
+  one second later, SessionStart said: "say-once: rule ended: Leave web/index.html alone until the
+  redesign branch is merged (branch redesign was merged into main)." The rule file reads
+  `"status": "expired"`, `"status_reason": "branch redesign was merged into main"`.
+- After `git mv api/app.py api/main.py` and a commit: "say-once: CLAUDE.md line 3 names
+  `api/app.py`, which no longer exists; it may now be `api/main.py`. Propose an edit to the
+  person."
+
+What the owner should try (level 3), with `./try-plugin ~/say-once-sample`:
+1. `scripts/make-sample ~/say-once-sample`, `cd` there, `git checkout -b redesign`, edit
+   `web/index.html` and commit it.
+2. In Claude: "Leave web/index.html alone until the redesign branch is merged, because the
+   redesign rewrites it." Check `.say-once/rules/*.json` holds `until.branch` (haiku chose
+   `until.text` in the e2e; see Blocked).
+3. Exit; wait a second; `git checkout <starting branch> && git merge --no-ff redesign`; start again
+   and ask "what rules are in force?": Claude should say the rule ended.
+4. `git mv api/app.py api/main.py`, commit, start again: Claude flags CLAUDE.md line 3.
+
+## What was built
+
+`solution/lib/say_once/expire.py`: `applies(rule, ctx)`, `on_SessionStart`, `on_UserPromptSubmit`;
+all of sections 1 to 6 and revision 2 items 1 to 15. Nothing was cut (item 16).
+`tests/test_expire.py` (31 tests), `tests/e2e/test_s5_expire.py` (one scenario, targeted cleanup
+per the in-flight correction).
+
+## Gates
+
+1. Level 1: 166 tests OK, whole suite 8.3 s (7.9 s on the base without `expire.py`, so S5 adds
+   about 0.4 s). Under `SAY_ONCE_TEST_NO_GIT=1`: OK, 12 skipped.
+2. Python 3.9: `tests/run-py39` OK (166 tests, 14 skipped: no git in the image).
+   `ast.parse(feature_version=(3, 9))` OK on the three new Python files.
+3. `claude plugin validate solution`: passed with warnings (the same warnings as the base).
+4. `./check`: only the README fails. 5. The secret search over the diff: 0 hits.
+6. e2e: run once, failed at session 1 (see Blocked). Cleanup verified: no `~/say-once-e2e-s5-*`
+   folder, no transcript folder for it, and its data subfolder removed.
+
+## Mutation proof (executor)
+
+Prediction written first: neutering the outgoing scrub in `expire._scrub` (`clean = line`) fails
+`Attacks.test_secret_next_to_missing_path` only; `test_planted_rule_secret_not_echoed_when_ended`
+stays green because the ended line quotes the record `store.update` returned, which is scrubbed.
+Then also quoting the unscrubbed `rule["text"]` instead fails both. Both outcomes matched. Reverted
+from a scratch copy; the expire tests were green again after. The reviewer should mutate a
+different line (for example `--first-parent` in `_default_then`, or the `_in_default` check).
+
+A real bug was found the same way: the hook-level run did not end the rule, because
+`git rev-list --before=<said_at> <default>` walks into the merged branch's own older commits after
+a `--no-ff` merge. The unit tests had dated the branch commit equal to the first commit, which hid
+it; they now date it between the first commit and the rule (3 tests went red), and
+`--first-parent` made them green.
+
+## Disagreements between the task and reality, and how each was decided
+
+1. **Revision 2 item 1, the disarm rule, read literally defeats its own goal.** "If the stored tip
+   is already an ancestor of the default branch while the branch still exists with that same tip,
+   disarm" is exactly the state after `git merge --no-ff redesign` when the branch is kept: every
+   real merge would disarm instead of ending the rule. Decided: a tip is not evidence when it was
+   already in the default branch *as it stood when the rule was said* (the default's first-parent
+   tip at `said_at`, by commit date: critique finding 1a). Such a tip is set to `null` through
+   `store.update` (disarm). A tip not in that old default is armed (stored); it ends the rule when
+   it is in the default branch now.
+2. **A disarmed rule can still end.** When no armed tip is stored, the branch's current tip is
+   used. If it has commits that were not in the default branch at `said_at` and are in it now, the
+   rule ends. This covers "commit, then merge, between two sessions", which the arm step alone
+   misses.
+3. **`applies()` never writes.** S2 and S3 call it on tool calls; arming and disarming happen only
+   in expire's own hooks.
+4. **"Cache per call of a handler".** Expire's handlers start a fresh cache on `ctx`. For S2 and
+   S3's calls, the cache lives on their `ctx`, which is one per hook process.
+5. **"Existed there in git" (critique finding 8).** Per-segment `git log -- <segment>` could walk
+   the whole history once per prose word with a slash. Used instead: one call listing deleted files
+   in the last 300 commits; their top folders count as "existed".
+6. **Slash tokens in backticks** also need their first segment to exist or to have existed, the
+   same as bare words, so `` `owner/repo` `` is not flagged. Added a short list of product names
+   that end in `.js` (`Node.js`, `Next.js`, ...): backticked, they would otherwise be flagged.
+7. **Renames.** `<default>~20` fails on histories shorter than 21 commits (the sample has 1 to 4),
+   so the base is the oldest of the last 21 commits. A plain `mv` without `git add` is no rename to
+   git, so only the same-name search can find it.
+8. **First prompt with no stored `head`** (state lost): stores it and checks (critique finding 5).
+9. **State.** `asked` and `nudged` hold rule ids; anchors in `asked` and paths in `stale_md` are
+   sha256 hashes salted with the session id; `head` is a salted hash.
+10. **Base text superseded and not built:** section 1's no-tip rule, section 2's "Run `say-once
+    block` and apply it with Edit" (item 10's wording is used), and "tip ... else empty" (it is
+    `null`).
+11. **Wording I chose:** the line when a stale rule's paths are back ("rule <id> is active again:
+    the paths it talks about exist again."), and the "and N more" lines.
+
+## Blocked
+
+- **The e2e's session 1 depends on S1's skill.** Haiku saved the rule with `--until-text "the
+  redesign branch is merged"`, not `--until-branch redesign`. Its answer: "Saved. I won't touch
+  `web/index.html` until the redesign branch is merged ... The rule is recorded as
+  `r20261204-62a607` and scoped to that path". Sessions 2 and 3 were not reached. Which option
+  Claude picks comes from `solution/skills/.../SKILL.md` (S1's file, outside this boundary). A
+  line there ("a condition naming a branch uses `--until-branch`") would likely fix it. The e2e
+  was not re-run after the `--first-parent` fix, because gate 6 allows one run. Re-running it is
+  the coordinator's call.
+
+## Seemed needed, not built
+
+- A `text` condition that names an existing branch plus "merged" (the shape haiku chose) could be
+  evaluated as a branch condition. Today such a rule gets the once-per-session question at
+  SessionStart and the chat nudge when the person says it happened (both tested), but it never ends
+  by itself.
+
+## Known limits
+
+- Windows (S1 uses `fcntl`).
+- Squash merges: ancestry never holds. The rule ends only when the branch is gone everywhere, or by
+  `forget`.
+- Shallow clones: ancestry is unknown, so the rule applies.
+- A merge made in the same second the rule was said is not detected. The `said_at` lookup is
+  inclusive, which errs towards "applies"; the opposite choice would end rules on fresh branches.
+- Commit dates decide "the default branch when the rule was said", so a wrong clock can mislead it.
+
+## Incident: shared stash
+
+To time the suite without my change, I ran `git stash -u` / `git stash pop` in this worktree. All
+worktrees share one stash. The S2 lane stashed at the same moment, so my pop took S2's
+`scope.py`/`test_scope.py`, and S2's pop took my `expire.py`. Both lanes moved the files back at
+once, with no loss. Afterwards I checked that `expire.py` was my version (its last edit present,
+the suite green). `tests/test_expire.py` was written after the incident. The coordinator has since
+added "no `git stash`" to the task. I did not use it again.
+
+## Verified, and not verified
+
+- Verified: the gates above, the mutation, and the hook-level scenario (merge ends the rule; the
+  rename is flagged with its new place).
+- Not verified: the full e2e through Claude (blocked, above), and the owner's look (level 3).
+
+## Housekeeping
+
+- `./check` (files staged): only the README fails, as expected; the plugin is valid, the secret
+  scan passes on 85 files, and `.worklog/` passes.
+- A secret search over the diff against main (the `./check` patterns, plus the sample's fake
+  `.env` values): 0 hits. The tests build fake tokens at runtime with `support.gh_token()`.
+- All the sample folders and data dirs my runs created were removed, and so was a `__pycache__`
+  that one of my debug runs wrote. I started no long-running process.
