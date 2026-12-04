@@ -637,6 +637,10 @@ class Store(object):
         would then have no id or said_at is replaced by a retired placeholder with the same id.
         """
         kinds, skipped, unknown = set(), [], 0
+        # A linked .say-once or rules folder is the watcher's to remove: never read or write
+        # through it.
+        if _is_link(os.path.join(self.root, ".say-once")) or _is_link(self.dir):
+            return [], [], 0
         for name in self.files():
             found, skip, extra, _ = self._rescan_file(name)
             kinds.update(found)
@@ -707,6 +711,19 @@ def _remove_entry(path):
     return 1
 
 
+def _temp_is_clean(path, st, root, env_values):
+    """A young temp file stays only if the scrubber finds nothing in it."""
+    if st.st_size > 64 * 1024:
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        env = env_values if env_values is not None else secrets.load_env_values(root)
+        return not secrets.scrub(text, env, use_entropy=True)[1]
+    except OSError:
+        return False
+
+
 def _fingerprint_path(data_dir):
     return os.path.join(data_dir, _FINGERPRINT) if data_dir else None
 
@@ -746,7 +763,7 @@ def _save_fingerprint(data_dir, rules):
 
 
 def _stamp_of(st):
-    return [st.st_size, st.st_mtime_ns, st.st_ino]
+    return [st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns]
 
 
 def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
@@ -780,6 +797,7 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
             res.failed.append(".say-once")
         return res
     if not os.path.isdir(top):
+        drop(top, ".say-once")   # a regular file named .say-once is not the store
         return res
     try:
         entries = sorted(os.listdir(top))
@@ -807,7 +825,8 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
         is_file = stat.S_ISREG(st.st_mode) and not _is_link(path)
         if is_file and name.endswith(".json") and ID_RE.match(name[:-5]):
             candidates.append((name, path, st))
-        elif is_file and TMP_RE.match(name) and now.timestamp() - st.st_mtime < TMP_GRACE:
+        elif (is_file and TMP_RE.match(name) and now.timestamp() - st.st_mtime < TMP_GRACE
+              and _temp_is_clean(path, st, root, env_values)):
             continue
         else:
             drop(path, rel)
@@ -823,9 +842,13 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
         if old.get(name) == stamp_now:
             new[name] = stamp_now
             continue
+        if st.st_size > WATCH_MAX_BYTES:
+            # No rule is this big; deleting it is the only way to keep the pass moving.
+            drop(path, ".say-once/rules/" + name)
+            continue
         seen += 1
         read += st.st_size
-        if seen > WATCH_MAX_ENTRIES or read > WATCH_MAX_BYTES:
+        if seen > 1 and (seen > WATCH_MAX_ENTRIES or read > WATCH_MAX_BYTES):
             res.capped = True
             break
         try:

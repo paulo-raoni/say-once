@@ -416,6 +416,96 @@ class Walker(Base):
         self.assertEqual(main.MODULES[-2:], ("tidy", "store"))
 
 
+class FixRound(Base):
+    """Landing review: the findings of the first review, each seen failing first."""
+
+    def leak(self, rule_id, why):
+        path = os.path.join(self.rules, rule_id + ".json")
+        with open(path) as f:
+            rec = json.load(f)
+        rec["why"] = why
+        with open(path, "w") as f:
+            json.dump(rec, f)
+        return path
+
+    def test_oversized_rule_is_deleted_and_later_files_still_checked(self):
+        token = support.gh_token()
+        big = self.put(os.path.join(self.rules, "r20261204-000000.json"),
+                       "x" * (store.WATCH_MAX_BYTES + 1))
+        rule = self.add_rule()
+        later = self.leak(rule["id"], "deploy with " + token)
+        self.assertGreater(os.path.basename(later), os.path.basename(big))
+        out = self.post()
+        self.assertFalse(os.path.exists(big))
+        self.assertNotIn(token, self.read(later))
+        self.assertNotIn("check limit", out["context"])
+        self.assertIn("removed or cleaned 2 files", out["context"])
+        self.assertIsNone(self.post())
+
+    def test_every_pass_reads_at_least_one_file(self):
+        for i in range(3):
+            self.put(os.path.join(self.rules, "r20261204-%06x.json" % i),
+                     "x" * (store.WATCH_MAX_BYTES - 10))
+        seen = []
+        real = store.Store._rescan_file
+        store.Store._rescan_file = lambda s_, n: (seen.append(n), real(s_, n))[1]
+        try:
+            res = store.watch(self.root, datetime.datetime.now(datetime.timezone.utc), self.data)
+            self.assertTrue(res.capped)
+            self.assertEqual(len(seen), 1)
+            store.watch(self.root, datetime.datetime.now(datetime.timezone.utc), self.data)
+            self.assertEqual(len(seen), 2)
+        finally:
+            store.Store._rescan_file = real
+
+    def test_same_size_edit_with_mtime_put_back_is_rescanned(self):
+        token = support.gh_token()
+        rule = self.add_rule(why="aaaa " + "b" * len(token))
+        self.post()
+        path = os.path.join(self.rules, rule["id"] + ".json")
+        before = os.stat(path)
+        text = self.read(path).replace("aaaa " + "b" * len(token), "aaaa " + token)
+        with open(path, "w") as f:
+            f.write(text)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(os.stat(path).st_size, before.st_size)
+        self.post()
+        self.assertNotIn(token, self.read(path))
+
+    def test_a_regular_file_named_say_once_is_removed(self):
+        self.put(self.top, fake_secret())
+        out = self.post()
+        self.assertFalse(os.path.lexists(self.top))
+        self.assertIn(".say-once", out["context"])
+
+    def test_rescan_never_reads_or_writes_through_a_linked_rules(self):
+        token = support.gh_token()
+        keep = self.put(os.path.join(self.outside, "r20261204-abcdef.json"),
+                        json.dumps({"id": "r20261204-abcdef", "said_at": "x", "why": token}))
+        before = self.read(keep)
+        os.makedirs(self.top)
+        os.symlink(self.outside, self.rules)
+        self.assertEqual(self.store().rescan(), ([], [], 0))
+        self.assertEqual(self.read(keep), before)
+
+    def test_rescan_never_goes_through_a_linked_store(self):
+        keep = self.put(os.path.join(self.outside, "rules", "r20261204-abcdef.json"),
+                        json.dumps({"id": "r20261204-abcdef", "said_at": "x",
+                                    "why": support.gh_token()}))
+        before = self.read(keep)
+        os.symlink(self.outside, self.top)
+        self.assertEqual(self.store().rescan(), ([], [], 0))
+        self.assertEqual(self.read(keep), before)
+
+    def test_young_temp_with_a_secret_goes_at_once(self):
+        bad = self.put(os.path.join(self.rules, ".tmp-aaa111.json"),
+                       '{"why": "deploy with %s"}' % support.gh_token())
+        good = self.put(os.path.join(self.rules, ".tmp-bbb222.json"), '{"why": "fine"}')
+        self.post()
+        self.assertFalse(os.path.exists(bad))
+        self.assertTrue(os.path.exists(good))
+
+
 class ThroughTheHook(support.ProjectCase):
     """The real hook process: the line reaches the model, the junk is gone."""
 
