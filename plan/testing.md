@@ -37,3 +37,12 @@ framework, no coverage targets, no test for something that cannot break.
 
 A look through `./try-plugin` on the sample project, in batches. The audit of each slice says what
 to try and what should happen.
+
+## Models for end-to-end runs (owner, 2026-12-04)
+
+- haiku: the quick smoke only.
+- Sonnet: every proving run.
+- Opus: the final pass of each scenario.
+
+The e2e files take the model from `SAY_ONCE_E2E_MODEL` (default `sonnet`); switching them is an S7
+fix lane. Every audit records which model each run used.

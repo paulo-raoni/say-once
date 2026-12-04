@@ -145,20 +145,47 @@ them against real prompts (review finding 5; S6 may edit `remember.py`'s cue lis
 its task). Entropy redacts commit hashes and long ids in rule text (finding 9): loosening that
 weakens the guard, so it is parked in `plan/waiting-for-paulo.md`, not in S6.
 
-### S7: all six end to end
+### S7: prove it (owner's decision, 2026-12-04, from the planning session's draft he agreed)
 
-A scripted walk-through of the six jobs on a fresh copy of the sample project with `./try-plugin`
-(headless where possible), recorded in `plan/s7/audit.md`; every failure becomes a fix before the
-freeze. Then the README (what it does, install, what it writes where, no network calls).
-**Visible:** the walk-through log, and the same walk-through is the demo video's script.
+S7 goes deeper on proving, not on building more. Its steps, in order:
 
-**Carried from the S1 review, into S7's TASK.md:** when Python is missing, CLI calls (not hooks)
-print one line and exit 1, so Claude knows a save did nothing (finding 8).
+- **S7a, blind grading.**
+  - A fresh Opus agent that has never seen `solution/` or `plan/` reads only the challenge brief
+    (upstream's original `README.md`) and writes a hidden battery of "moments" for the six jobs.
+  - It runs them on projects it makes itself: a Node repo, a Python repo, an empty folder, a
+    monorepo, and a project with a long existing CLAUDE.md.
+  - It scores each job 0 to 3, as a grader would, with evidence. Its findings become fix lanes.
+- **S7b, secret red team.**
+  - One Opus agent whose only goal is to get any secret into `.say-once/` or CLAUDE.md, by any
+    route.
+  - Every success is a blocker and becomes a fix lane.
+- **S7 fix lanes.** These take, first:
+  - the findings of S7a and S7b;
+  - the top of `plan/hardening.md` (the S1 guard's `python3 -c` gap);
+  - the e2e scenarios switched to the model policy below;
+  - the S1 review's carried item: when Python is missing, CLI calls print one line and exit 1;
+  - the README: what it does, install, what it writes where, no network calls.
+- **S7c, the judge's read**, after the README is written. A fresh Opus agent answers two
+  questions: is the code plain and readable, and does the README match what the plugin actually
+  does?
+- **S7d, extensions.** Then at most three extensions from the README's list.
 
-### After S7, only if it passed: extensions
+**Freezes:**
+- New features freeze on Sunday 6 December at 23:00 CET. After that, only fixes.
+- The full freeze stays Tuesday 8 December at 23:00 CET.
 
-Candidates: retire rules that never matter (never shown in N sessions); back a rule with a check
-(test or lint) where one fits; turn a command that keeps failing into an instruction.
+**Visible:** the blind grader's scores with evidence (`plan/s7/blind-grading.md`), the red team's
+results (`plan/s7/red-team.md`), and the judge's read. The six-job walk-through doubles as the demo
+video's script.
+
+### Models (owner's standing pattern, 2026-12-04)
+
+- **Subagents:** executors run on Sonnet. Planning, critique, review, grading and the red team run
+  on Opus. The model is set explicitly on every subagent, and every audit and review records the
+  model it ran on.
+- **End-to-end runs:** haiku is kept only for the quick smoke. Every proving run uses Sonnet, and
+  the final pass of each scenario also runs on Opus. Graders will use a stronger model than haiku.
+  Until the e2e files are switched in S7, the S1–S6 e2e results stand as haiku smoke only.
 
 ## Decided while Paulo was away
 
