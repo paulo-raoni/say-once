@@ -516,9 +516,18 @@ class ClaudeMdPaths(ExpireCase):
         for raw, quoted in cases:
             self.assertIsNone(self.token(raw, quoted), raw)
 
+    @needs_git
     def test_missing_path_flagged_once_others_not(self):
-        # blind-b: only a path that existed before is warned about; here a rule anchors them.
-        self.add("anchors", anchors=["api/app.py", "api/users.py", "api/legacy.py"])
+        # blind-b: only a path that existed before is warned about. The paths the CLAUDE.md
+        # below names inside the say-once block or a URL are in git history, so the block and
+        # token filters are what keep them out.
+        self.repo()
+        for rel in ("api/users.py", "api/legacy.py", "api/old.py"):
+            self.write(rel)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "files")
+        self.git("rm", "-q", "api/app.py", "api/users.py", "api/legacy.py", "api/old.py")
+        self.git("commit", "-q", "-m", "drop")
         self.write("CLAUDE.md", "\n".join([
             "# P",
             "The API lives in `api/app.py`; web in `web/index.html`.",  # line 2: app.py missing
@@ -586,14 +595,20 @@ class Attacks(ExpireCase):
                     out.append(f.read())
         return "\n".join(out)
 
+    @needs_git
     def test_secret_next_to_missing_path(self):
         token = gh_token()
-        self.write("api/main.py")
-        self.add("anchors", anchors=["api/app.py"])
+        self.repo()
+        self.write("api/%s.py" % token)  # existed once, so it reaches the warning path
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "token file")
+        self.git("rm", "-q", "api/app.py", "api/%s.py" % token)
+        self.git("commit", "-q", "-m", "drop both")
         self.write("CLAUDE.md", "Old handler `api/app.py` used token=%s and `api/%s.py`.\n"
                    % (token, token))
         text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
         self.assertIn("`api/app.py`", text)
+        self.assertIn("`api/[secret].py`", text)  # the path was warned about, scrubbed
         self.assertNotIn(token, text)
         self.assertTrue(os.path.isdir(self.data))
         self.assertNotIn(token, self.state_text())
