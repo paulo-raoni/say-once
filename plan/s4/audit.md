@@ -277,3 +277,108 @@ Gates after the fix:
   20 skipped.
 - `claude plugin validate solution`: passed with warnings. `./check`: only the README FAIL;
   "no secrets: 90 files looked at". Secret search over the added lines: zero hits.
+
+## Landing review 2
+
+Reviewer: a fresh context that wrote neither the slice, the first review nor the fix. Read against
+revision 3 of `plan/s4/TASK.md`, the diff `38427d9..HEAD` (`bb3df16`, `7442133`) and `## Fixes`.
+Probed through the real `bin/say-once hook PreToolUse` / `UserPromptSubmit` / `PostToolUse` path
+with real payloads, in temp projects, on the branch, on 38427d9 and on the tree merged with main.
+
+### Verdict: land
+
+Both findings are fixed for every form listed, nothing that worked at 38427d9 changed, and no
+secret got through. One test gap and the items below go to hardening.
+
+### Findings
+
+1. **Finding 1 fixed.** Denied with the block reason on a blocked `web/legacy/**`:
+   `say-once list > web/legacy/y`, `say-once list >> web/legacy/page.html`,
+   `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list > web/legacy/y`, and also `2>`, `&>`, `>|` and
+   `cd web/legacy && say-once list > y`. Passed: `say-once list > /tmp/x`,
+   `say-once list > web/other/y` and `say-once add … > /tmp/o`.
+2. **Finding 2 fixed.** Denied without the person: `say-once unblock <id>&`, `<id>>/dev/null`,
+   `echo <id> | xargs say-once unblock` and `I=<id>; say-once unblock $I`. Also denied: `<id>;`,
+   `<id>|cat`, `<id> 2>&1`, `<id>&>/dev/null`, `(say-once unblock <id>)`, `'<id>'&`, `"$I"`, a bare
+   `say-once unblock`, `forget <id>&`, `supersede $I`, `add --supersedes=$I` and an `add
+   --supersedes` with no value. Passed after the person's plain prompt naming the id ("please
+   unblock <id> now"): `say-once unblock <id>` and the same with `--why`. After the slash prompt:
+   the full-path form with `--why` before or after the id passes, and the real CLI unblock runs
+   (exit 0, rule `remind`, 0 strikes).
+3. **No regression.** The probe below gave byte-identical hook output at 38427d9, at HEAD and on
+   the merged tree. Normalising the rule id, it covers:
+   - the deny list: Write, Edit, `>`, `>>`, tee, `sed -i`, cp and mv destination, rm, touch,
+     truncate;
+   - context only: `git add` and `cp` out of the folder;
+   - pass: cat, ls, echo;
+   - the refusal text;
+   - say-once list, tidy, `tidy --dry-run 2>&1`, `list --json | head`, add without
+     `--supersedes` and strike, all while a rule is blocked;
+   - forget, supersede, `add --supersedes` and `I=x; forget $I` with nothing blocked;
+   - strikes: none in PreToolUse, one on PostToolUse, none for a second call in the same turn,
+     the second on PostToolUseFailure in the next turn makes a block, announced once and silent
+     on the third;
+   - the prefix block (`cd sub && npm publish`, `npm test`, `echo npm publish`);
+   - the person's slash lift, and that lift not carrying to the next turn.
+4. **Audit and diff agree.** Only `enforce.py` and `test_enforce.py` changed. The cut characters,
+   the `(verb, None)` rule and the "non-empty `unblock_ok`" condition match the code. The two
+   behaviour tests fail on 38427d9's `enforce.py`, as claimed: I ran HEAD's test file against it,
+   and exactly those two of `FixRound` failed. The gate numbers match mine.
+5. **Test gap (mutation survived; hardening, not rework).** No test pins the stripping of glued
+   punctuation (`args = [_shell_word(w) for w in args]`). Without it, the glued forms fall to the
+   no-id path, which also says "only the person can lift a block", and the test checks only that
+   phrase. What breaks without the strip: after the person names rule A, `say-once unblock <B>&`
+   and `say-once unblock <B>>/dev/null` lift rule B. A test should name a different armed id, or
+   check that the reason names the rule.
+
+### For hardening
+
+- **The no-id lift only checks that the person armed some id.** If the person named rule A this
+  turn, `I=<B>; say-once unblock $I` and `echo <B> | xargs say-once unblock` lift rule B. This is
+  what revision 3 asks for ("unless `unblock_ok` is non-empty"). A tighter form allows a no-id lift
+  only when exactly one id is armed and only that rule is blocked, or moves the check into the CLI
+  as a one-turn token.
+- **A lift whose first operand is an option is refused without the person.** This covers
+  `unblock --why x <id>`, which the executor named, and `forget --why x <id>` while another rule is
+  blocked. After the person's prompt it passes. Conservative, and the slash commands put the id
+  first.
+- **Carried from the first review, not re-probed:**
+  - disguised lifts no text check can catch: the binary name in a variable, python subprocess,
+    `base64 | sh`, `"$(cat file)"`;
+  - the unguarded session state file;
+  - a negated person prompt arming `unblock_ok`;
+  - S5's `--until-path-exists` ending a block;
+  - a CLI strike not filling `struck`;
+  - the private `scope` imports;
+  - the README and the demo page.
+- The merged-tree suite time is over the 10 s ceiling: 12.4 s, as on main alone.
+
+### Mutation (reviewer's own; the executor mutated counting in PreToolUse and `_scrubbed`)
+
+- Prediction, written first: deleting `args = [_shell_word(w) for w in args]` in `lift_targets`
+  leaves the whole suite green (203 OK), because the no-id path masks it. In a probe, after the
+  person arms rule A, `say-once unblock <B>&` and `<B>>/dev/null` turn from deny into allow.
+- Seen: 203 OK, and the probe flipped exactly those two to allow. `say-once unblock <B>` was still
+  denied. As predicted; it is finding 5.
+- Restored from a copy and checked with `cmp`; `git status --short` and `git diff --stat` were
+  empty afterwards.
+
+### Gates
+
+1. Suite on the branch: 203 OK in 8.5 s. `test_enforce` alone: 32 OK in 0.76 s.
+2. No-git run: 203 OK, 1 skipped.
+3. `tests/run-py39`: 203 OK, 3 skipped, in 20.3 s.
+4. `claude plugin validate solution`: passed with warnings.
+5. `./check`: the only FAIL is the README; "no secrets: 90 files looked at" PASS.
+6. Secret search over the 1340 added lines of `git diff main...HEAD`: zero hits. It looked for
+   GitHub, Anthropic/OpenAI, AWS, Slack and npm token shapes, PEM headers, URL credentials, bearer
+   values and password assignments. The same pattern was first seen to hit two planted lines.
+
+### Merged tree
+
+`git merge-tree --write-tree main HEAD` (main at 95473f8) merged with no conflict. A throwaway
+`git commit-tree` of it was checked out in a detached worktree in the scratch folder:
+- 305 OK in 12.4 s; no-git 305 OK, 20 skipped;
+- the probe gave the same deny and allow results as on the branch.
+
+The worktree was removed and no branch was created. The e2e was not rerun.
