@@ -315,7 +315,10 @@ def _names(text):
     for kind, pattern in _NAMES:
         out += [(kind, m.group(1)) for m in pattern.finditer(text)]
     for script, first in _BANNER.findall(text):
-        if any(kind == "command" and name == first for kind, name in out):
+        # The banner names the script npm ran. A "not found" for the script's own command, or a
+        # "cannot find module" (node could not load what the script runs), is that script's.
+        if any(kind == "command" and name == first for kind, name in out) or \
+                _NO_MODULE.search(text):
             out.append(("script", script))
     return out
 
@@ -350,6 +353,7 @@ def attribute(command, text):
         return None
     return hits[0]
 
+_NO_MODULE = re.compile(r"cannot find module", re.I)
 
 def sig_hash(sig):
     return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
