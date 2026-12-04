@@ -72,6 +72,27 @@ class StoreCase(unittest.TestCase):
                 with open(os.path.join(self.store.dir, name)) as f:
                     self.assertNotIn(token, f.read())
 
+    def test_rescan_uses_entropy_on_skipped_files(self):
+        """Revision 5 item 2: a key only the entropy step catches leaves a skipped file too."""
+        key = "aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zC4f7Hq"
+        rule = self.store.add(self.base())
+        with open(os.path.join(self.store.dir, rule["id"] + ".json")) as f:
+            raw = f.read()
+        bogus = raw.replace('"active"', '"bogus"').replace('"use make test"', '"use ' + key + '"')
+        named = raw.replace('"use make test"', '"use ' + key + '"')
+        for name, text in ((rule["id"] + ".json", bogus), ("notes.json", named)):
+            with open(os.path.join(self.store.dir, name), "w") as f:
+                f.write(text)
+        kinds, skipped, _ = self.store.rescan()
+        self.assertEqual(sorted(skipped), sorted([rule["id"] + ".json", "notes.json"]))
+        self.assertIn("high-entropy string", kinds)
+        for name in skipped:
+            with self.subTest(name=name):
+                with open(os.path.join(self.store.dir, name)) as f:
+                    on_disk = f.read()
+                self.assertNotIn(key, on_disk)
+                self.assertIn(UUID, on_disk)  # the session id is a system field, set aside
+
     def test_free_text_sha_is_redacted_by_entropy(self):
         rule = self.store.add(self.base(text="see " + SHA[:32].replace("0", "Z")))
         self.assertIn("[secret]", rule["text"])

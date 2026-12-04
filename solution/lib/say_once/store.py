@@ -531,8 +531,9 @@ class Store(object):
             except OSError:
                 skipped.append(name)
                 continue
-            # System fields valid by format are set aside, so the raw pass cannot take a
-            # session id for a secret; everything else, unknown keys included, is scrubbed.
+            # System fields valid by format are set aside, so the raw pass (entropy step
+            # included) cannot take a session id or a commit for a secret; everything else,
+            # unknown keys included, is scrubbed.
             try:
                 parsed = json.loads(raw)
             except ValueError:
@@ -542,7 +543,7 @@ class Store(object):
                 text = json.dumps(parsed, indent=2, sort_keys=True, ensure_ascii=False)
             else:
                 system, text = None, raw
-            clean, found = secrets.scrub(text, self.env_values, use_entropy=False)
+            clean, found = secrets.scrub(text, self.env_values, use_entropy=True)
             kinds.update(found)
             rec = None
             try:
