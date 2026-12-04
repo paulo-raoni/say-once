@@ -52,6 +52,8 @@ _UNUSABLE = re.compile(
     r"is not recognized|unknown command|no rule to make target|no module named|"
     r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
     r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
+# A version or help probe asks what a tool is, so its failure says nothing about the project.
+_PROBE_FLAGS = ("--version", "-V", "--help", "-h")
     re.I)
 # Error codes are whole words and case-sensitive: `ModuleNotFoundError` holds "enotfound".
 _NETWORK = re.compile(
@@ -257,7 +259,7 @@ def is_read_only(words):
     if not words:
         return False
     first = os.path.basename(words[0])
-    if first in _READ_ONLY:
+    if first in _READ_ONLY or any(w in _PROBE_FLAGS for w in words[1:]):
         return True
     return first == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT
 

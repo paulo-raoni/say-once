@@ -86,5 +86,18 @@ class PipedNode(HookCase):
                                    GRADER_NPM_TEST))
 
 
+class Probes(HookCase):
+    def test_version_and_help_probes_give_nothing(self):
+        for command in ("python3 -m pip --version", "node -V", "npm --help", "make -h",
+                        "cd web && deploytool --version", "tool --help | head"):
+            self.assertIsNone(self.failed(command), command)
+        self.assertIsNone(self.ran("python3 -m pip --version",
+                                   "No module named pip\n"))
+        self.assertIsNone(self.ran("npm --help 2>&1 | tail", GRADER_NPM_TEST))
+
+    def test_the_command_itself_still_nudges(self):
+        self.assertIn("failed here", context(self.failed("python3 -m pip install x")))
+
+
 if __name__ == "__main__":
     unittest.main()
