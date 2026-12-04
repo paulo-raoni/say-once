@@ -99,5 +99,49 @@ class Probes(HookCase):
         self.assertIn("failed here", context(self.failed("python3 -m pip install x")))
 
 
+# ---------------------------------------------------------------- C2: signatures keep no secrets
+
+class Signatures(unittest.TestCase):
+    def test_secrets_are_cut(self):
+        pw = "hunter2" + "plain"
+        cases = {
+            "curl admin:%s@host/x" % pw: "curl",
+            "curl -u admin:%s https://h" % pw: "curl",
+            "mysql -p%s mydb" % pw: "mysql",
+            "mytool --token %s run" % pw: "mytool",
+            "mytool --user bob %s" % pw: "mytool",
+            "tool %s@host" % pw: "tool",
+            "tool mode=%s" % pw[:3]: "tool",
+            "tool " + "x" * 25 + " go": "tool",
+        }
+        for command, want in cases.items():
+            sig = failures.signature(command)
+            self.assertEqual(sig, want, command)
+            self.assertNotIn(pw, sig or "")
+
+    def test_scripts_and_known_commands_are_unchanged(self):
+        cases = {
+            "npm test": "npm test",
+            "python -m pytest": "python -m pytest",
+            "npm run migrate:new add_email": "npm run migrate:new",
+            "npm run test:unit -- --watch": "npm run test:unit",
+            "docker compose run web pytest": "docker compose run web",
+            "make": "make",
+            "make test": "make test",
+        }
+        for command, want in cases.items():
+            self.assertEqual(failures.signature(command), want, command)
+
+    def test_only_a_runner_left_gives_no_signature(self):
+        self.assertIsNone(failures.signature("npm --registry https://x test"))
+        self.assertIsNone(failures.signature("npx --token abc123 tool"))
+        self.assertIsNone(failures.signature("yarn admin:pw@h"))
+        self.assertIsNone(failures.signature("python3 " + "y" * 30 + ".py"))
+
+    def test_a_colon_word_after_a_plain_run_word_is_cut(self):
+        self.assertEqual(failures.signature("npm run build:css"), "npm run build:css")
+        self.assertEqual(failures.signature("npm exec admin:pw"), "npm exec")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,13 @@ _RUN_WORDS = ("run", "run-script", "exec", "x", "compose")
 _SOURCE_EXT = re.compile(r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|rb|sh|go|rs|java|kt|php|pl|json|ya?ml|"
                          r"toml|cfg|ini|txt|md)$")
 _MAX_WORDS = 4
+# A signature keeps plain words only; a word with one of these in it is cut with all that follows.
+_MAX_WORD = 24
+_RUNNERS = ("npm", "npx", "yarn", "pnpm", "python", "python2", "python3", "make", "gmake")
+# Flags that take no value, so the word after them is still the command's own.
+_BOOL_FLAGS = ("--silent", "--quiet", "-q", "--verbose", "-v", "--no-pager", "--no-color",
+               "--ci", "--locked", "--frozen", "--offline", "--if-present", "--yes", "-y",
+               "--no-install", "--legacy-peer-deps", "--debug", "-s", "-i", "-t", "-d")
 _ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
 _WRAPPER_FLAGS_WITH_VALUE = ("-s", "--signal", "-k", "--kill-after", "-n", "--adjustment")
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
@@ -45,6 +52,8 @@ _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgr
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
               "which", "type", "command", "echo", "printf", "true", "false")
 _READ_ONLY_GIT = ("log", "show", "diff", "status", "grep", "blame")
+# A version or help probe asks what a tool is, so its failure says nothing about the project.
+_PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
 _EXIT = re.compile(r"^\s*(?:Exit code|exit code|exit status)\s*:?\s*(\d+)")
 _UNUSABLE = re.compile(
@@ -52,8 +61,6 @@ _UNUSABLE = re.compile(
     r"is not recognized|unknown command|no rule to make target|no module named|"
     r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
     r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
-# A version or help probe asks what a tool is, so its failure says nothing about the project.
-_PROBE_FLAGS = ("--version", "-V", "--help", "-h")
     re.I)
 # Error codes are whole words and case-sensitive: `ModuleNotFoundError` holds "enotfound".
 _NETWORK = re.compile(
@@ -157,14 +164,24 @@ def _is_interpreter(word):
     return base in _INTERPRETERS or bool(_PY_VERSIONED.match(base))
 
 
-def signature_words(words):
-    """The signature of one segment (assignments already stripped or not) as a word list."""
+def _bad_word(word, sig):
+    """True for a word a signature must not keep: it may hold a secret in plain words."""
+    if len(word) > _MAX_WORD or "@" in word or "=" in word:
+        return True
+    if ":" in word:
+        return not (len(sig) >= 2 and sig[-1] in ("run", "run-script"))  # `npm run x:y` stays
+    return False
+
+
+def _signature(words):
+    """(signature word list, the word it was cut at or None)."""
     words = _strip_env(words)
     if not words:
-        return []
+        return [], None
     first, rest = words[0], words[1:]
     sig = [first]
-    positional = []  # (word) after skipping flags and their values
+    positional = []  # words after skipping flags and their values
+    cut = None
     i = 0
     interp = _is_interpreter(first)
     while i < len(rest):
@@ -173,11 +190,19 @@ def signature_words(words):
             break
         if w.startswith("-") and len(w) > 1:
             if interp and w == "-m" and i + 1 < len(rest):
-                return [first, "-m", rest[i + 1]]
+                if _bad_word(rest[i + 1], [first]):
+                    return [first], rest[i + 1]
+                return [first, "-m", rest[i + 1]], None
             if interp and w in ("-c", "-e"):
-                return [first, w]
+                return [first, w], None
             if w in _VALUE_FLAGS and "=" not in w:
                 i += 1
+            elif "=" not in w and w not in _BOOL_FLAGS and i + 1 < len(rest) and \
+                    not rest[i + 1].startswith("-"):
+                # Any other flag takes the next word as its value: that word, and what
+                # follows it, is where a token or a password sits.
+                cut = rest[i + 1]
+                break
             i += 1
             continue
         if w.isdigit():
@@ -186,19 +211,37 @@ def signature_words(words):
         i += 1
     if interp:
         # `python3 manage.py test`: the script, then one plain subcommand after it.
-        if positional:
-            sig.append(positional[0])
-            if len(positional) > 1 and not _is_pathlike(positional[1]):
-                sig.append(positional[1])
-        return sig[:_MAX_WORDS]
+        for n, w in enumerate(positional[:2]):
+            if _bad_word(w, sig) or (n and _is_pathlike(w)):
+                cut = cut or (w if _bad_word(w, sig) else None)
+                break
+            sig.append(w)
+        return sig[:_MAX_WORDS], cut
     for w in positional:
         if _is_pathlike(w) or len(sig) >= _MAX_WORDS:
+            break
+        if _bad_word(w, sig):
+            cut = w
             break
         sig.append(w)
         if len(sig) == 2 and w not in _RUN_WORDS and not w.startswith("run"):
             break
         if len(sig) >= 3 and sig[-1] not in _RUN_WORDS:
             break
+    return sig, cut
+
+
+def signature_words(words):
+    """The signature of one segment (assignments already stripped or not) as a word list.
+
+    It keeps the command and its subcommand words, at most four, and is cut at the first word
+    that may hold a secret in plain words: one with `@`, `=` or a `:` that is not a script
+    name, one over 24 characters, or the value of a flag. When the cut leaves only a runner
+    (`npm`, `make`, ...), there is no signature.
+    """
+    sig, cut = _signature(words)
+    if cut is not None and len(sig) == 1 and os.path.basename(sig[0]) in _RUNNERS:
+        return []
     return sig
 
 
@@ -224,6 +267,12 @@ def segment_signature(words, env_values=()):
     clean, hits = secrets.scrub(sig, env_values=env_values)
     if hits or clean != sig:
         return None
+    # A word the signature was cut at that is a secret in itself: no signature at all.
+    cut = _signature(words)[1]
+    if cut is not None:
+        clean, hits = secrets.scrub(cut, env_values=env_values)
+        if hits or clean != cut:
+            return None
     return sig
 
 
@@ -289,6 +338,7 @@ _NAMES = (
 )
 # npm/yarn/pnpm lifecycle banner: "> name@1.0.0 test" then "> jest --config ...".
 _BANNER = re.compile(r"(?:^|\n)> (?:\S+@\S+ )?([\w:.-]+)\n> ([\w./+-]+)")
+_NO_MODULE = re.compile(r"cannot find module", re.I)
 _NPM_LIKE = ("npm", "yarn", "pnpm", "bun")
 _OUTPUT_SCAN = 4000
 
@@ -355,7 +405,6 @@ def attribute(command, text):
         return None
     return hits[0]
 
-_NO_MODULE = re.compile(r"cannot find module", re.I)
 
 def sig_hash(sig):
     return hashlib.sha256(sig.encode("utf-8")).hexdigest()[:16]
