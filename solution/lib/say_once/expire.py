@@ -37,6 +37,7 @@ WALK_MAX = 2000
 WALK_DEPTH = 6
 DELETED_LOOKBACK = 300
 HISTORY_MAX = 20000
+HISTORY_TIMEOUT = 0.8  # its own, apart from GIT_BUDGET
 SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
              "__pycache__", ".next"}
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
@@ -126,6 +127,18 @@ def _git_run(ctx, args, input_text=None):
         return None
     finally:
         c.spent += time.monotonic() - start
+    return out.returncode, out.stdout.decode("utf-8", "replace")
+
+
+def _git_alone(ctx, args, timeout):
+    """Run git with its own timeout, outside the shared budget: (returncode, stdout) or None."""
+    try:
+        out = subprocess.run(
+            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
     return out.returncode, out.stdout.decode("utf-8", "replace")
 
 
@@ -735,13 +748,15 @@ def _deleted_tops(ctx):
 def _history(ctx):
     """Every path any commit on any ref touched, from one `git log` per session; None without git.
 
-    Cached on the call's context. A run that git could not finish in its time budget is None as
-    well: with no answer, no path counts as having existed.
+    Cached on the call's context. A run that git could not finish in its own 0.8 s is None as
+    well: with no answer, only anchored paths count as having existed. It does not draw on the
+    shared git budget, so what runs after it (`_head_hash`) still has all of it.
     """
     c = _cache(ctx)
     if c.history is None:
-        r = _git(ctx, "-c", "core.quotepath=off", "log", "--all", "--no-renames", "--name-only",
-                 "--format=", "-n", str(HISTORY_MAX))
+        r = _git_alone(ctx, ["-c", "core.quotepath=off", "log", "--all", "--no-renames",
+                             "--name-only", "--format=", "-n", str(HISTORY_MAX)],
+                       HISTORY_TIMEOUT)
         if r is not None and r[0] == 0:
             c.history = {line.strip() for line in r[1].splitlines() if line.strip()}
         else:
