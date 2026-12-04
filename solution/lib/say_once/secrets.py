@@ -88,12 +88,13 @@ _ASSIGN = re.compile(
 _PROSE_LONG = r"password|passwd|passphrase|pwd|secret|token|api[ _-]?key|apikey"
 _PROSE_SHORT = r"pass|pw"
 _CONNECTORS = (r"(?:(?:set|changed|updated|rotated)\s+to|stored\s+as|kept\s+as|now|still|"
-               r"currently|also|just|actually)")
-# After "is" or "was", these words mean "no value here": "the token is required", "the
-# password is not stored anywhere", "the secret is the same in staging".
+               r"currently|also|just|actually|the|a|an)")
+# After "is" or "was" and any connecting words (articles included), these words mean "no value
+# here": "the token is required", "the password is not stored anywhere", "the secret is the same
+# in staging".
 _STATE_WORDS = {
     "not", "never", "required", "needed", "missing", "empty", "same", "optional", "unset",
-    "blank", "always", "rotated", "available", "valid", "invalid", "expired", "a", "an", "the",
+    "blank", "always", "rotated", "available", "valid", "invalid", "expired",
 }
 _PROSE = re.compile(
     r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("

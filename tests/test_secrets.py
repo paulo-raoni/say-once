@@ -122,7 +122,11 @@ class StateWords(unittest.TestCase):
 
     def test_values_still_redacted(self):
         for text, needle in (("the password is X7kq2Lmw9", "X7kq2Lmw9"),
-                             ("the password is set to X7kq2Lmw9", "X7kq2Lmw9")):
+                             ("the password is set to X7kq2Lmw9", "X7kq2Lmw9"),
+                             ("the password is the X7kq2Lmw9", "X7kq2Lmw9"),
+                             ("the password is a X7kq2Lmw9", "X7kq2Lmw9"),
+                             ("the password is an X7kq2Lmw9", "X7kq2Lmw9"),
+                             ("the password is set to the X7kq2Lmw9", "X7kq2Lmw9")):
             with self.subTest(text=text):
                 self.assertNotIn(needle, scrub(text)[0])
 
