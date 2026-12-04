@@ -258,7 +258,8 @@ class EnvFiles(unittest.TestCase):
         self.put("a/b/c/d/e/.env", "API_TOKEN=deep-tok-99\n")
         self.put("a/b/c/d/.env", "API_TOKEN=depth-four-99\n")
         values = secrets.load_env_values(self.root)
-        self.assertEqual(values, ["depth-four-99"])
+        # B7: there is no depth limit now, so the five-deep file is read too.
+        self.assertEqual(sorted(values), ["deep-tok-99", "depth-four-99"])
 
     def test_owner_rule_for_env_values(self):
         """Item 8: secret keys always redact; other keys keep only clearly harmless values."""
