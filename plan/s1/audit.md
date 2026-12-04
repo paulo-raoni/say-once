@@ -1059,3 +1059,23 @@ redacted.
 | `git merge-tree --write-tree main HEAD` | exit 0, a tree id, no conflict |
 
 E2E not rerun: revision 6 touches only the scrubber and its tests, not the hooks.
+
+## Fixes 4
+
+Revision 7 from the executor: finding 1 of the second landing review. Nothing else changed. This
+is a claim; the diff is the evidence.
+
+- **Fix** (`54908ef`): a, an and the are connecting words again, skipped on the way to a value.
+  They left the state-word list, and the state-word check applies to the word after them.
+- **Seen failing first:** the four phrasings failed on the current code, each with `X7kq2Lmw9`:
+  "the password is the X", "is a X", "is an X" and "is set to the X". All four are redacted now.
+- **Still passing:** the five ordinary sentences of revision 6, in the scrubber, the store and the
+  guard. "The secret is the same in staging" survives, because "same" follows the skipped "the".
+- **Gates:**
+  - fast set: 135 tests, OK;
+  - no-git mode: OK, 1 skipped;
+  - `tests/run-py39`: OK, 3 skipped;
+  - both `claude plugin validate`: passed (`solution` with the same 2 warnings);
+  - `sh -n`: passes;
+  - `./check` and the secret search: run with this file staged, see this commit;
+  - E2E: not rerun, because the hooks are untouched.
