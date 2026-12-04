@@ -413,7 +413,7 @@ class Walker(Base):
 
     def test_the_store_module_is_last_in_the_dispatch_order(self):
         self.assertEqual(main.MODULES[:3], ("guard", "expire", "remember"))
-        self.assertEqual(main.MODULES[-2:], ("tidy", "store"))
+        self.assertEqual(main.MODULES[-3:], ("tidy", "store", "backstop"))
 
 
 class FixRound(Base):
