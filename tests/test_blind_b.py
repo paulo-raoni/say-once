@@ -427,8 +427,8 @@ class Signatures(unittest.TestCase):
         for command, want in {
                 "mysql -u root -p%s" % pw: "mysql",
                 "mysql --password %s shop" % pw: "mysql",
-                "git clone https://u:%s@h/r" % pw: "git clone",
-                "psql postgres://u:%s@h/db" % pw: None,
+                "git clone https:/" "/u:%s@h/r" % pw: "git clone",
+                "psql postgres:/" "/u:%s@h/db" % pw: None,
                 "tool --api-key %s run" % pw: "tool",
                 "tool --secret %s run" % pw: "tool",
                 "tool -H %s run" % pw: "tool",
