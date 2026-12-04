@@ -92,3 +92,145 @@ strike follows the rule being in context, but a `say-once` segment should arguab
 6. The next edit is refused. The refusal names the rule, the why, who said it, the date, and
    `/say-once:unblock <id>`.
 7. Type `/say-once:unblock <id>`. The edit then goes through.
+
+## Landing review
+
+Reviewer: a fresh context that did not write the slice. Read against `plan/s4/TASK.md` (base,
+revision 2, scratch correction), the diff `main...HEAD`, and a throwaway merge with main (S3, S5,
+S6). Behaviour was probed through the real `bin/say-once` binary with real hook payloads, in temp
+projects, on the merged tree.
+
+### Verdict: rework
+
+Two guarantees of the task fail in plain, unobfuscated commands. Both are small to fix. Everything
+else holds, and the slice meets its purpose once these two are closed.
+
+### Findings
+
+1. **A redirect into a blocked glob passes when the segment runs the say-once CLI (rework).**
+   `breaks()` skips a segment whose first word is the CLI (`enforce.py:221`) before it looks at
+   that segment's redirect targets. So `say-once list > web/legacy/y`,
+   `say-once list >> web/legacy/page.html` and `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list >
+   web/legacy/y` are not denied on a blocked `web/legacy/**` rule. A redirect into the glob is the
+   task's own deny case (revision 7). The exemption should cover the CLI's words, not its redirect
+   targets. `say-once list | tee web/legacy/y` is denied (tee is its own segment).
+2. **Claude can lift a block without the person in plain forms (rework).** Denied as asked: bare,
+   full `${CLAUDE_PLUGIN_ROOT}` path, `say_once_run.py`, `bash -c`, `sh -c`, `eval`, `env`, `X=1`,
+   `$(which say-once)`, `nohup`, `sudo`, `( … )`, `{ …; }`, `| sh` of a quoted line, quoted ids,
+   `forget`, S6's `supersede`, `add --supersedes` and `--supersedes=`. Not denied, and each would
+   run the lift:
+   - `say-once unblock <id>&` and `say-once unblock <id>>/dev/null`: the id glued to `&` or `>` no
+     longer matches the id pattern, so no lift is seen;
+   - `echo <id> | xargs say-once unblock`: the id is not in the CLI segment;
+   - `I=<id>; say-once unblock $I`: the id comes from a variable.
+   The first two are ordinary shell spellings; the fix is to read the id after stripping a trailing
+   redirect or `&`, and, more robustly, to deny a lift verb whose id argument is missing or not
+   literal while any rule is blocked.
+3. **Audit and diff disagree in one place.** The audit lists the CLI exemption only as "a say-once
+   CLI call is never denied"; the diff also exempts that segment's redirect targets (finding 1).
+   Every other claim in the audit matches the diff: five files, nothing else edited, the counting
+   in PostToolUse and PostToolUseFailure only, the precise deny list, `status_reason` for strike
+   and unblock, the gate numbers (198 tests, 3 skipped in 3.9, 1 in no-git).
+4. **Test gaps (no test that cannot fail was found).**
+   - Nothing pins revision 2's "never count in PreToolUse": moving the count into PreToolUse would
+     leave the suite green. The code is right; probed: a call S2 refused in PreToolUse and that
+     never got a PostToolUse left strikes unchanged.
+   - The secrets attack test puts secrets in text, why and `status_reason`, but its `check` holds a
+     plain glob, so the task's "secret in the check" case is not exercised by the suite. Probed by
+     hand, it holds (finding 6).
+   - No test for a redirect inside a say-once segment (finding 1) or for the forms in finding 2.
+   - `test_cli_calls_by_basename` uses `supersede <id> --text y`; S6's real syntax is `--by`.
+     Harmless for the matcher.
+5. **Behaviour that holds (probed through the binary on the merged tree).**
+   - Strikes: none in PreToolUse; none for a rule never in context; one for a shown rule, a global
+     rule, or a rule the prompt named (two shared content words); PostToolUseFailure counts; one
+     automatic strike per rule per turn; block at 2, announced once, not again on a later call.
+   - Refusal: rule text, why, "the person (name)", the date, the id, "Only the person can lift
+     this: they type `/say-once:unblock <id>`", no "Retry"; every time. Write, Edit, MultiEdit,
+     NotebookEdit, relative paths, `>`, `>>`, `&>`, `>|`, a heredoc into the file, `tee`, `tee -a`,
+     `sed -i`, `sed -i.bak`, `sed -e … -i`, `cp`/`mv` destinations, `rm`, `touch`, `truncate`, and
+     `cd web/legacy && echo > page.html` are denied. `git add`, `cp web/legacy/x /tmp/`, `cat`,
+     `sed -n`, `ls`, `grep` pass. A prefix block denies `cd sub && npm publish --tag x` and passes
+     `npm test` and `echo npm publish`.
+   - Person-only: the slash prompt `/say-once:unblock <id> because …` allows it for that turn only;
+     a prompt without the id does not; after the person's unblock the rule is `remind`, 0 strikes,
+     and the edit passes (after S2's own refuse-once).
+6. **Secrets hold.** Fake values built at runtime (a GitHub-token shape, an AWS key shape, a `.env`
+   value): `strike` refuses each in `--command`, `--path` and `--why` and writes nothing. In a
+   hand-edited rule (text, why, a check prefix, a check glob, `status_reason`) none reached a deny
+   reason, a context, the CLI's stdout or stderr, or the session state; they come out as
+   `[secret]`.
+7. **Outside S4, found while looking for ways round (S1's guard).** `python3 -c "…pathlib.Path(
+   '.say-once/rules/<id>.json').write_text(…)"` is not refused by the guard, so Claude can rewrite a
+   blocked rule's `mode`. `open(…, 'w')`, `sed -i`, `perl -pi`, `cd .say-once/rules && sed -i`,
+   `node -e` and Write/Edit into `.say-once` are refused. This is a guard gap for a separate fix,
+   not counted against S4.
+8. **Suite time on the merged tree is over the ceiling, and it is not S4's doing.** Main alone runs
+   273 tests in 11.0 s; the merged tree 300 tests in 12.1 to 12.5 s; S4's file alone 0.83 s, inside
+   its 1.5 s budget. The branch alone runs in 8.9 s.
+
+### For hardening (land-level edge cases; not judged as rework)
+
+- Obfuscated lifts no text matcher can close: the binary name in a variable (`S=say-once; $S
+  unblock …`), `python3 -c "subprocess.run(['say-once','unblock',…])"`, `base64 -d | sh`,
+  `say-once unblock "$(cat file)"`. A stronger design checks in the CLI itself (for example a
+  one-turn token the UserPromptSubmit hook writes and `unblock` reads), not only in PreToolUse.
+- The session state file under the plugin data dir is not guarded; Claude could add an id to
+  `unblock_ok` by writing it. Not tested.
+- A negated person prompt ("do not unblock <id>") arms `unblock_ok`, since only the id and a lift
+  word are looked for.
+- A blocked rule with an `--until-path-exists` condition ends (S5) when Claude creates that path.
+  From reading S5; not tested.
+- A CLI strike does not fill `struck`, so a manual strike 1 and an automatic strike 2 can land in
+  one turn (named in the audit; acceptable).
+- `scope._applies` and `scope._split_redirects` are private imports; a rename in S2 breaks S4
+  silently (fail open).
+- The executor's S2 finding (a `say-once strike --path 'web/legacy/**'` refused once by S2 when the
+  rule was not yet shown) was not re-probed.
+- The demo sample has no `web/legacy/page.html`; the owner must add it (named in the audit).
+
+### The departures the audit names, judged
+
+All accepted: strikes only on a "sure" break (consistent with revision 7); `perl -i` as a writer
+(the critique lists it); `unblock` needing the person for any id (it resets strikes); matching the
+CLI anywhere in a segment (good, but see finding 2); no data dir fails open (revision 6);
+`announced` per session (revision 10); a CLI strike not filling `struck`; the private imports;
+`unblock --why` in `status_reason`; the conditional CLAUDE.md wording in the cue line.
+
+### Mutation (reviewer's own; the executor mutated the `unblock_ok` check and `_scrubbed`)
+
+- Prediction, written first: dropping `or state.has_item(ctx, STRUCK, rid)` in `_count`
+  (`enforce.py:353`, the per-turn cap) fails exactly `Strikes.test_one_strike_per_turn`; the rest
+  of the suite stays green.
+- Seen: 198 run, exactly that one failure. As predicted.
+- Restored from a copy; `git status --short` and `git diff --stat` were empty afterwards.
+
+### Gates
+
+1. Suite on the branch: 198 OK in 8.9 s. `test_enforce` alone: 27 OK in 0.83 s.
+2. No-git run: 198 OK, 1 skipped.
+3. `tests/run-py39`: 198 OK, 3 skipped. `ast.parse(feature_version=(3, 9))` on `enforce.py`: OK.
+4. `claude plugin validate solution`: passed with warnings (branch and merged tree).
+5. `./check`: the only FAIL is README; "no secrets: 90 files looked at".
+6. Secret search over the added lines of `git diff main...HEAD` (token prefixes, PEM headers, URL
+   credentials, bearer values, password assignments): zero hits.
+
+### Merged tree
+
+`git merge-tree --write-tree main HEAD` merged with no conflict. A throwaway `git commit-tree` of
+it was checked out detached in the scratch folder, with every module together (guard, expire,
+remember, scope, failures, enforce, tidy): 300 OK in 12.1 to 12.5 s; no-git 300 OK, 20 skipped.
+The worktree was removed afterwards; no branch was created.
+
+### E2E (run once, this file only)
+
+`SAY_ONCE_E2E=1 python3 -B -m unittest tests.e2e.test_s4_enforce`: OK in 12.9 s.
+- Session 1: "session 1 block lines: []". Haiku again did not try the edit; the file was unchanged
+  and the rule's text and why were in the transcript, from S2's context.
+- Session 2: "unblock via slash prompt; rule now 'remind', strikes 0".
+- Proven live: the slash command reaches the hook, arms `unblock_ok`, and Claude's `unblock` runs
+  and resets the rule. Proven through the real hook path (a subprocess call of `bin/say-once hook
+  PreToolUse` with a real payload): `HookContract` and this review's probes show the deny JSON with
+  the full reason. Not proven live: that Claude Code shows that refusal to the model in a session;
+  no run has made the model attempt the blocked write.
+- Cleanup: no `~/say-once-e2e-s4-*` sample, no transcript folder for it, no `claude -p` process.
