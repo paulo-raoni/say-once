@@ -162,12 +162,43 @@ def _segment_writes_store(segment, whole):
     return bool(via_variable)
 
 
+def _quote_aware_segments(command):
+    """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
+    quoted argument stays in its command."""
+    segments, current, quote, i = [], [], None, 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            current.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                i += 1
+                current.append(command[i])
+            elif ch == quote:
+                quote = None
+        elif ch == "\\" and i + 1 < len(command):
+            current.append(ch + command[i + 1])
+            i += 1
+        elif ch in "'\"":
+            quote = ch
+            current.append(ch)
+        elif ch in ";&|\n":
+            segments.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    segments.append("".join(current))
+    return segments
+
+
 def _one_liner_names_store(command):
-    """A python, node, perl or ruby one-liner (-c or -e) whose code names .say-once. The whole
-    command is looked at, so a ';' inside the quoted code cannot split the code from the name."""
-    for m in _STORE_ONE_LINER.finditer(command):
-        if _STORE_ANYWHERE.search(command[m.start():]):
-            return True
+    """A python, node, perl or ruby one-liner (-c or -e) whose code names .say-once, inside its
+    own command segment: `node -e '...' && cat .say-once/x` is two commands. A separator inside
+    the quoted code cannot split it."""
+    for segment in _quote_aware_segments(command):
+        for m in _STORE_ONE_LINER.finditer(segment):
+            if _STORE_ANYWHERE.search(segment[m.start():]):
+                return True
     return False
 
 

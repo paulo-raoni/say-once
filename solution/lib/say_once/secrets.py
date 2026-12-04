@@ -35,10 +35,14 @@ _TOKENS = [
 # GITHUBTOKEN, Authorization); or when it ends in a short word after a known prefix (apikey,
 # authtoken, OPENAIKEY, MAILPASS), since "monkey", "compass" and "author" must not count.
 _SECRET_WORDS = ("key", "secret", "token", "pass", "password", "passwd", "passphrase", "pwd",
-                 "auth", "credential", "private", "salt", "cookie", "session", "dsn",
-                 "pw", "pin", "passcode", "creds", "pat", "otp", "signature", "seed", "hmac")
+                 "auth", "credential", "private", "salt", "cookie", "session", "dsn")
 _LONG_WORDS = ("password", "passwd", "secret", "token", "credential", "authorization",
-               "passphrase", "signature", "hmac")
+               "passphrase")
+# Short words that are secret only as the whole key or its last part (DB_PW, GITHUB_PAT,
+# ADMIN_PIN), never in the middle (PAT_SCOPES, CREDS_PROVIDER, SEED_FILE).
+_SUFFIX_WORDS = ("pw", "pin", "passcode", "creds", "pat", "otp", "signature", "seed", "hmac")
+# Of those, the names whose value is often a number, a version or a word, not a secret.
+_WEAK_WORDS = ("seed", "signature", "pin", "passcode")
 _SHORT_WORDS = ("key", "pass", "pwd", "auth")
 _SECRET_PREFIXES = ("api", "access", "auth", "client", "secret", "private", "master", "admin",
                     "db", "app", "refresh", "session", "signing", "encryption", "ssh", "root",
@@ -67,7 +71,46 @@ def is_secret_name(name):
     parts = []
     for chunk in re.split(r"[_.\-\s]+", name or ""):
         parts += _NAME_PART.findall(chunk)
-    return any(_secret_part(p) for p in parts)
+    if any(_secret_part(p) for p in parts):
+        return True
+    return bool(parts) and _suffix_secret(parts[-1])
+
+
+def _suffix_secret(part):
+    part = part.lower()
+    return (part in _SUFFIX_WORDS or (part.endswith("s") and part[:-1] in _SUFFIX_WORDS)
+            or part.endswith(("signature", "passcode")))
+
+
+def _suffix_only_name(name):
+    """True when `name` is secret only through a suffix word (PW, PIN, PAT, SEED...), not through
+    a word the owner's earlier rule already covered."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    return not any(_secret_part(p) for p in parts)
+
+
+def _last_word(name):
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    word = parts[-1].lower() if parts else ""
+    for w in _WEAK_WORDS:
+        if word.rstrip("s") == w or word.endswith(w):
+            return w
+    return word
+
+
+def _only_weak_name(name):
+    """True when `name` is secret only through a weak word (seed, signature, pin, passcode)."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    if any(_secret_part(p) for p in parts):
+        return False
+    return bool(parts) and parts[-1].lower().rstrip("s") in _WEAK_WORDS or (
+        bool(parts) and parts[-1].lower().endswith(("signature", "passcode")))
 
 
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
@@ -122,7 +165,16 @@ _PLAIN_WORD = re.compile(r"^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+|\d+)$")
 _TOKEN = re.compile(r"\S{12,}")
 _WRAP_OPEN = "`*\"'([<{"
 _WRAP_CLOSE = "`*\"')]>}.,;:!?"
-_PLAIN_CHARS = re.compile(r"^[A-Za-z0-9_./:-]*$")
+# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [ (the critique's
+# rule): = @ < > , { and % alone never make a token a password.
+_PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
+_NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
+_FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
+_VERSION = re.compile(
+    r"^(?:[A-Za-z0-9_@./-]*@)?[\^~<>=v]*\d+(?:\.[0-9A-Za-z*]+)*(?:[-+][0-9A-Za-z.-]+)?"
+    r"(?:,[\^~<>=]*\d[0-9A-Za-z.*-]*)*%?$")
+_HASH_ALGO = re.compile(r"^(?:hmac[-_]?)?(?:sha-?\d{1,3}(?:[-_/]\d+)?|md[45]|blake2[bs]?|"
+                        r"ripemd\d*|crc32|[HRE]S\d{3})$", re.I)
 _PLAIN_URL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^@]*$")
 _EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}$")
 _TOKEN_MIN_LEN = 12
@@ -181,11 +233,21 @@ def _core_bounds(tok):
     return a, b
 
 
+def _plain_value(value):
+    """A value that is never a secret: digits only, or a version."""
+    return bool(re.match(r"^\d+%?$", value) or _VERSION.match(value))
+
+
 def _is_password_token(core):
-    assignment = re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
-    if assignment:  # NAME=value: only the value is judged
+    # --name=value, -Dname=value and NAME=value: only the value is judged.
+    assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
+    if assignment:
         core = assignment.group(1)
-    if len(core) < _TOKEN_MIN_LEN or SECRET in core or _PLAIN_CHARS.match(core):
+    if _plain_value(core) or _VERSION.match(core.split("@")[-1]) and "@" in core:
+        return False
+    if len(core) < _TOKEN_MIN_LEN or SECRET in core:
+        return False
+    if not _PASSWORD_CHARS.search(core) or _NOT_PASSWORD_CHARS.search(core):
         return False
     if _PLAIN_URL.match(core) or _EMAIL.match(core):
         return False
@@ -275,6 +337,9 @@ def load_env_values(root):
                 key, value = m.group(1), _parse_env_value(m.group(2))
                 if not value or _ALWAYS_HARMLESS.match(value):
                     continue
+                if (len(value) < _MIN_PLAIN_WORD and re.match(r"^[A-Za-z]+$", value)
+                        and _suffix_only_name(key)):
+                    continue
                 if (is_secret_name(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
@@ -287,6 +352,7 @@ _FORMAT_CHARS = re.compile("[\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\
                            "\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
 _ALL_DIGITS = re.compile(r"^\d+$")
 _MIN_ENCODED = 8
+_MIN_PLAIN_WORD = 6  # a plain word shorter than this is never matched in text
 
 
 @functools.lru_cache(maxsize=1024)
@@ -355,6 +421,19 @@ def _scrub_env(text, env_values, hits):
     return "".join(out)
 
 
+def _weak_value_ok(word, value):
+    """For seed, signature, pin and passcode: a value that says nothing secret."""
+    value = value.strip("\"'").rstrip(".,;:!?")
+    if not value:
+        return True
+    if value.lower() in ("true", "false") or re.match(r"^[a-z]+$", value):
+        return True
+    if _HASH_ALGO.match(value) or _VERSION.match(value):
+        # A PIN is a whole number of 4 to 8 digits; every other number or version is not.
+        return not (word in ("pin", "passcode") and re.match(r"^\d{4,8}$", value))
+    return False
+
+
 def _scrub_once(text, env_values, use_entropy, hits):
     text = _scrub_env(text, env_values, hits)
 
@@ -367,6 +446,8 @@ def _scrub_once(text, env_values, use_entropy, hits):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         if not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET):
+            return m.group(0)
+        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
             return m.group(0)
         if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
             return m.group(0)
@@ -383,6 +464,9 @@ def _scrub_once(text, env_values, use_entropy, hits):
             return m.group(0)
         if m.group(5).strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
+            return m.group(0)
+        keyword = (m.group(1) or m.group(3) or "").lower()
+        if keyword in ("pin", "passcode") and _weak_value_ok(keyword, bare):
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
