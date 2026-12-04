@@ -963,3 +963,99 @@ Both fixes are in `secrets.py`, and their tests share files, so they landed as o
 - `sh -n`: passes on the wrapper.
 - `./check` and the secret search: see the commit of this section, run with this file staged.
 - E2E: not rerun. The fix touches only the scrubber, not the hooks.
+
+## Landing review 2
+
+Independent landing review of revision 6 (commits after `e5175de`: `5b1dc22`, `5d70367`), against
+the owner's rule: rework only for a regression or a secret of a known shape getting through.
+
+### Verdict: rework (one regression, from revision 6 item 2)
+
+Both landing-review findings are fixed and every gate is green. A before/after probe (the plugin
+library of `e5175de` against `HEAD`, the same inputs, fake values built at runtime) shows one thing
+that worked before revision 6 and is broken now: a value that follows an article is no longer
+redacted.
+
+### Findings
+
+1. **Regression: "password is the/a/an X" is no longer redacted (item 2, `5b1dc22`).** Revision 6
+   moved `the`, `a` and `an` from the connecting words to the state words, so the article is now
+   read as the whole value and the real value after it passes. With a 9-character mixed value:
+   - "the password is the X", "the password is a X", "the password is an X" and "the password is
+     set to the X": before, the value was redacted and the CLAUDE.md edit was refused; now the
+     text is kept whole and the edit is allowed. "the password is the hunter" likewise.
+   - "the password is set to the X" also breaks the task's own line that "password is set to X"
+     stays redacted, since "set to" is skipped and then the article ends the check.
+   - The executor named this in `## Fixes 3` ("the password is the X is now allowed. That follows
+     the list as written"), so it is a conflict between the task's word list and an earlier
+     guarantee, and only the author can settle it.
+   - A narrow repair that keeps all five sentences passing: leave `the`, `a` and `an` among the
+     connecting words (skipped first, as in revision 5) and apply the state-word check to the word
+     after them. "The secret is the same in staging." then reaches "same" and passes; "the password
+     is the X" reaches X and is redacted.
+   - Not a known shape: a long random value after an article is still caught by the entropy step,
+     and an exact `.env` value is still caught by the value match.
+2. **Finding 1 of the landing review is fixed.** For all 15 keys it lists (PGPASSWORD,
+   MYSQLPASSWORD, SMTPPASSWORD, REDISPASSWORD, MAILPASS, JWTSECRET, WEBHOOKSECRET, GITHUBTOKEN,
+   SLACKTOKEN, BOTTOKEN, HFTOKEN, OPENAIKEY, STRIPEKEY, XAPIKEY, Authorization) and a 13-letter
+   value: before, not a secret name, value not collected, CLAUDE.md edit allowed, `KEY=value` kept;
+   now a secret name, the value redacted in rule text, the edit refused, `KEY=value` redacted.
+   Also newly caught: ACCESSTOKENS, CLIENTSECRETS, MAILPASSWORD, GOOGLECREDENTIALS. monkey, compass,
+   author, tokenizer, AuthorName, MONKEY_COUNT, PORT and APP_NAME stay non-secret.
+3. **Finding 2 of the landing review is fixed.** The five sentences are kept whole by the scrubber
+   and allowed in a CLAUDE.md edit (before: one word replaced by `[secret]`, edit refused). So are
+   "A password is needed to log in.", "The token is valid for one hour.", "the token is expired",
+   "The password is never logged.", "The password was rotated." and "the secret is optional".
+   "the password is X", "was X", "is now X", "is still X", "is set to X", "was rotated to X",
+   "password: X" and the quoted forms "is 'not'" and 'is "required"' are still redacted.
+4. **Unchanged guarantees** (before and after identical): every ./check token shape (sk, sk-ant,
+   the five gh prefixes, github_pat, npm, AKIA, xox, private-key header, URL credentials, Bearer)
+   and random strings of 24, 32 and 40 characters are redacted and refused in CLAUDE.md edits.
+   Exact `.env` values under the underscore and known-prefix names (JWT_SECRET,
+   MYSQL_ROOT_PASSWORD, DJANGO_SECRET_KEY, AWS_SECRET_ACCESS_KEY, APIKEY, SECRETKEY, DBPASS,
+   SMTP_PASS, MAIL_PWD, ...) are redacted and refused, and values holding digits are collected
+   under all 55 keys tried. `.say-once` writes (`>`, `sed -i`, `tee`, Write) are refused, reads
+   (`cat`, `ls`) allowed. Ordinary CLAUDE.md edits ("Use pnpm, not npm.", "Auth is handled by the
+   gateway.", "monkey: banana", "the tokenizer is fast", a rules list) are allowed.
+5. **The diff matches `## Fixes 3`.** Only `secrets.py` and tests changed; the MAILPASS plural
+   fix the audit describes is the two-form loop in `_secret_part`.
+
+### For hardening (not blockers)
+
+- A state word followed by a value now passes: "the password is not X", "is always X", "is valid:
+  X". The first two passed before revision 5 as well; "is valid: X" was refused before revision 6.
+  They follow the task's list, so they are not counted as regressions here; S7 could check that the
+  state word ends the clause.
+- Glued names still not secret (same before and after): PGPASSPHRASE (passphrase is not among the
+  long words, although the first landing review suggested it), BASICAUTH and NPMAUTH (no known
+  prefix for auth), GITLAB_PAT (pat is not a secret word). Letter-only values under them are kept.
+- The earlier landing review's hardening list still stands unchanged.
+
+### Mutation
+
+- **Prediction, written before the change:** in `secrets.py` `_secret_part`, replace the
+  long-word any-prefix line (`if any(word.endswith(w) for w in _LONG_WORDS):`) with `if False:`.
+  Exactly four test methods fail: `NameParts.test_names` (authtoken, dbpassword),
+  `GluedNames.test_names`, `GluedNames.test_env_values_redacted` and
+  `SecretsIntoInstructions.test_glued_names_refused`. Everything else stays green. The executor
+  mutated neither this line nor the state-word list.
+- **Outcome:** 135 run, 35 subtest failures in exactly those four methods: the 11 long-word keys
+  in each of the three glued tests, plus authtoken and dbpassword. The four short-word keys
+  (OPENAIKEY, STRIPEKEY, XAPIKEY, MAILPASS) stayed green, as they should. Nothing else failed.
+- **Reverted** with `git checkout`. Afterwards `git status --short` and `git diff --stat` were
+  both empty.
+
+### Gates
+
+| Gate | Result |
+| --- | --- |
+| `python3 -B -m unittest discover -s tests` | 135 tests, OK, 7.0 s (7.2 s wall) |
+| `SAY_ONCE_TEST_NO_GIT=1` | 135 tests, OK, 1 skipped |
+| `tests/run-py39` | 135 tests, OK, 3 skipped |
+| `claude plugin validate solution` | passed, with warnings |
+| `claude plugin validate .` | passed |
+| `./check` | PASS on "no secrets" (51 files); the README FAIL and the `.worklog` WARN are expected on this branch |
+| Secret search, ./check's patterns over the added lines of `git diff main...HEAD` | 0 hits (the pattern was seen matching a planted, runtime-built value first) |
+| `git merge-tree --write-tree main HEAD` | exit 0, a tree id, no conflict |
+
+E2E not rerun: revision 6 touches only the scrubber and its tests, not the hooks.
