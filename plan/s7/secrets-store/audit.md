@@ -181,3 +181,75 @@ the new `seen > 1` condition.
   README FAIL, secrets PASS; no secret shapes in the added diff lines; merged with current main in
   a throwaway detached worktree (removed): 363 green.
 - Left as before: findings 6 and 7 (README line, symlinked `.say-once` unlink) are not this lane's.
+
+## Landing review, fix round
+
+Reviewer model: Opus 5.5 (claude-opus-5-5). I read the diff of b81758c (`store.py` and
+`tests/test_store_redteam.py`), Revision 3 and the "Fix round" section above.
+
+**Verdict: land.** Findings 1 to 5 are closed through the real hook, the walker still touches
+nothing outside `.say-once/`, no regression, every gate green, and there is no conflict with
+`fix/secrets-instructions` or `fix/blind-a`.
+
+### Re-run (real `solution/bin/say-once hook <Event>`, secrets built at runtime): 21 of 21 pass
+- **Finding 1:** a rule file of about 2.4 MiB holding a token, sorted first, is deleted and reported.
+  The rule after it, also holding a token, is cleaned in the same pass. The second pass shows no
+  limit message.
+- **"At least one file per pass" cannot be starved across passes:** two rule files of about 1.9 MiB
+  sorted before a rule holding a token. The token is gone after 2 PostToolUse passes.
+- **Finding 2:** a same-size in-place edit with the mtime set back is cleaned at the next PostToolUse.
+- **Finding 3:** a regular file `.say-once` holding a token is removed at PostToolUse and at
+  SessionStart, and reported.
+- **Finding 4:** at SessionStart, an outside rule file behind a symlinked `rules`, or behind a
+  symlinked `.say-once`, keeps its inode and mtime, and the link is removed. `remember`'s re-scan
+  goes through `Store.rescan`, so the guard there covers it.
+- **Finding 5:** young `.tmp-*.json` files are deleted at once in each of these cases: a token; the
+  `.env` UUID; 64 KiB + 1 of filler; a token across the 64 KiB mark; a token after the first 64 KiB;
+  a token ending exactly at 64 KiB. A young clean temp file stays. The 64 KiB limit opens no hole:
+  anything over it is deleted without being read, and anything at or under it is read whole.
+- **Still holding:**
+  - 12 parallel `add` calls racing 12 hooks: 13 rules, every exit 0.
+  - A committed `.say-once/` after five passes: `git status -- .say-once` is empty.
+  - Hard link and symlink to an outside file, and `rules/up -> ../../..`: the outside file is intact,
+    `.env` is intact, nothing is left inside.
+  - 400 young clean temp files and 40 `.env` files: the hook took 0.30 s.
+
+### Findings
+1. All five rework findings are closed (above). The audit count is corrected.
+2. **For hardening, not counted:** starvation within one turn. If Claude rewrites two rule files of
+   about 1.9 MiB before every tool call, each pass scans the first, stops at the second, and a third
+   rule holding a token stays until the turn's Stop. Stop cleans it, because nothing changes between
+   the last PostToolUse and Stop. It needs deliberate churn and lasts at most one turn. Fix if
+   wanted: scan first the changed files the last pass did not reach, or skip a file that does not fit
+   the budget left and go on.
+3. **For hardening:** `text` has no length cap. An `add` with a rule over 64 KiB writes a temp file
+   that a hook running at that moment deletes, so `os.replace` fails and that `add` exits with an
+   error. Nothing leaks; it is only a failed `add` for an unrealistic rule.
+4. **Still open from the first review, not this lane's (per Revision 3):** the README line telling
+   the person that `.say-once/` holds only rule files, and the owner's confirmation of unlinking a
+   symlinked `.say-once`.
+
+### Mutation (fix-round line)
+- **Prediction, written first:** in `Store.rescan`, changing
+  `if _is_link(os.path.join(self.root, ".say-once")) or _is_link(self.dir):` to `if False:` fails
+  exactly `test_rescan_never_reads_or_writes_through_a_linked_rules` and
+  `test_rescan_never_goes_through_a_linked_store`; the other 361 stay green.
+- **Result:** exactly those two failed. Reverted with `git checkout`; `git status --short` is empty.
+
+### Gates (branch at f453e18, main at 56e0151)
+- **Suite:** 363 OK, 14.85 s wall. Main measured in the first review: 14.32 s, so +0.53 s, under the
+  1.5 s limit.
+- **No-git run:** OK, 20 skipped.
+- **`tests/run-py39`:** OK, 22 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** only the README FAIL; "no secrets" PASS.
+- **Secret search over the added lines of `git diff main...HEAD`:** 0 hits.
+
+### Merged tree and conflicts
+- **With main:** `git merge-tree --write-tree main HEAD` gave tree 3d5a8a0e, no conflict. The
+  throwaway commit 38a7c9be, checked out detached in scratch, ran the suite 363 OK in 15.09 s, and
+  the no-git run passed.
+- **With the other lanes:** `git merge-tree` against `fix/secrets-instructions` (`guard.py`,
+  `secrets.py`) and `fix/blind-a` (`remember.py`, `enforce.py`, `SKILL.md`) reports no conflict.
+- **All three branches merged** (throwaway 753a4a61): 410 tests OK.
+- All throwaway worktrees were removed, and no branch was created.
