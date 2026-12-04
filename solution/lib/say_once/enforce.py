@@ -178,15 +178,32 @@ def lift_targets(command):
 # gets its first path glob as `check`, so strikes are counted without Claude choosing to strike.
 # A rule about how to write code inside a path ("never use console.log") gets none, and no rule
 # gets a command check: `npm run lint` is a prefix of the correct `npm run lint -- --fix=false`.
+class _Lazy(object):
+    """A regex compiled on first use: most hook processes never derive a check."""
+
+    def __init__(self, pattern, flags=0):
+        self._args, self._re = (pattern, flags), None
+
+    def __getattr__(self, name):
+        if self._re is None:
+            self._re = re.compile(*self._args)
+        return getattr(self._re, name)
+
+
 _CHANGE = (r"(?:hand[- ]?)?(?:edit|edits|editing|touch|modify|modifying|change|changing|write\s+to|"
            r"overwrite|alter)")
-_FORBID = re.compile(
+_FORBID = _Lazy(
     r"\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|can'?t|cannot|no)\s+"
     r"(?:\w+\s+)?" + _CHANGE + r"\b(?P<rest>[^.!?\n]*)", re.I)
-_LEAVE = re.compile(r"\bleave\b(?:[^.!?\n]|\.(?=\S)){0,80}?\balone\b", re.I)
-_FROZEN = re.compile(r"\b(?:frozen|read-only|readonly|immutable|generated)\b", re.I)
+_LEAVE = _Lazy(r"\bleave\b(?:[^.!?\n]|\.(?=\S)){0,80}?\balone\b", re.I)
+_FROZEN = _Lazy(r"\b(?:frozen|read-only|readonly|immutable)\b", re.I)
+# "generated" counts only when the path itself is what is generated: "generated/ is generated".
+_GENERATED = _Lazy(r"^\W*(?:the\s+)?(?P<who>[\w./-]+?)/?\s+(?:is|are)\s+(?:all\s+)?generated\b",
+                        re.I)
+# Texts that allow the change in some way ("without a migration"): no automatic check.
+_CONDITIONAL = _Lazy(r"\b(?:without|unless|except|before|after|if)\b", re.I)
 _FILLER = frozenset((
-    "any", "the", "all", "these", "those", "applied", "existing", "old", "files", "file",
+    "any", "the", "all", "these", "those", "applied", "old", "files", "file",
     "anything", "in", "under", "inside", "of", "to", "at", "hand-written", "any", "every",
     "folder", "directory", "dir"))
 _ENDS = frozenset(("by", "directly", "manually", "unless", "until", "because", "since", "as",
@@ -226,14 +243,23 @@ def derive_check(rule):
         return None
     text = " ".join(rule.get("text", "").split())
     forbids = False
+    names = set()
+    for glob in paths:
+        names |= _static_names(glob)
+    gen = _GENERATED.search(text)
+    generated = bool(gen) and (gen.group("who").lower().strip("/") in names
+                               or "/" in gen.group("who"))
+    if _CONDITIONAL.search(text) and not _LEAVE.search(text):
+        return None
     for m in _FORBID.finditer(text):
         if _names_the_path(m.group("rest"), paths):
             forbids = True
     if not forbids:
-        forbids = bool(_LEAVE.search(text) or _FROZEN.search(text))
+        forbids = bool(_LEAVE.search(text) or _FROZEN.search(text) or generated)
     if not forbids:
         return None
-    return {"tool": "Write", "glob": paths[0]}
+    # `tool: "Edit"` marks a derived check; a person's `strike` rewrites it to "Write".
+    return {"tool": "Edit", "glob": paths[0]}
 
 
 # ---------------------------------------------------------------- what breaks a rule
@@ -281,25 +307,31 @@ def _written_paths(words, targets):
     return paths
 
 
-def _untracked(root, rel):
-    """True only when git answers that `rel` is not tracked. No git, or not a repository, or any
-    other trouble: False, so nothing changes."""
-    if not rel:
-        return False
+def _git_out(root, *args):
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files", "--error-unmatch", "--", rel],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-                             check=False)
+        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=3, check=False)
     except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
+def _untracked(root, rel):
+    """True only when git lists `rel` as untracked and not ignored, in a repository that has a
+    commit. No git, no commits, an ignored file or any other trouble: False, so nothing changes."""
+    if not rel or _git_out(root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         return False
-    return out.returncode == 1
+    listed = _git_out(root, "ls-files", "--others", "--exclude-standard", "--", rel)
+    return bool(listed and listed.strip())
 
 
-def _in_glob(glob, path, root, cwd):
-    """A path inside the glob that git tracks (or may track: no git answer means yes). A file git
-    does not track, such as the one `npm run migrate:new` just made, is not a break."""
+def _in_glob(glob, path, root, cwd, derived=False):
+    """A path inside the glob. For a derived check (`tool` "Edit") a file git does not track, such
+    as the one `npm run migrate:new` just made, is not a break."""
     rel = scope.relpath_of(path, root, cwd)
-    return rel is not None and scope.in_scope(glob, rel, root) and not _untracked(root, rel)
+    if rel is None or not scope.in_scope(glob, rel, root):
+        return False
+    return not (derived and _untracked(root, rel))
 
 
 def breaks(rule, tool, tool_input, root, cwd):
@@ -309,11 +341,13 @@ def breaks(rule, tool, tool_input, root, cwd):
     if not check or not isinstance(tool_input, dict):
         return None
     glob, prefix = check.get("glob"), check.get("prefix")
+    derived = check.get("tool") == "Edit"
     if tool in WRITE_TOOLS:
         if not glob:
             return None
         path = tool_input.get("notebook_path" if tool == "NotebookEdit" else "file_path")
-        return "sure" if isinstance(path, str) and _in_glob(glob, path, root, cwd) else None
+        return "sure" if isinstance(path, str) and _in_glob(glob, path, root, cwd, derived) \
+            else None
     if tool != "Bash" or not isinstance(tool_input.get("command"), str):
         return None
     command = tool_input["command"]
@@ -324,7 +358,8 @@ def breaks(rule, tool, tool_input, root, cwd):
             words = []
         if prefix and scope.prefix_matches(prefix, words):
             return "sure"
-        if glob and any(_in_glob(glob, p, root, seg_cwd) for p in _written_paths(words, targets)):
+        if glob and any(_in_glob(glob, p, root, seg_cwd, derived)
+                        for p in _written_paths(words, targets)):
             return "sure"
     if glob:
         for kind, rels, words in scope.bash_touches(command, root, cwd):
