@@ -26,9 +26,36 @@ _TOKENS = [
     ("bearer token", re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/-]{20,}=*"), r"\1" + SECRET),
 ]
 
-# A name that marks its value as secret: in .env files and in NAME=value assignments.
-_SECRET_NAME = re.compile(
-    r"KEY|SECRET|TOKEN|PASS|PWD|AUTH|CREDENTIAL|PRIVATE|SALT|COOKIE|SESSION|DSN", re.I)
+# A name that marks its value as secret, in .env files and in NAME=value assignments. A name is
+# split into parts on "_", "-", "." and camelCase; a part is secret when it is one of the words
+# below (or its plural), or ends in one after a known prefix (apikey, authtoken, dbpassword).
+# So api_key, authToken and DB_PASSWORD are secret; monkey, authors and tokenizer are not.
+_SECRET_WORDS = ("key", "secret", "token", "pass", "password", "passwd", "passphrase", "pwd",
+                 "auth", "credential", "private", "salt", "cookie", "session", "dsn")
+_SECRET_PREFIXES = ("api", "access", "auth", "client", "secret", "private", "master", "admin",
+                    "db", "app", "refresh", "session", "signing", "encryption", "ssh", "root",
+                    "user", "account", "service", "bearer", "id")
+_NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+
+
+def _secret_part(part):
+    part = part.lower()
+    if part in _SECRET_WORDS or (part.endswith("s") and part[:-1] in _SECRET_WORDS):
+        return True
+    for word in _SECRET_WORDS:
+        if part.endswith(word) and part[:-len(word)] in _SECRET_PREFIXES:
+            return True
+    return False
+
+
+def is_secret_name(name):
+    """True when a part of `name` is a secret word: api_key, authToken, DB_PASSWORD."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    return any(_secret_part(p) for p in parts)
+
+
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
 # number (ports included), or a short word of letters only.
 _HARMLESS_VALUE = re.compile(r"^(?:true|false|[+-]?\d+(?:\.\d+)?|[A-Za-z]{1,16})$", re.I)
@@ -37,7 +64,7 @@ _URL_WITH_USER = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+@")
 _SHORT_VALUE = 4
 
 # NAME=value, export NAME=value, NAME = value, NAME: value, "name": "value" (JSON and YAML).
-# The name is judged by _SECRET_NAME.
+# The name is judged by is_secret_name.
 _ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
     r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`,}\\]+)")
@@ -162,7 +189,7 @@ def load_env_values(root):
                 key, value = m.group(1), _parse_env_value(m.group(2))
                 if not value:
                     continue
-                if (_SECRET_NAME.search(key) or _URL_WITH_USER.match(value)
+                if (is_secret_name(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
     return sorted(values, key=len, reverse=True)
@@ -194,7 +221,7 @@ def _scrub_once(text, env_values, use_entropy, hits):
     def assign(m):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        if not _SECRET_NAME.search(name) or len(bare) < 4 or bare.startswith(SECRET):
+        if not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET):
             return m.group(0)
         if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
             return m.group(0)

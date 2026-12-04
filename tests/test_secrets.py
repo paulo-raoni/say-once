@@ -50,6 +50,41 @@ class Assignments(unittest.TestCase):
                 self.assertEqual(hits, [])
 
 
+class NameParts(unittest.TestCase):
+    """Revision 5 item 5: a secret word must be a part of the name, not any substring."""
+
+    def test_names(self):
+        for name in ("api_key", "authToken", "DB_PASSWORD", "apikey", "authtoken", "APIKey",
+                     "client-secret", "session.cookie", "GITHUB_TOKEN", "x_pwd", "dbpassword",
+                     "SECRET", "privateKey", "DSN"):
+            with self.subTest(name=name):
+                self.assertTrue(secrets.is_secret_name(name))
+        for name in ("monkey", "authors", "tokenizer", "keyboard", "passenger", "AuthorName",
+                     "NODE_ENV", "PORT", "compass", "turkey"):
+            with self.subTest(name=name):
+                self.assertFalse(secrets.is_secret_name(name))
+
+    def test_prose_like_colons_survive(self):
+        for text in ("monkey: banana", "authors: list them in AUTHORS.md",
+                     "tokenizer: use tiktoken2", "passenger: seat 12A"):
+            with self.subTest(text=text):
+                self.assertEqual(scrub(text), (text, []))
+        for text, needle in (("api_key: Hq7w", "Hq7w"), ("authToken: Hq7w", "Hq7w"),
+                             ("DB_PASSWORD=Hq7w", "Hq7w")):
+            with self.subTest(text=text):
+                self.assertNotIn(needle, scrub(text)[0])
+
+    def test_env_keys_use_name_parts(self):
+        root = tempfile.mkdtemp(prefix="say-once-env-")
+        try:
+            with open(os.path.join(root, ".env"), "w") as f:
+                f.write("AUTHOR=paulo\nAPI_KEY=ab\nMONKEY_COUNT=3\n")
+            values = secrets.load_env_values(root)
+            self.assertEqual(sorted(values), ["ab"])
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class Prose(unittest.TestCase):
     def test_staging_password(self):
         clean, hits = scrub("the staging password is Winter2026x")
