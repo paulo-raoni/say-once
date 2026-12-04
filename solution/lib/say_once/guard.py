@@ -24,18 +24,21 @@ _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
 _PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
 
-# A secret source written into an instruction file: a .env file, or a shell expansion.
-_ENV_FILE = re.compile(r"(?:^|[\s/'\"=<])\.env(?:rc|\.[A-Za-z0-9_.-]+)?(?=$|[\s'\";|&)>])")
-_ENV_SAMPLE = re.compile(r"\.env\.(?:example|sample|template)\b")
-_EXPANSION = re.compile(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
 _INSTRUCTION = r"""['"]?[^\s'"|;&<>]*(?:CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules/[^\s'"|;&<>]*)"""
 _WRITE_INSTRUCTION = re.compile(
     r">>?\|?\s*" + _INSTRUCTION + r"|\btee\b[^|;&]*" + _INSTRUCTION
     + r"|\b(?:cp|mv|install|rsync|dd|ln)\b[^|;&]*" + _INSTRUCTION
     + r"|\bsed\b[^|;&]*\s-[A-Za-z]*i[^|;&]*" + _INSTRUCTION)
-_QUOTED_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1[^\n]*\n(.*?)(?:\n\2\s*(?:\n|$)|$)", re.S)
-_ANY_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)(?:\n\2\s*(?:\n|$)|$)", re.S)
-_QUOTED_PROSE = re.compile(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'")
+# A secret source in a command that writes an instruction file (a coarse rule, accepted: CLAUDE.md
+# is better edited with the Edit tool, whose new text the scrubber sees).
+# An env file, after quotes and backslashes are removed: .env, .env*, ?env, *env, .e?v, [.]env.
+_ENV_REF = re.compile(r"(?:\.|\?|\*|\[\.\])[e?*\[][n?*\]][v?*]|\.e[?*]|\.en[?*]")
+_ENV_READERS = re.compile(r"\bprintenv\b|(?:^|[\s;|&(`])env(?=$|[\s;|&)>`])|os\.environ|"
+                          r"process\.env|\bENV\[")
+_SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
+_ONE_LINER = re.compile(
+    r"(?:^|[\s;|&(])(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)\s+(?:\S+\s+)*?"
+    r"-[A-Za-z]*[ce](?=$|\s|['\"])")
 # Ids that the entropy step would take for keys: commit hashes and UUIDs.
 _IDS = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\b")
 
@@ -113,18 +116,22 @@ def bash_writes_store(command):
     return False
 
 
-def bash_writes_secret_source(command):
-    """True when a command writing an instruction file reads a .env file or expands a variable."""
-    if not _WRITE_INSTRUCTION.search(command):
-        return False
-    # A .env named as a file, not inside heredoc text or a quoted sentence.
-    as_file = _QUOTED_PROSE.sub("''", _ANY_HEREDOC.sub("", command))
-    if _ENV_FILE.search(_ENV_SAMPLE.sub("", as_file)):
+def bash_writes_instruction(command):
+    """True when a command writes CLAUDE.md, CLAUDE.local.md or .claude/rules: a redirect, tee,
+    sed -i, a copy, or a script one-liner that names one of them."""
+    if _WRITE_INSTRUCTION.search(command):
         return True
-    # Text in a quoted heredoc or in single quotes is not expanded by the shell.
-    unexpanded = _QUOTED_HEREDOC.sub("", command)
-    unexpanded = re.sub(r"'[^']*'", "''", unexpanded)
-    return bool(_EXPANSION.search(unexpanded))
+    return bool(_ONE_LINER.search(command) and _NAMES_INSTRUCTIONS.search(command))
+
+
+def bash_writes_secret_source(command):
+    """True when a command writing an instruction file also holds a secret source: an env file,
+    an environment reader, or any $-expansion or command substitution."""
+    if not bash_writes_instruction(command):
+        return False
+    unquoted = re.sub(r"['\"\\]", "", command)
+    return bool(_ENV_REF.search(unquoted) or _ENV_READERS.search(command)
+                or _SUBSTITUTION.search(command))
 
 
 def on_PreToolUse(payload, ctx):
@@ -151,10 +158,11 @@ def on_PreToolUse(payload, ctx):
             return {"deny": STORE_REFUSAL}
         if _NAMES_INSTRUCTIONS.search(command):
             if bash_writes_secret_source(command):
-                return {"deny": "say-once: this command would copy a .env file or expand a "
-                                "variable into an instruction file, which may put a secret "
-                                "there. Write the text out instead, and say where a secret "
-                                "lives rather than its value."}
+                return {"deny": "say-once: this command writes an instruction file and also "
+                                "reads an env file, the environment, or a $-expansion or "
+                                "substitution, which may put a secret there. Edit the file with "
+                                "the Edit tool instead, and say where a secret lives rather "
+                                "than its value."}
             kinds = _secret_kinds([_IDS.sub("ID", command)], ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, "an instruction file")}

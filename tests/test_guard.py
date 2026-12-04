@@ -136,14 +136,29 @@ class BashIntoInstructions(GuardCase):
             with self.subTest(cmd=cmd):
                 self.assertIsNotNone(self.bash(cmd))
 
+    def test_secret_source_forms_refused(self):
+        """Revision 5 item 4: coarse rule, one test per form."""
+        for cmd in ("cat .env* >> CLAUDE.md", "cat ?env >> CLAUDE.md", "cat .e''nv >> CLAUDE.md",
+                    'cat ".env" > CLAUDE.local.md', "cat [.]env >> CLAUDE.md",
+                    "printenv API_TOKEN >> CLAUDE.md", "env | grep TOKEN >> CLAUDE.md",
+                    "cat `echo .e``nv` >> CLAUDE.md", "echo $(cat x) >> CLAUDE.md",
+                    "echo `whoami` | tee -a .claude/rules/a.md",
+                    "sed -i \"s/x/$Y/\" CLAUDE.md",
+                    "python3 -c \"import os; open('CLAUDE.md','a').write(os.environ['T'])\"",
+                    "python3 -c \"open('CLAUDE.md','a').write(open('.env').read())\"",
+                    "node -e \"require('fs').appendFileSync('CLAUDE.md', process.env.T)\"",
+                    "cat >> CLAUDE.md <<'EOF'\nThe token is in .env as API_TOKEN.\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNotNone(self.bash(cmd))
+
     def test_ordinary_commands_allowed(self):
         sha = "0123456789abcdef0123456789abcdef01234567"
         for cmd in ("git diff " + sha + " -- CLAUDE.md", "git log --oneline -- CLAUDE.md",
                     "grep -n make CLAUDE.md", "cat CLAUDE.md",
                     "echo '- use make test' >> CLAUDE.md",
                     "git show 123e4567-e89b-42d3-a456-426614174000 CLAUDE.md",
-                    "cat >> CLAUDE.md <<'EOF'\nThe token is in .env as API_TOKEN.\nEOF",
-                    "grep \"$PATTERN\" CLAUDE.md", "cat .env.example"):
+                    "grep \"$PATTERN\" CLAUDE.md", "cat .env.example",
+                    "cat .env | wc -l", "echo $HOME"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
 
