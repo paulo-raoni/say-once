@@ -376,21 +376,22 @@ def _runs_say_once(words):
 def _exempt_say_once(command, touches, root, cwd):
     """`touches` from bash_touches, with say-once's own segments judged only on their redirect
     targets: its arguments name rule scopes, not files it touches. A say-once segment holding a
-    command or process substitution is judged whole, since the shell runs what is inside it."""
+    command or process substitution in any token, a redirect's operand included, is judged
+    whole, since the shell runs what is inside it."""
     segments = []
     for tokens in split_segments(command):
         words, targets = _split_redirects(strip_assignments(tokens))
         if words or targets:
-            segments.append(targets)
+            segments.append((tokens, targets))
     if len(segments) != len(touches):
         return touches
     out = []
-    for targets, (kind, rels, words) in zip(segments, touches):
+    for (tokens, targets), (kind, rels, words) in zip(segments, touches):
         if kind == "cd":
             if len(words) > 1 and words[1] != "-":
                 cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
         elif _runs_say_once(words) and not any(
-                re.search(r"`|\$\(|[<>]\(", w) for w in words):
+                re.search(r"`|\$\(|[<>]\(", t) for t in tokens):
             if targets:
                 rels = [r for r in (relpath_of(t, root, cwd) for t in targets) if r is not None]
                 out.append(("write", rels, []))

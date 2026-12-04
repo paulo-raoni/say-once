@@ -355,6 +355,18 @@ class SayOnceExempt(ScopeCase):
     def test_process_substitution_is_still_judged(self):
         self.assertRefused("say-once list >(tee web/legacy/y)")
 
+    def test_process_substitution_after_redirect_is_still_judged(self):
+        self.assertRefused("say-once list > >(tee web/legacy/y)")
+
+    def test_process_substitution_after_stderr_redirect_is_still_judged(self):
+        self.assertRefused("say-once list 2> >(tee web/legacy/y)")
+
+    def test_process_substitution_after_append_is_still_judged(self):
+        self.assertRefused("say-once list >> >(tee web/legacy/y)")
+
+    def test_process_substitution_after_input_redirect_is_still_judged(self):
+        self.assertRefused("say-once list < <(cp a web/legacy/y)")
+
 class Attack(ScopeCase):
     def test_tool_input_and_prompt_never_stored(self):
         token = gh_token()
