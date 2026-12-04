@@ -676,3 +676,129 @@ The prediction was written at 2026-12-04T19:56:13Z, before mutating.
 
 The probe scripts and the sample project were created in the session scratchpad and removed. No
 `__pycache__` was left in the worktree. Nothing was pushed.
+
+## Fixes 2
+
+Revision 5 from the executor, after the review of fixes above. These are claims; the diff is the
+evidence. There is one commit per item. Every attack test was seen failing before its fix, except
+where noted below.
+
+### What changed, item by item
+
+1. **Quoted and verb-joined values** (`eea1783`).
+   - The prose rule skips connecting words to reach the value: "set to", "changed to", "stored
+     as", "now", "still", "the", "a".
+   - It accepts "was" beside "is".
+   - It redacts a quoted value inside its quotes.
+   - The old stop-list is gone. Only a location ("in", "at", "under", "stored in", "kept in", and
+     so on) stops the rule.
+   - Seen failing: 6 of the 7 phrasings, across the scrubber, the store and the guard.
+     `password='X'` was already caught by the assignment rule.
+   - The location cases ("the token is in .env", "the password is stored in the vault") are new
+     regression tests that already passed.
+2. **The re-scan runs with the entropy step** (`942ff29`). A random key with no keyword is gone
+   from both skipped files (status "bogus", and a file named `notes.json`). The session id
+   survives in both.
+3. **The re-scan never loses a rule** (`d9cb781`).
+   - A parsed record is now scrubbed one string at a time, keys included, so it always stays
+     valid JSON. A private-key header in an unknown field is removed, and the rule keeps its id,
+     said_at, text and status.
+   - A file that does not parse, and whose scrubbed text would have no id or said_at, is replaced
+     by a retired placeholder:
+     - the same id;
+     - text "(unreadable rule, redacted by say-once)";
+     - status_reason "redacted by say-once: unreadable".
+
+     It is still named as skipped, so Claude can tell the person.
+4. **Secret sources written into instruction files** (`3ba3326`): the coarse rule, as specified.
+   - **Writes:** `>`, `>>`, `tee`, `sed -i`, a copy, or a `-c`/`-e` one-liner (python, node, perl,
+     ruby, or a shell) that names an instruction file.
+   - **Sources:** an env file reference, read after quotes and backslashes are removed (`.env`,
+     `.env*`, `?env`, `*env`, `[.]env`, `.e''nv`); `printenv`, a bare `env`, `os.environ`,
+     `process.env`; any `$`-expansion, backtick or `$(…)`.
+   - **One case flipped** from allowed to refused: a heredoc whose text mentions ".env". That is
+     the accepted cost of the coarse rule.
+   - Commands that do not write instruction files (`cat .env | wc -l`, `echo $HOME`,
+     `grep "$X" CLAUDE.md`) stay allowed.
+5. **Secret names by parts** (`d6e0100`). `is_secret_name` splits a name on `_`, `-`, `.` and
+   camelCase.
+   - A part counts when it is a secret word (or its plural), or when it ends in one after a known
+     prefix: `apikey`, `authtoken`, `dbpassword`.
+   - A plain suffix match would make "monkey" secret, so the prefix has to be known.
+   - The same function judges `.env` keys.
+6. **The marker is not a keyword** (`6615f10`). The one-character fix (`\[` in the prose
+   look-behind) landed with item 1's rewrite, so this commit is the test. I saw it fail by taking
+   the `\[` out again, and the output was then "Step [secret]: [secret] make".
+   - Item 8 then made `AUTH_ENABLED=1` harmless, so in `96d73be` the test moved to
+     `AUTH_CODE=x9`, with the same intent.
+7. **More store-guard forms** (`2fcfca7`). Now refused:
+   - `sudo` with options, `\rm`, `bash -c`/`sh -c`;
+   - `find … -delete`/`-exec`;
+   - `truncate`, `unlink`, `touch`;
+   - `git checkout`/`restore`/`clean` naming `.say-once`;
+   - a `$VAR` path in a destructive command when `.say-once` appears anywhere in the command.
+
+   14 of 16 forms failed first. `command rm` and `sh -c "echo x > .say-once/…"` were already
+   refused, by the prefix strip and the redirect rule.
+8. **Flags and small numbers** (`96d73be`). `true`, `false` and 1 to 3 digit numbers are never
+   collected from any `.env` key.
+   - Seen failing: with `SESSION_SECURE=true` and `AUTH_ENABLED=1`, the CLAUDE.md edits
+     "Keep strict mode true", "construe it", "Step 1: run make" and "Use Node 18.1" were all
+     refused. Now they are allowed.
+   - Two older tests used such a value as their secret. They now use `AUTH_CODE=x9` and
+     `AUTH_CODE=a7`, with the same intent. Neither assertion was loosened.
+9. **Module order** (`1c70c40`). `MODULES` is now
+   `("guard", "expire", "remember", "scope", "failures", "enforce", "tidy")`.
+   - The test uses a stub `expire` defined inside the test. It failed on the order and, with the
+     order check taken out, on the behaviour: the ended rule was still recalled.
+
+### Gates, run on the final code
+
+1. `python3 -B -m unittest discover -s tests -v`: 128 tests, OK, 7.8 s.
+2. Python 3.9: `tests/run-py39` passes, 128 tests, 3 skipped (no git or make in the image).
+3. `claude plugin validate solution`: passed, with the same 2 warnings as before (bin/, no icon).
+   `claude plugin validate .`: passed.
+4. `sh -n` passes on all three scripts, and they are all `100755`.
+5. **`./check`: FAIL on "no secrets", which my code did not cause (blocked).**
+   - The hit is `plan/s1/audit.md`, line 621: a literal private-key header in finding 8 of the
+     "Review of fixes" section, committed in `4531835`.
+   - The task says to leave the reviewer's sections as they are, so I did not edit it. The
+     author can rewrite that phrase (for example "a PEM private-key header") to make the gate
+     pass again.
+   - Everything I added passes the scan.
+   - The other lines are as expected: the README FAIL and the `.worklog` WARN.
+6. **Secret search over `git diff main`:** 1 hit, the same line. Excluding the reviewer's
+   section, 0 hits.
+7. No-git mode: OK, 1 skipped.
+8. E2E: 3 runs on the final code.
+   - **Run 1:** an error. I did not capture the traceback.
+   - **Run 2:** a failure. Haiku saved the rule without `--why`, so `why` was "not given".
+   - **Run 3:** passed (14.9 s).
+   - **Between runs 2 and 3:** a manual session 1 with the same prompt. Haiku passed `--why "the
+     npm script is broken"` and the rule was saved with it.
+
+   I read this as model variance, not a code defect, but run 1 is undiagnosed. I did not loosen
+   the test. Every run cleaned up: the transcript listing matched, the plugin data folder was
+   empty, and no sample was left. The manual run's folders were removed by the same diff.
+
+### Disagreements and things not done
+
+- **`plan/hardening.md` is outside my boundary.** The task says new phrasings go there for S7,
+  but the boundary forbids other `plan/` files. These phrasings from the review are still not
+  caught, for the author to carry over:
+  - "api key (X)";
+  - "--password X";
+  - "mysql -pX";
+  - "Bearer X" under 20 characters;
+  - "user:X@host" without a scheme.
+- **New with the name-part rule:** names like `AuthorName` or `MONKEY_COUNT` in `.env` are no
+  longer secret keys. Their values follow the "clearly harmless" rule instead.
+- **Still true from the review (note 9):** `add_item` on a full list of 500 raises. S2's caller
+  should cap the list.
+
+### Housekeeping
+
+- **Processes:** every `claude -p` and docker run was in the foreground and has exited.
+- **Cleanup:** the debug sample `~/say-once-dbg-s1`, its transcript folder and the plugin data
+  folder were removed. I checked by diffing the listing.
+- **Repository and scratch:** no `__pycache__` in the worktree, and the scratch files are removed.
