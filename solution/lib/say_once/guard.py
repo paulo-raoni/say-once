@@ -19,6 +19,25 @@ _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 _STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
+_STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd"}
+_SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
+_SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
+_PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
+
+# A secret source written into an instruction file: a .env file, or a shell expansion.
+_ENV_FILE = re.compile(r"(?:^|[\s/'\"=<])\.env(?:rc|\.[A-Za-z0-9_.-]+)?(?=$|[\s'\";|&)>])")
+_ENV_SAMPLE = re.compile(r"\.env\.(?:example|sample|template)\b")
+_EXPANSION = re.compile(r"\$(?:\{[A-Za-z_][A-Za-z0-9_]*[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+_INSTRUCTION = r"""['"]?[^\s'"|;&<>]*(?:CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules/[^\s'"|;&<>]*)"""
+_WRITE_INSTRUCTION = re.compile(
+    r">>?\|?\s*" + _INSTRUCTION + r"|\btee\b[^|;&]*" + _INSTRUCTION
+    + r"|\b(?:cp|mv|install|rsync|dd|ln)\b[^|;&]*" + _INSTRUCTION
+    + r"|\bsed\b[^|;&]*\s-[A-Za-z]*i[^|;&]*" + _INSTRUCTION)
+_QUOTED_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1[^\n]*\n(.*?)(?:\n\2\s*(?:\n|$)|$)", re.S)
+_ANY_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)(?:\n\2\s*(?:\n|$)|$)", re.S)
+_QUOTED_PROSE = re.compile(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'")
+# Ids that the entropy step would take for keys: commit hashes and UUIDs.
+_IDS = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\b")
 
 
 def _parts(path):
@@ -64,19 +83,48 @@ def _secret_refusal(kinds, where):
             % (", ".join(kinds), where))
 
 
+def _command_words(segment):
+    """The words of one command segment, without leading VAR=value and wrappers like sudo."""
+    words = segment.split()
+    while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0])
+                     or os.path.basename(words[0]) in _PREFIX_WORDS):
+        words = words[1:]
+    return words
+
+
 def bash_writes_store(command):
+    """True when a Bash command could write, move or delete anything under .say-once/."""
     if _REDIRECT_INTO_STORE.search(command):
         return True
     for segment in _SEGMENT_SPLIT.split(command):
-        words = segment.split()
-        if not words or not _STORE_IN_TEXT.search(segment):
+        if not _STORE_IN_TEXT.search(segment):
             continue
+        words = _command_words(segment)
+        if not words:
+            continue
+        first = os.path.basename(words[0])
         names = [os.path.basename(w) for w in words]
-        if "tee" in names:
+        if first in _STORE_TOOLS or "tee" in names:
             return True
         if "sed" in names and _SED_INPLACE.search(segment):
             return True
+        if _SCRIPT_TOOLS.match(first) and _SCRIPT_FLAG.search(segment):
+            return True
     return False
+
+
+def bash_writes_secret_source(command):
+    """True when a command writing an instruction file reads a .env file or expands a variable."""
+    if not _WRITE_INSTRUCTION.search(command):
+        return False
+    # A .env named as a file, not inside heredoc text or a quoted sentence.
+    as_file = _QUOTED_PROSE.sub("''", _ANY_HEREDOC.sub("", command))
+    if _ENV_FILE.search(_ENV_SAMPLE.sub("", as_file)):
+        return True
+    # Text in a quoted heredoc or in single quotes is not expanded by the shell.
+    unexpanded = _QUOTED_HEREDOC.sub("", command)
+    unexpanded = re.sub(r"'[^']*'", "''", unexpanded)
+    return bool(_EXPANSION.search(unexpanded))
 
 
 def on_PreToolUse(payload, ctx):
@@ -102,7 +150,12 @@ def on_PreToolUse(payload, ctx):
         if bash_writes_store(command):
             return {"deny": STORE_REFUSAL}
         if _NAMES_INSTRUCTIONS.search(command):
-            kinds = _secret_kinds([command], ctx.root, use_entropy=False)
+            if bash_writes_secret_source(command):
+                return {"deny": "say-once: this command would copy a .env file or expand a "
+                                "variable into an instruction file, which may put a secret "
+                                "there. Write the text out instead, and say where a secret "
+                                "lives rather than its value."}
+            kinds = _secret_kinds([_IDS.sub("ID", command)], ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, "an instruction file")}
     return None
