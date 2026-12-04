@@ -20,6 +20,12 @@ Critique of the design: `plan/critique.md`.
   PRIVATE, SALT, COOKIE, SESSION, DSN, or a URL value with credentials) always redacted; under any
   other key kept only when clearly harmless (true/false, a number, a port, a short letters-only
   word), otherwise redacted. Losing a secret scores 0; over-redacting only uglifies a rule.
+  Values under 4 characters are matched as whole words only (owner, 2026-12-04).
+  `true`/`false` and numbers of 1–3 digits are harmless even under a secret-looking key.
+- Fix rounds: at most one fix round after a slice's review. After it, the slice is reopened only
+  for a regression (something that worked and broke) or a secret of a known shape getting through
+  (an exact `.env` value, a known token shape, a random-looking string). Natural-language
+  phrasings and other edge cases go into `plan/hardening.md` and are handled in S7.
 - Git: never squash, rebase or force-push in this repo; this challenge rule wins over the owner's
   global rules. Each slice lands through its own GitHub pull request, merged with a merge commit,
   never a squash or rebase merge.
@@ -60,6 +66,7 @@ testing on fresh projects. At most three lanes run at once.
 | Sun 6 night | S7: all six jobs end to end on a fresh sample project; testing and fixing begins |
 | Mon 7 morning | all seven slices landed |
 | Mon 7 – Tue 8 | testing on fresh projects, fixes, extensions (only once S7 passed), README, demo video |
+| Tue 8, after the last Python 3.9 run | remove the docker image: `docker rmi python:3.9-slim` |
 | **Tue 8, 23:00** | **freeze**: no plugin changes after this |
 | Wed 9, before 09:00 | `./check`, final push, submit |
 
@@ -151,3 +158,16 @@ print one line and exit 1, so Claude knows a save did nothing (finding 8).
 
 Candidates: retire rules that never matter (never shown in N sessions); back a rule with a check
 (test or lint) where one fits; turn a command that keeps failing into an instruction.
+
+## Decided while Paulo was away
+
+- 2026-12-04, PRs blocked, then unblocked: `gh` was missing, so for a short while landed lanes were
+  to be merged into a local `integration` branch. Withdrawn the same evening on Paulo's word (`gh`
+  installed and logged in): every slice lands through its own pull request against main, merged
+  with a merge commit, in slice order. No `integration` branch was ever created.
+- 2026-12-04, S5 starts with S2 and S3: S5 touches none of their files and needs only S1, so it is
+  the third lane as soon as S1 has merged, instead of waiting for Sunday. Reason: three
+  lanes is the agreed maximum and nothing else is ready to fill it; S4 still waits for S2.
+- 2026-12-04, S1 module order: `expire` runs right after `guard` (added to S1 revision 5 as item 9,
+  not a review fix), so a rule that just ended is not recalled or shown in the same answer. Reason:
+  otherwise S5 would have to edit S1's dispatcher from its own lane.

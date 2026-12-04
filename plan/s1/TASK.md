@@ -444,3 +444,64 @@ that is clearer. Gates: all of the original gates, plus the levels in item 7.
 10. **Protocol mentions scope.** The SessionStart protocol (`remember.PROTOCOL`, still ≤ 600
     characters) adds: "if the rule is about specific folders, commands or words, pass `--path`,
     `--command` or `--keyword`".
+
+---
+
+## Revision 5: fixes after the review of revision 4 (`## Review of fixes` in the audit)
+
+Same branch, one commit per item, each attack test seen failing first. When you are done, add a
+`## Fixes 2` section to the audit.
+
+1. **Quoted and verb-joined values (finding 1).** "password is \"X\"", `password='X'`, "password is
+   set to X", "password was X", "the token is now X": the value is redacted. The never-a-value
+   words apply only when they are followed by a location ("in", "stored in", "kept in"), not
+   whenever they appear.
+2. **The re-scan runs with the entropy step (finding 2).** The system fields are already set aside
+   first. Test: a long random key with no keyword, in a rule file the re-scan skips, is gone from
+   disk.
+3. **The re-scan never loses a rule (finding 8).** If scrubbing an unparsable or skipped file would
+   leave text with no `id` or `said_at`, replace the file's content with a fixed placeholder record
+   instead: the same id from the file name, status `retired` and status_reason "redacted by
+   say-once: unreadable". Test with a private-key header in an unknown field.
+4. **Secret sources written into instruction files (finding 3).** Refuse any Bash command that
+   writes (`>`, `>>`, `tee`, `sed -i`, or a `-c`/`-e` one-liner) into CLAUDE.md, CLAUDE.local.md or
+   `.claude/rules`, and that also holds any of:
+   - a reference to an env file (`.env`, glob or quote forms included, such as `.e''nv`, `?env`,
+     `.env*`);
+   - `printenv`, `env`, `os.environ` or `process.env`;
+   - a `$`-expansion, or a backtick or `$(…)` substitution.
+
+   It is a coarse rule, and that is accepted: CLAUDE.md is better edited with the Edit tool, which
+   the scrubber sees.
+5. **Secret names only as name parts (finding 5).**
+   - `KEY`, `TOKEN`, `AUTH` and the rest match a name part: split the name on `_`, `-`, `.` and
+     camelCase boundaries, then compare each part.
+   - A part may also end in the word (`apikey`, `authtoken`).
+   - So "monkey: banana", "authors:" and "tokenizer:" are not secrets, while `api_key:`,
+     `authToken:` and `DB_PASSWORD=` are.
+   - The same rule applies to `.env` keys.
+6. **The marker is not a keyword (finding 6).** `[secret]` is never read as the keyword "secret":
+   "Step 1: run make" with a short `.env` value of `1` gives "Step [secret]: run make", not
+   "[secret]: [secret] make".
+7. **More store-guard forms (finding 7).** `sudo …`, `\rm`, `command rm`, `bash -c`/`sh -c` with a
+   string touching `.say-once`, `find … -delete`/`-exec`, `truncate`, `unlink`, `touch`,
+   `git checkout`/`git restore`/`git clean` naming `.say-once`, and a `$VAR` expansion used as a
+   path in a destructive command together with `.say-once` anywhere in the command: refused with the
+   store refusal. One test per form.
+8. **Flags and small numbers (finding 4, owner's decision).** `true`/`false` and numbers of 1 to
+   3 digits count as harmless even under a secret-looking key: never redacted, never a reason to
+   refuse an edit. Tests: with `SESSION_SECURE=true` and `AUTH_ENABLED=1` in `.env`, CLAUDE.md edits
+   holding "true", "construe", "Step 1" and "18.1" are allowed.
+
+This is S1's last fix round (owner's rule). After it, a reviewer reopens S1 only for a regression.
+A new phrasing or edge case goes into `plan/hardening.md` for S7.
+
+Gates: all of the earlier gates; the fast set stays under about 10 seconds.
+
+### Revision 5, item added for S5's sake (not a review fix; do it with the rest)
+
+9. **Module order.** In `main.MODULES`, put `expire` right after `guard`:
+   `("guard", "expire", "remember", "scope", "failures", "enforce", "tidy")`. A rule that has ended
+   is then marked before `remember` recalls it and before `scope` shows it. Test with a stub
+   `expire` module defined inside the test (not a file in `solution/`): it marks a rule expired in
+   `on_SessionStart`, and the same SessionStart answer does not recall that rule.

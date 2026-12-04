@@ -207,3 +207,6 @@ Nothing from a tool's input or a prompt is written anywhere: only rule ids go in
     it has not landed, name the limit in the audit.
 14. **Cut order if time runs short:** the "exists" clause, then `{a,b}`, then the extra read
     commands, then `rules_for_call`. Never cut items 1 or 5.
+15. **The 500-item cap.** `state.add_item` raises once a list holds 500 items (S1 `state.py`).
+    Catch it and treat the mark as not written, so the rule is given as context and never denied
+    (item 5).
