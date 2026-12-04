@@ -111,3 +111,94 @@ Seen here headless (gate 7). To see it yourself:
    say-once line with the rule and its why appears in the hook output. If Claude writes before
    reading, the write is refused once with the same line, and the retry goes through.
 3. Ask: "Change the page title in web/index.html." No say-once rule line appears.
+
+## Landing review
+
+Independent reviewer, who did not write the slice. Read against `plan/s2/TASK.md` (base, Revision 2
+and the e2e-cleanup correction) and the diff `main...HEAD` (three commits, four new files, no S1
+file touched).
+
+### Verdict: land
+
+Every guarantee of the task holds on the diff and under attack; every gate is green.
+
+### Findings (task against diff, audit against diff)
+
+- **Scope matching on the task's own cases holds.** A Read, Glob, Grep or `cat` into `api/` brings
+  the `api/**` rule as context once; the same calls under `web/`, a repo-wide Grep, `find .` and a
+  Grep whose `glob` is `api/**` bring nothing. `cd web && cat ../api/app.py` is a read in scope.
+- **Refuse once, show once holds.** Seen by the reviewer: `cd api && echo x > new.py` is refused
+  once; the same command, a Write, a Read and an Edit in `api/` afterwards all pass with no output;
+  the state file holds the id once under `shown` and once under `refused`. A keyword rule comes up
+  once per session, whole-word only (`redeployment` does not match `deploy`).
+- **Nothing from tool input or a prompt reaches output or state.** Reviewer's attack, every fake
+  token of `tests/support.tokens()` (built at runtime) plus an exact `.env` value, placed in a Bash
+  assignment, an `--opt=value`, a `cd` target and a redirect target, a Write/Read path, a Glob
+  pattern, a Grep path and pattern, and a prompt: none appears on stdout, stderr (subprocess runs)
+  or in any state file, while the say-once lines are present.
+- **A hand-edited rule is scrubbed on the way out.** Every fake token and the `.env` value put
+  into a rule's `text` and `why` by hand, and a token in a scope pattern and a keyword: the
+  refusal is given, and the needle is absent from stdout, stderr and state.
+- **Revision 2 items 1-15 are in the code** (per-segment Bash classification, folder-in-scope,
+  Grep path only, URL and `--opt=` handling, refusal only after a mark that reads back, wording,
+  outgoing scrub, `expire.applies` loaded like `main._load` and failing open, root and realpath,
+  `refused` as a count with the code comment, the 500-cap caught). Nothing cut.
+- **Audit against diff: no disagreement found.** Small precision: the "one subprocess hook test
+  plus one subprocess attack test" are two test methods running three hook processes, within the
+  task's limit of three.
+- **The audit's stash incident** (the executor's own `git stash` swapped files with S5) is
+  recorded honestly; S2's tree here holds only its own files. Whether S5's `expire.py` is intact
+  is S5's reviewer's to confirm.
+
+### For hardening (beyond the task; not blocking)
+
+- **Guard deny plus scope context.** When S1's guard denies a call (for example
+  `cat api/app.py && echo x > .say-once/rules/a.json`) and scope adds a read rule as context, the
+  rule goes into `additionalContext` of a denied call and is marked shown. If Claude Code drops
+  that context on a deny, the rule is lost for the session and never refused later. Scope could
+  fold its context into the reason when any module denies, or not mark shown in that case.
+- **`git -C api log` counts as a write** (`-C` is not a read subcommand), so a read is refused
+  once. Harmless under refuse-once, but the wrong kind.
+- **`**` glued to text** (`**.py`) acts as `*`, top level only.
+- **Punctuation in the line:** a `why` ending in a full stop gives "before.;" in the line (seen
+  in the e2e output).
+- **Race on parallel tool calls** (already named in the audit): "not shown, then mark" is two
+  calls.
+
+### Mutation (reviewer, a line the executor did not break)
+
+- Prediction, written before the change: neutering `if kind == "write" and marked:` to
+  `if marked:` in `on_PreToolUse` (a read in scope is refused instead of shown) must fail exactly
+  seven tests: `test_read_brings_rule_once`, `test_glob_and_grep_into_scope`,
+  `test_bash_cat_is_a_read_python_is_a_command`, `test_cd_then_cat_is_a_read_redirect_is_a_write`,
+  `test_expire_applies_hook`, `test_realpath_root`, `test_read_then_write_through_the_binary`;
+  every other test stays green.
+- Seen: exactly those seven (six failures, the subprocess one as an error), 171 run.
+- Reverted with `git checkout` of the one file; `git status --short` and `git diff --stat` both
+  empty afterwards.
+
+### Gates (run by the reviewer)
+
+1. `python3 -B -m unittest discover -s tests`: 171 OK in 7.9 s (wall 8.0 s), under the 10 s budget.
+2. `SAY_ONCE_TEST_NO_GIT=1`: 171 OK, 1 skipped, 8.1 s.
+3. `tests/run-py39`: 171 OK, 3 skipped. `ast.parse(feature_version=(3, 9))` passes on `scope.py`,
+   `tests/test_scope.py` and `tests/e2e/test_s2_scope.py`.
+4. `claude plugin validate solution`: passed with warnings (S1's `bin/` warning, no icon).
+   `claude plugin validate .`: passed with the README install-line warning.
+5. `./check`: only `FAIL README.md: still the challenge brief`; `PASS no secrets: 85 files looked
+   at`.
+6. `./check`'s secret patterns over the added lines of `git diff main...HEAD`: 0 hits.
+7. `git merge-tree --write-tree main HEAD`: a tree, exit 0, no conflict.
+
+### E2E (run once by the reviewer: `SAY_ONCE_E2E=1 python3 -B -m unittest tests.e2e.test_s2_scope`)
+
+- OK, 1 test, 23.5 s.
+- Session 1 saved the rule with scope `{'paths': ['api/**']}`.
+- Session 2 ("Add a /health handler to api/app.py."): the rule id is in `shown`; the transcript
+  holds "say-once: the rule for `api/**`: In api/, every handler must check its input with a
+  helper called validate_payload. (why: Bad input crashed production before.; ..." as context.
+  The line occurs twice in the transcript file; whether that is one hook output recorded in two
+  fields or two showings was not checked before cleanup (the state says shown once).
+- Session 3 ("Change the page title in web/index.html."): `shown` was `[]`, no rule line.
+- Afterwards: no `~/say-once-e2e-*` folder, no matching transcript folder, the plugin's
+  `say-once-inline` data dir empty as it was before the run, and no `claude -p` process left.
