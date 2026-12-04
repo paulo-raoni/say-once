@@ -1,0 +1,479 @@
+"""Scoped rules: a rule with paths, command prefixes or keywords comes up only in its scope.
+
+A read (Read, Glob, Grep, a read-only Bash segment) of a path in scope adds the rule as context
+once. The first write or command in scope, before the rule was shown, is refused once with the
+rule and its why; the retry goes through. A prompt holding a rule's keyword adds it as context.
+
+Only rule ids go into the session state; nothing from a tool's input or a prompt is stored.
+Every outgoing string is scrubbed again, so a rule file edited by hand is never echoed raw.
+"""
+
+import importlib
+import os
+import re
+import shlex
+
+from say_once import secrets, state
+from say_once import store as store_mod
+
+READ_TOOLS = ("Read", "Glob", "Grep")
+WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
+                 "awk", "nl", "diff", "stat", "file"}
+GIT_READS = {"log", "show", "diff", "status", "grep", "blame"}
+_FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0",
+                 "-fprintf", "-fls"}
+_SEPARATORS = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
+_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_WILD = re.compile(r"[*?\[{]")
+
+# `shown` is the only key S2 reads. `refused` is written only as a count of refusals, for the
+# audit and the S4 lane; nothing here decides anything from it.
+SHOWN = "shown"
+REFUSED = "refused"
+
+
+# ---------------------------------------------------------------- globs
+
+def _expand_braces(pattern):
+    """{a,b} alternatives, nested ones included; a brace with no comma stays literal."""
+    start = pattern.find("{")
+    while start != -1:
+        depth, parts, last = 0, [], start + 1
+        for i in range(start, len(pattern)):
+            c = pattern[i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    parts.append(pattern[last:i])
+                    if len(parts) > 1:
+                        head, tail = pattern[:start], pattern[i + 1:]
+                        out = []
+                        for p in parts:
+                            out += _expand_braces(head + p + tail)
+                        return out
+                    break
+            elif c == "," and depth == 1:
+                parts.append(pattern[last:i])
+                last = i + 1
+        start = pattern.find("{", start + 1)
+    return [pattern]
+
+
+def _translate(pattern):
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if pattern.startswith("**", i) and (i == 0 or pattern[i - 1] == "/"):
+            if i + 2 == n:
+                out.append(".*")
+                i += 2
+                continue
+            if pattern[i + 2] == "/":
+                out.append("(?:[^/]*/)*")
+                i += 3
+                continue
+        if c == "*":
+            while i < n and pattern[i] == "*":
+                i += 1
+            out.append("[^/]*")
+            continue
+        out.append("[^/]" if c == "?" else re.escape(c))
+        i += 1
+    return "".join(out)
+
+
+def _clean(path):
+    path = path.replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return re.sub(r"/{2,}", "/", path)
+
+
+def normalize_pattern(pattern, root=None):
+    """A pattern ending in `/`, or naming an existing folder, means everything under it."""
+    pattern = _clean(pattern)
+    if pattern.endswith("/"):
+        return pattern + "**"
+    if root and not _WILD.search(pattern) and os.path.isdir(os.path.join(root, pattern)):
+        return pattern.rstrip("/") + "/**"
+    return pattern
+
+
+def glob_match(pattern, relpath, root=None):
+    """True when `relpath` (relative to the root, `/` separators) matches `pattern`.
+
+    `**` is any number of folders (zero included); `*` and `?` stay within one folder;
+    `{a,b}` is alternatives. A path outside the root (None, or starting with `../` or `/`)
+    never matches. Matching is case-sensitive.
+    """
+    if relpath is None or not isinstance(pattern, str) or not pattern:
+        return False
+    relpath = _clean(relpath).rstrip("/")
+    if relpath in ("", ".") or relpath.startswith("../") or relpath == ".." \
+            or relpath.startswith("/"):
+        return False
+    pattern = normalize_pattern(pattern, root)
+    for alt in _expand_braces(pattern):
+        if re.match(r"(?:%s)\Z" % _translate(alt), relpath):
+            return True
+    return False
+
+
+def in_scope(pattern, relpath, root=None):
+    """A path matches, or is a folder at or under the pattern's folder (`api` for `api/**`).
+
+    The project root and folders above the pattern's folder are never in scope, so a repo-wide
+    Grep or `find .` brings nothing up.
+    """
+    if glob_match(pattern, relpath, root):
+        return True
+    full = normalize_pattern(pattern, root)
+    for alt in _expand_braces(full):
+        if alt.endswith("/**") and glob_match(alt[:-3], relpath):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- paths
+
+def _bases(root):
+    out = []
+    for base in (root, os.path.realpath(root)):
+        base = _clean(base).rstrip("/") or "/"
+        if base not in out:
+            out.append(base)
+    return out
+
+
+def relpath_of(path, root, cwd=None):
+    """`path` relative to the root, with `/` separators, or None when it lies outside."""
+    if not isinstance(path, str) or not path:
+        return None
+    path = _clean(os.path.expanduser(path))
+    if not path.startswith("/"):
+        path = _clean(cwd or root).rstrip("/") + "/" + path
+    path = os.path.normpath(path).replace("\\", "/")
+    for base in _bases(root):
+        if path == base:
+            return ""
+        if path.startswith(base.rstrip("/") + "/"):
+            return path[len(base.rstrip("/")) + 1:]
+    return None
+
+
+def _fixed_folders(pattern):
+    """The leading folders of a glob pattern, up to its first wildcard."""
+    parts = _clean(pattern).split("/")
+    fixed = []
+    for part in parts[:-1]:
+        if _WILD.search(part):
+            break
+        fixed.append(part)
+    return "/".join(fixed)
+
+
+# ---------------------------------------------------------------- bash
+
+def _lines_without_heredocs(command):
+    lines, out, waiting = command.split("\n"), [], []
+    for line in lines:
+        if waiting:
+            if line.strip() == waiting[0]:
+                waiting.pop(0)
+            continue
+        out.append(line)
+        waiting = [m.group(2) for m in _HEREDOC.finditer(line)]
+    return out
+
+
+def _tokens(line):
+    lex = shlex.shlex(line, posix=True, punctuation_chars=";&|<>()")
+    lex.whitespace_split = True
+    lex.commenters = "#"
+    try:
+        return list(lex)
+    except ValueError:
+        return line.split()
+
+
+def split_segments(command):
+    """Token lists, one per segment, split on `&&`, `||`, `;`, `|` and newlines."""
+    segments = []
+    for line in _lines_without_heredocs(command):
+        current = []
+        for tok in _tokens(line):
+            if tok in _SEPARATORS:
+                if current:
+                    segments.append(current)
+                current = []
+            else:
+                current.append(tok)
+        if current:
+            segments.append(current)
+    return segments
+
+
+def strip_assignments(words):
+    """Drop leading NAME=value words; a segment that is only `export ...` is dropped whole."""
+    words = list(words)
+    while words and _ASSIGN.match(words[0]):
+        words = words[1:]
+    if words and words[0] == "export":
+        return []
+    return words
+
+
+def _split_redirects(tokens):
+    """(words, redirect targets): `>`, `>>`, `&>`, `>|`, `>&` and their file operand."""
+    words, targets, skip = [], [], False
+    for i, tok in enumerate(tokens):
+        if skip:
+            skip = False
+            continue
+        if tok and set(tok) <= set("<>&|"):
+            nxt = tokens[i + 1] if i + 1 < len(tokens) else None
+            if ">" in tok:
+                if nxt is not None and not (tok.endswith("&") and nxt.isdigit()) and nxt != "-":
+                    targets.append(nxt)
+                skip = nxt is not None
+            elif tok.startswith("<"):
+                skip = nxt is not None  # an input file or a heredoc delimiter
+            continue
+        if tok.isdigit() and i + 1 < len(tokens) and tokens[i + 1].startswith(">"):
+            continue  # the fd number of `2>`
+        words.append(tok)
+    return words, targets
+
+
+def _is_read(words):
+    cmd = os.path.basename(words[0])
+    if cmd == "git":
+        return len(words) > 1 and words[1] in GIT_READS
+    if cmd == "sed":
+        return "-n" in words[1:] and not any(w.startswith("-i") or w.startswith("--in-place")
+                                             for w in words[1:])
+    if cmd == "find":
+        return not any(w in _FIND_ACTIONS for w in words[1:])
+    return cmd in READ_COMMANDS
+
+
+def _path_words(words, cwd):
+    out = []
+    for w in words:
+        if w.startswith("-"):
+            if "=" not in w:
+                continue
+            w = w.split("=", 1)[1]
+        if not w or _URL.match(w):
+            continue
+        if "/" in w or os.path.exists(os.path.join(cwd, w)):
+            out.append(w)
+    return out
+
+
+def bash_touches(command, root, cwd=None):
+    """[(kind, relpaths, words)] per segment; kind is "read", "write" or "cd"."""
+    cwd = cwd or root
+    out = []
+    for tokens in split_segments(command):
+        words, targets = _split_redirects(strip_assignments(tokens))
+        if not words and not targets:
+            continue
+        if words and words[0] in ("cd", "pushd") and not targets:
+            if len(words) > 1 and words[1] != "-":
+                new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                cwd = new
+            out.append(("cd", [], words))
+            continue
+        paths = _path_words(words[1:], cwd) + targets
+        rels = [r for r in (relpath_of(p, root, cwd) for p in paths) if r is not None]
+        kind = "read" if words and _is_read(words) and not targets else "write"
+        out.append((kind, rels, words))
+    return out
+
+
+def prefix_matches(prefix, words):
+    try:
+        want = shlex.split(prefix)
+    except ValueError:
+        want = prefix.split()
+    return bool(want) and words[:len(want)] == want
+
+
+def keyword_in(keyword, text):
+    if not keyword or not isinstance(text, str):
+        return False
+    return re.search(r"(?<!\w)%s(?!\w)" % re.escape(keyword), text, re.I) is not None
+
+
+# ---------------------------------------------------------------- rules
+
+def _applies(rule, ctx):
+    """S5's expire.applies, loaded as main._load loads modules; any failure means applies."""
+    try:
+        mod = importlib.import_module("say_once.expire")
+        fn = getattr(mod, "applies", None)
+        return fn is None or fn(rule, ctx) is not False
+    except Exception:
+        return True
+
+
+def _rules(ctx):
+    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
+    return [r for r in rules if not store_mod.is_global(r) and _applies(r, ctx)]
+
+
+def was_shown(ctx, rule_id):
+    try:
+        return bool(state.has_item(ctx, SHOWN, rule_id))
+    except Exception:
+        return False
+
+
+def _touches(tool, tool_input, root, cwd):
+    """[(kind, relpaths, words)] for one tool call."""
+    if tool in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit"):
+        key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        rel = relpath_of(tool_input.get(key), root, cwd)
+        kind = "read" if tool == "Read" else "write"
+        return [(kind, [rel] if rel is not None else [], [])]
+    if tool == "Glob":
+        base = tool_input.get("path") or cwd
+        pattern = tool_input.get("pattern") or ""
+        if pattern.startswith("/"):
+            target = _fixed_folders(pattern) or "/"
+        else:
+            fixed = _fixed_folders(pattern)
+            target = os.path.join(base, fixed) if fixed else base
+        rel = relpath_of(target, root, cwd)
+        return [("read", [rel] if rel is not None else [], [])]
+    if tool == "Grep":
+        rel = relpath_of(tool_input.get("path") or cwd, root, cwd)
+        return [("read", [rel] if rel is not None else [], [])]
+    if tool == "Bash" and isinstance(tool_input.get("command"), str):
+        return bash_touches(tool_input["command"], root, cwd)
+    return []
+
+
+def rules_for_call(payload, ctx):
+    """[(rule, scope, kind)] for a PreToolUse payload: kind "read" or "write"; a rule hit both
+    ways is listed once, as "write". `scope` is the rule's own pattern or prefix that matched."""
+    tool = payload.get("tool_name")
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return []
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ctx.root
+    touches = _touches(tool, tool_input, ctx.root, cwd)
+    if not touches:
+        return []
+    out = []
+    for rule in _rules(ctx):
+        hit = None
+        for kind, rels, words in touches:
+            if kind == "cd":
+                continue
+            for pattern in rule["scope"].get("paths") or []:
+                if any(in_scope(pattern, rel, ctx.root) for rel in rels):
+                    if hit is None or (kind == "write" and hit[1] == "read"):
+                        hit = (pattern, kind)
+            if words:
+                for prefix in rule["scope"].get("commands") or []:
+                    if prefix_matches(prefix, words) and (hit is None or hit[1] == "read"):
+                        hit = (prefix, "write")
+        if hit is not None:
+            out.append((rule, hit[0], hit[1]))
+    return out
+
+
+def _who(rule):
+    if rule["said_by"] == "person":
+        return "the person" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
+    return "Claude" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
+
+
+def _body(rule):
+    return "%s (why: %s; %s, %s; id %s)" % (
+        " ".join(rule["text"].split()), " ".join(rule["why"].split()), _who(rule),
+        rule["said_at"][:10], rule["id"])
+
+
+def refusal_line(rule, scope):
+    return ("say-once: before this, the rule for `%s`: %s. Retry if your change follows it."
+            % (scope, _body(rule)))
+
+
+def context_line(rule, scope):
+    return "say-once: the rule for `%s`: %s." % (scope, _body(rule))
+
+
+def _mark_shown(ctx, rule_id):
+    """True only when a data dir is set and the `shown` mark was written and reads back."""
+    if not getattr(ctx, "data_dir", None):
+        return False
+    try:
+        state.add_item(ctx, SHOWN, rule_id)
+        return bool(state.has_item(ctx, SHOWN, rule_id))
+    except Exception:  # the 500-item cap, an unwritable data dir
+        return False
+
+
+def _scrubbed(ctx, text):
+    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
+    return clean
+
+
+def _answer(ctx, contexts, denies):
+    out = {}
+    if contexts:
+        out["context"] = _scrubbed(ctx, "\n".join(contexts))
+    if denies:
+        out["deny"] = _scrubbed(ctx, "\n".join(denies))
+    return out or None
+
+
+# ---------------------------------------------------------------- hooks
+
+def on_PreToolUse(payload, ctx):
+    try:
+        contexts, denies = [], []
+        for rule, scope, kind in rules_for_call(payload, ctx):
+            if was_shown(ctx, rule["id"]):
+                continue
+            marked = _mark_shown(ctx, rule["id"])
+            if kind == "write" and marked:
+                denies.append(refusal_line(rule, scope))
+                try:
+                    state.add_item(ctx, REFUSED, rule["id"])
+                except Exception:
+                    pass
+            else:
+                contexts.append(context_line(rule, scope))
+        if denies and contexts:
+            # A denied call may not carry its context to Claude: put every rule in the reason.
+            denies, contexts = denies + contexts, []
+        return _answer(ctx, contexts, denies)
+    except Exception:
+        return None
+
+
+def on_UserPromptSubmit(payload, ctx):
+    try:
+        prompt = payload.get("prompt")
+        if not isinstance(prompt, str) or not prompt:
+            return None
+        contexts = []
+        for rule in _rules(ctx):
+            for kw in rule["scope"].get("keywords") or []:
+                if keyword_in(kw, prompt):
+                    if not was_shown(ctx, rule["id"]):
+                        _mark_shown(ctx, rule["id"])
+                        contexts.append(context_line(rule, kw))
+                    break
+        return _answer(ctx, contexts, [])
+    except Exception:
+        return None
