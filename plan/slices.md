@@ -16,6 +16,10 @@ Critique of the design: `plan/critique.md`.
 - Stop backstop: at most once per turn, only when a strong decision cue fired and nothing was saved
   that turn, never when `stop_hook_active` is set. Weak cues only nudge (decided later the same day).
 - Scoped rules live only in `.say-once/`, never as `.claude/rules` files.
+- `.env` values: under a key that looks secret (KEY, SECRET, TOKEN, PASS, PWD, AUTH, CREDENTIAL,
+  PRIVATE, SALT, COOKIE, SESSION, DSN, or a URL value with credentials) always redacted; under any
+  other key kept only when clearly harmless (true/false, a number, a port, a short letters-only
+  word), otherwise redacted. Losing a secret scores 0; over-redacting only uglifies a rule.
 - Git: never squash, rebase or force-push in this repo; this challenge rule wins over the owner's
   global rules. Each slice lands through its own GitHub pull request, merged with a merge commit,
   never a squash or rebase merge.
@@ -92,8 +96,9 @@ write into `api/` without having read there is refused once with the rule and it
 ### S3: learn from what went wrong (J4)
 
 `lib/failures` (uses the store's `fails` field): on a failed command, keep only its signature (leading `NAME=value` stripped, literal
-prefix, scrubbed) and tell Claude to save how it really works once it finds out (`say-once learn`);
-correction cues from the person ("no,", "actually", "we use") nudge the same; next session the
+prefix, scrubbed) and tell Claude to save how it really works once it finds out (`say-once add --fails`; there is no
+`learn` command);
+a correction from the person after a failure gets a one-line `--fails` hint; next session the
 known-bad command is refused once with the lesson.
 **Visible:** in session 1 `npm test` fails and the lesson "this project runs tests with `make test`"
 is saved; in session 2 `npm test` is refused once with that lesson and Claude runs `make test`.
@@ -127,12 +132,20 @@ guidance is tuned on real contradictions (npm vs pnpm).
 **Visible:** "we use pnpm now, not npm" replaces the npm line in CLAUDE.md; the block stays within
 budget with no duplicate.
 
+**Carried from the S1 review, into S6's TASK.md when it is written:** the strong cues "in this
+project", "let's keep" and "leave … alone" fire on ordinary questions and cost a Stop turn: tune
+them against real prompts (review finding 5; S6 may edit `remember.py`'s cue lists, called out in
+its task). Entropy redacts commit hashes and long ids in rule text: revisit (finding 9).
+
 ### S7: all six end to end
 
 A scripted walk-through of the six jobs on a fresh copy of the sample project with `./try-plugin`
 (headless where possible), recorded in `plan/s7/audit.md`; every failure becomes a fix before the
 freeze. Then the README (what it does, install, what it writes where, no network calls).
 **Visible:** the walk-through log, and the same walk-through is the demo video's script.
+
+**Carried from the S1 review, into S7's TASK.md:** when Python is missing, CLI calls (not hooks)
+print one line and exit 1, so Claude knows a save did nothing (finding 8).
 
 ### After S7, only if it passed: extensions
 

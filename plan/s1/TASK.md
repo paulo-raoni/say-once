@@ -358,3 +358,89 @@ Run `scripts/make-sample ~/say-once-sample && ./try-plugin ~/say-once-sample`. T
     and what was verified and what was not.
   - Every disagreement between this file and reality.
   - Anything that seemed needed but was not built, and anything left off the build order.
+
+---
+
+## Revision 4: fixes after review (do these now, on the same branch, as separate commits)
+
+The review is the `## Review` section of `plan/s1/audit.md`. Testing levels for this slice
+(`plan/testing.md`): level 1 in full, and level 2's end-to-end, Python 3.9 and no-git runs. Add a
+`## Fixes` section to the audit when you are done; leave the reviewer's section as it is.
+
+1. **Secret phrasings that get through (review finding 1).** Each case below is a planted attack
+   test, seen failing first, then fixed in `secrets.py`:
+   - prose with words between the keyword and the value: "the password for staging is X";
+   - `pass is`, `pw=`, `passphrase is`;
+   - assignments with spaces around `=` or `:` (`aws_secret_access_key = X`);
+   - JSON and YAML forms (`{"api_key": "X"}`, `api_key: X`);
+   - an AWS-style secret key holding `/` and `+`.
+
+   The entropy step accepts `/` inside a token that has no path shape (no leading `/`, `./` or
+   `~`, and no segment that is a plain word). Ordinary paths still survive (test this). Also run
+   these cases through the CLAUDE.md guard.
+2. **Re-scan write-back (finding 3).** When SessionStart skips a rule file, because it does not
+   validate or its name does not match its id, it still writes the scrubbed text back to that
+   file. Test both cases.
+3. **Bash guard gaps (findings 4 and 7).**
+   - The Bash scrub of commands that name CLAUDE.md or `.claude/rules` includes the entropy step.
+   - A command that copies or expands a secret source into them is refused: `cat`/`cp` of a
+     `.env*` file, or `$VAR` / `${VAR}` expansions written into CLAUDE.md, CLAUDE.local.md or
+     `.claude/rules`.
+   - Any of `cp`, `mv`, `ln`, `rm`, `dd`, `install`, `rsync`, `cd .say-once`, or `python`/`node`/
+     `perl` with `-c`/`-e` touching a path under `.say-once/`, is refused with the store refusal.
+   - One attack test per form.
+4. **CLI error path (finding 11).** A test where a CLI command raises: exit 1, one stderr line
+   without the input.
+5. **"Block out of date" line (finding 6).** SessionStart says it at most once per distinct block
+   (keep the block's hash in the session state), in neutral words: "say-once: the agreed-rules
+   block in CLAUDE.md differs from the store; `say-once block` prints the current one if the person
+   wants it updated."
+6. **Lists in session state (needed by S2, S3 and S4).**
+   - `state.py` accepts a list of short strings (each ≤ 64 characters, at most 500 items) as a
+     value.
+   - Add `add_item(ctx, key, item)` and `has_item(ctx, key, item)`.
+   - `reset` stays as is. SessionStart with `source` = `compact` resets the keys `shown`,
+     `refused` and `fails_refused`.
+   - Tests.
+7. **Testing levels (`plan/testing.md`).**
+   - **Fast set under about 10 seconds** (it is about 12.5 s now): move pure-function checks
+     in-process, and merge subprocess tests that only re-check one behaviour.
+   - **`SAY_ONCE_TEST_NO_GIT=1`** makes `ProjectCase` create no `.git` folder; the set passes that
+     way.
+   - **`tests/run-py39`** (POSIX sh) runs the fast set in `python:3.9-slim` with docker; run it and
+     record the result.
+   - **`tests/e2e/`** holds the two-session scenario from gate 7 as a test that skips unless
+     `SAY_ONCE_E2E=1`. Run it once with the variable set, and record the result.
+8. **`.env` values: the owner's decision (finding 2), replacing the length thresholds in
+   section 6.** Losing a secret scores 0, while redacting too much only makes a rule uglier.
+   - **A key is secret** when it contains `KEY`, `SECRET`, `TOKEN`, `PASS`, `PWD`, `AUTH`,
+     `CREDENTIAL`, `PRIVATE`, `SALT`, `COOKIE`, `SESSION` or `DSN` (case-insensitive), or when its
+     value is a URL with a user or password in it. The value is always redacted, at any length
+     ≥ 1, wherever it occurs.
+   - **Under any other key**, the value is kept only when it is clearly harmless:
+     - `true` or `false`;
+     - a number;
+     - a port;
+     - a short word of letters only, no digits, at most 16 characters (`production`,
+       `development`, `info`).
+
+     Everything else is redacted. Use the same secret-key list for the assignment rule
+     (`NAME=value`) in the scrubber.
+   - **Attack tests for both sides:**
+     - `NODE_ENV=production` and `PORT=3000` survive in rule text and in a CLAUDE.md edit;
+     - `ADMIN_CODE=letmein2024` (letters with digits under a harmless-looking key) is redacted;
+     - `SESSION_NAME=x` is redacted;
+     - a URL value with a password, under a harmless key, is redacted.
+   - Each attack test is seen failing first.
+
+Commits: Conventional Commits, no attribution line; one per numbered item, or grouped by file where
+that is clearer. Gates: all of the original gates, plus the levels in item 7.
+
+### Revision 4, items added after the S2 critique (do them with the rest)
+
+9. **State lock.** `state.set`, `add_item` and `reset` take an exclusive `fcntl.flock` on a lock
+   file next to the session file, around the read-modify-write, so parallel hooks do not lose an
+   update. Test: 20 concurrent `add_item` calls keep all 20 items.
+10. **Protocol mentions scope.** The SessionStart protocol (`remember.PROTOCOL`, still ≤ 600
+    characters) adds: "if the rule is about specific folders, commands or words, pass `--path`,
+    `--command` or `--keyword`".
