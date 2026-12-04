@@ -47,7 +47,9 @@ _ORDER = re.compile(
     r"(?!\s+(?:mind|forget|worry|been|seen|was|were|is|are|am|the\s+same|happens?|happened|"
     r"nice|good|great|fun|easy|hard|thought|knew|wanted|liked|did|does|has|have|had|mean|"
     r"meant|know|noticed|heard|wondered|really|quite|so|too|very|a|an|that|this|it|"
-    r"seems?|looks?|felt|feels?)\b)"
+    r"seems?|looks?|felt|feels?|fails|breaks|crashes|errors|hangs|times\s+out|"
+    r"returns|shows|works|worked|used|runs|finishes|loads|gives|helpful|"
+    r"throws|freezes|stops|compiles|passes)\b)"
     r"(?![^.!?\n]*\?)", re.I)
 _WEAK = re.compile("|".join(_WEAK_CUES + _STRONG_CUES), re.I)
 _STRONG = re.compile("|".join(_STRONG_CUES), re.I)
@@ -238,8 +240,10 @@ def cmd_add(argv, ctx):
     for rid in a.supersedes:
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
-    from say_once import enforce  # lazy: enforce imports this module
-    check = enforce.derive_check(rule)
+    check = None
+    if rule["scope"]["paths"]:  # only a path rule can get a check; skip the import otherwise
+        from say_once import enforce  # lazy: enforce imports this module
+        check = enforce.derive_check(rule)
     if check:
         try:
             rule = store.update(rule["id"], {"check": check})
