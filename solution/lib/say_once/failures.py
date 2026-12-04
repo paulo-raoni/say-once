@@ -53,11 +53,12 @@ _UNUSABLE = re.compile(
     r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
     r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
     re.I)
+# Error codes are whole words and case-sensitive: `ModuleNotFoundError` holds "enotfound".
 _NETWORK = re.compile(
-    r"ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|could not resolve host|"
-    r"connection (?:refused|reset|timed out)|network is unreachable|temporary failure in name "
-    r"resolution|\b(?:401|403|404|5\d\d)\b.{0,20}(?:not found|forbidden|unauthorized|error)",
-    re.I)
+    r"\b(?:ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN)\b|"
+    r"(?i:could not resolve host|connection (?:refused|reset|timed out)|network is unreachable|"
+    r"temporary failure in name resolution|\b(?:401|403|404|5\d\d)\b.{0,20}(?:not found|"
+    r"forbidden|unauthorized|error))")
 _ERROR_SCAN = 4096
 
 _CORRECTION = re.compile(
@@ -404,6 +405,12 @@ def _flat(text):
     return " ".join(text.split())
 
 
+def _scrubbed(ctx, text):
+    """Every outgoing string: a rule edited by hand after SessionStart's rescan is still raw."""
+    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
+    return clean
+
+
 # ---------------------------------------------------------------- hooks
 
 def on_PostToolUseFailure(payload, ctx):
@@ -436,7 +443,7 @@ def _nudge(sig, ctx):
     if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
         return None
     state.add_item(ctx, FAILED, digest)
-    return {"context": NUDGE % (sig, sig, sig)}
+    return {"context": _scrubbed(ctx, NUDGE % (sig, sig, sig))}
 
 
 def on_PostToolUse(payload, ctx):
@@ -480,8 +487,9 @@ def on_PreToolUse(payload, ctx):
             state.add_item(ctx, REFUSED, rule["id"])
             if not state.has_item(ctx, REFUSED, rule["id"]):
                 return None
-            return {"deny": DENY % (_flat(hit), _flat(rule["text"]), _flat(rule["why"]),
-                                    _who(rule), rule["said_at"][:10], rule["id"], rule["id"])}
+            return {"deny": _scrubbed(ctx, DENY % (
+                _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
+                rule["said_at"][:10], rule["id"], rule["id"]))}
         return None
     except Exception:
         return None
@@ -494,6 +502,6 @@ def on_UserPromptSubmit(payload, ctx):
             return None
         if not is_correction(payload.get("prompt")):
             return None
-        return {"context": CORRECTION_HINT}
+        return {"context": _scrubbed(ctx, CORRECTION_HINT)}
     except Exception:
         return None

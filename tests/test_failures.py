@@ -196,6 +196,27 @@ class FailureHook(HookCase):
         self.assertIsNone(self.failed("grep -r nothing .", "Exit code 1"))
         self.assertIsNone(self.failed("npm install", "Exit code 1\nETIMEDOUT"))
 
+    def test_read_only_command_gives_nothing(self):
+        """Fix 3: the classifier accepts this error, so only the read-only check stops it."""
+        error = "Exit code 1\ncat: missing.txt: No such file or directory"
+        self.assertTrue(looks_unusable(error))
+        self.assertIsNone(self.failed("cat missing.txt", error))
+
+    def test_python_traceback_is_not_a_network_error(self):
+        """Fix 2: ModuleNotFoundError holds ENOTFOUND only case-insensitively."""
+        traceback = ("Exit code 1\nTraceback (most recent call last):\n  File \"<frozen runpy>\","
+                     " line 198, in _run_module_as_main\nModuleNotFoundError: No module named foo")
+        self.assertIn("`python3 -m foo` failed here", context(self.failed("python3 -m foo",
+                                                                          traceback)))
+        piped = "ModuleNotFoundError: No module named 'foo'\nEXIT=1\n"
+        self.assertIn("`python -m foo` failed here",
+                      context(self.ran("python -m foo 2>&1 | tail", piped)))
+        network = ("Exit code 1\nnpm error code ENOTFOUND\nnpm error request to "
+                   "https://registry.example/x failed, reason: getaddrinfo ENOTFOUND "
+                   "registry.example\nnpm error Missing script: \"x\"")
+        self.assertIsNone(self.failed("npm x", network))
+        self.assertIsNone(self.ran("npm x | tail", network))
+
     def test_interrupt_and_other_tools_give_nothing(self):
         self.assertIsNone(self.failed("npm test", is_interrupt=True))
         self.assertIsNone(self.run_hook("PostToolUseFailure", {
@@ -257,6 +278,10 @@ class PipedFailure(HookCase):
                                    "npm error Missing script: \"install\""))
         self.assertIsNone(self.ran("grep -r foo . | head", "foo: command not found"))
         self.assertIsNone(self.ran("npm test | tail", "all 12 tests passed\n"))
+
+    def test_named_read_only_segment_gives_nothing(self):
+        """Fix 3: the marker names the read-only segment, so only the read-only check stops it."""
+        self.assertIsNone(self.ran("rg foo | head", "", "bash: line 1: rg: command not found"))
 
     def test_marker_must_name_exactly_one_segment(self):
         self.assertIsNone(self.ran("npm run lint | tail; npm run lint -- --fix | tail",
@@ -382,6 +407,45 @@ class Attack(ProjectCase):
             self.assertEqual(sorted(data), ["failed"])
             for item in data["failed"]:
                 self.assertRegex(item, r"^[0-9a-f]{16}$")
+
+    def test_hand_edited_rule_secrets_never_go_out(self):
+        """Fix 1: a rule edited after SessionStart's rescan is scrubbed on the way out."""
+        token = gh_token()
+        env_value = "Plumvalue" + "qqq"
+        self.write(".env", "API_TOKEN=%s\n" % env_value)
+        rule_id = self.add("Use make test; npm test does not work here", "--fails", "npm test")
+        self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
+        path = os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")
+        with open(path) as f:
+            rule = json.load(f)
+        rule["text"] = "Use make test with token %s" % token
+        rule["why"] = "the pass is %s" % env_value
+        rule["fails"] = ["npm test", "deploy %s" % token, "%s run" % env_value]
+        with open(path, "w") as f:
+            json.dump(rule, f)
+        outputs = []
+        for n, command in enumerate(("npm test", "deploy %s" % token, "%s run" % env_value)):
+            sid = "123e4567-e89b-42d3-a456-00000000000%d" % n
+            r = self.hook("PreToolUse", {"tool_name": "Bash", "session_id": sid,
+                                         "tool_input": {"command": command}})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("does not work in this project", denial(r))
+            self.assertIn(rule_id, denial(r))
+            outputs.append(r)
+        r = self.hook("PostToolUseFailure", {"tool_name": "Bash", "is_interrupt": False,
+                                             "tool_input": {"command": "make deploy"},
+                                             "error": "make: *** No rule to make target"})
+        outputs.append(r)
+        r = self.hook("UserPromptSubmit", {"prompt": "no, use %s instead" % token})
+        outputs.append(r)
+        for needle in (token, env_value):
+            for out in outputs:
+                self.assertNotIn(needle, out.stdout)
+                self.assertNotIn(needle, out.stderr)
+            for dirpath, _, names in os.walk(self.data):
+                for name in names:
+                    with open(os.path.join(dirpath, name)) as f:
+                        self.assertNotIn(needle, f.read())
 
 
 if __name__ == "__main__":
