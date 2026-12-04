@@ -187,7 +187,7 @@ class FailOpen(DispatchCase):
         self.assertEqual(err.getvalue(), "say-once: scope: SyntaxError\n")
 
     def test_missing_modules_are_skipped(self):
-        self.assertIsNone(main._load("tidy"))
+        self.assertIsNone(main._load("no_such_module"))
         self.assertIsNotNone(main._load("guard"))
 
 
