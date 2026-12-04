@@ -392,3 +392,115 @@ The prediction was written at 2026-12-04T19:33:23Z, before mutating.
   `~/.claude/projects/-home-raoni-say-once-review-s1` and `~/.claude/plugins/data/say-once-inline`.
   Both were removed, along with the sample folder. Both listings now match the "before" state.
   No `claude -p` process is left. The pre-existing `claude` process (pid 906) was left alone.
+
+## Fixes
+
+Revision 4 from the executor, after the review above. These are claims; the diff is the evidence.
+There is one commit per item, and item 7 is split into two commits.
+
+### What changed, item by item
+
+1. **Secret phrasings** (`2e227a3`). The prose rule now allows up to 40 characters between the
+   keyword and `is`, `:` or `=`, and adds `pass`, `pw` and `passphrase`.
+   - Assignments accept spaces around `=` and `:`, and quoted JSON or YAML names.
+   - A run of the entropy step that holds `/` is now judged whole, unless it has a path shape.
+   - Two extra choices of mine:
+     - kebab or snake runs of plain words (`0003-use-postgres-for-storage`) are never counted as
+       entropy;
+     - a value that starts with a word such as `in` or `stored` is not taken for a secret. Without
+       that, the protocol's own advice ("the token is in .env") had its `in` redacted.
+   - Tests: scrubber, store and guard. All failed on the old code: 8, 8 and 7 cases.
+2. **The re-scan writes back the files it skips** (`5dc4e36`). This covers a file that does not
+   validate, one whose name does not match its id, and one that is not JSON. All three were seen
+   failing first.
+3. **Bash guard** (`fe966c3`).
+   - The entropy step now runs on Bash commands that name instruction files. Commit hashes (7 to 40
+     hex) and UUIDs are exempted, so `git diff <sha> -- CLAUDE.md` still works.
+   - A command that writes an instruction file is refused when it names a `.env*` file as a file,
+     or holds a `$VAR` or `${VAR}` outside single quotes and outside a quoted heredoc.
+   - `cp`, `mv`, `ln`, `rm`, `dd`, `install`, `rsync`, `cd`, `pushd`, and a python, node, perl or
+     ruby one-liner touching `.say-once/` get the store refusal. So does any of them behind
+     `sudo` or `env`.
+   - Every new form was seen failing, except two the old guard already refused: a `tee` with
+     "token:" and a `perl` redirect.
+4. **CLI error path** (`1b53b31`). Seen failing with `return 1` deleted.
+5. **"Block differs" line** (`ca9cc80`). It now uses the task's neutral words, at most once per
+   distinct block hash in the session state.
+6. **Lists in state** (`1036972`). Added `add_item` and `has_item`, and a compact start now resets
+   `shown`, `refused` and `fails_refused`.
+   - One older test asserted that a list value is refused. Item 6 changes that contract, so the
+     test now checks that a dict is refused.
+7. **Testing levels** (`369b9e2`, `3e35634`).
+   - The fast set takes 7.0 s for 114 tests. The guard matrix and the block budget moved
+     in-process; the hook path keeps one subprocess check per behaviour.
+   - Added `SAY_ONCE_TEST_NO_GIT=1`, `tests/run-py39` and `tests/e2e/test_s1_remember.py`.
+8. **`.env` values by the owner's rule** (`2b7aa37`).
+   - Every item 8 case is a test.
+   - Seen failing on the old loader: `NODE_ENV=production` survives, and `SESSION_NAME=x` is
+     redacted.
+   - Already passing on the old loader, because it redacted anything of 8 characters or more:
+     `PORT=3000`, `ADMIN_CODE=letmein2024`, and a URL with a password. So I mutated the new code
+     instead, predicting the failures first:
+
+     | Mutation | Tests that failed |
+     |---|---|
+     | Numbers dropped from the harmless pattern | the `3000` checks, in the scrubber and in the CLAUDE.md edit |
+     | The "not harmless" clause off | the `letmein2024` checks |
+     | The secret-name clause off | the `x` and `30` checks |
+
+   - Not seen failing on its own: the URL case. A URL with a user can never match the harmless
+     pattern, so the URL clause only fails the test when the harmless clause is off as well.
+   - Each mutation was restored from a copy, and `git diff` then showed only the intended changes.
+9. **State lock** (`9a11391`). An exclusive `flock` on `session-<id>.lock` wraps `set`,
+   `add_item` and `reset`.
+   - Before the lock, 20 concurrent `add_item` calls lost 1 to 4 items, every time, in 3 of 3
+     runs. After it, they kept all 20, 5 of 5 times.
+   - One test listed the data dir exactly. It now includes the lock file.
+10. **The protocol mentions scope** (`5f3dcc4`). 460 characters.
+
+### A defect I caused and fixed in item 8
+
+`SESSION` became a secret name. The start-up re-scan's raw pass then read `"session_id": "<uuid>"`
+as a secret assignment and broke every rule file. Four tests caught it. The raw pass now sets
+aside the system fields that are valid by format before scrubbing; a field that fails its format
+is still scrubbed.
+
+### Gates, run on the final code
+
+1. `python3 -B -m unittest discover -s tests -v`: 114 tests, OK, 7.0 s.
+2. Python 3.9: `tests/run-py39` passes in `python:3.9-slim`, 114 tests, 3 skipped. The image has
+   no git or make, so the `--until-branch` test and the two make-sample tests skip there. The
+   3.9 syntax test passes too.
+3. `claude plugin validate solution`: passed, with the same 2 warnings as before (bin/ refused by
+   claude.ai, no icon). `claude plugin validate .`: passed.
+4. `sh -n` passes on the wrapper, `tests/run-py39` and `scripts/make-sample`. Both executables are
+   `100755`. shellcheck is still not installed.
+5. `./check` and 6, the secret search over `git diff main...HEAD`: see the commit of this section.
+   Both were run with this file staged.
+7. No-git mode: OK, 1 test skipped (`--until-branch`).
+8. E2E (`SAY_ONCE_E2E=1`): passed twice, once before items 8 to 10 and once on the final code
+   (14.5 s and 18.1 s). Both runs cleaned up after themselves: `~/.claude/projects` matched its
+   listing, the plugin data folder was empty, and no sample was left.
+
+### Disagreements and judgement calls
+
+- **Short `.env` values.** Item 8 says a value under a secret key is redacted "at any length ≥ 1,
+  wherever it occurs". A value under 4 characters is matched only as a whole token, not inside
+  longer words or numbers. `SESSION_TTL=30` still redacts "30" wherever it stands alone, but it
+  no longer turns "300" into "[secret]0". This is my reading. It is the owner's call if
+  substring matching was meant.
+- **Wider redaction from the owner's list.** Under the owner's key list, values like
+  `SESSION_TIMEOUT=30` and `COOKIE_DOMAIN=example` are redacted from rule text wherever they occur.
+  That is the stated trade (losing a secret scores 0); it is named here so it is not a surprise.
+- **Disagreement 4 still holds.** The `env -u` in the smoke command was not needed. The e2e test
+  unsets those variables anyway, as try-plugin does.
+- **Duplicate comment.** `secrets.py` had a duplicated comment line above `_ASSIGN` from item 1.
+  It was replaced in item 8.
+
+### Housekeeping
+
+- **Processes:** every `claude -p` and docker run was in the foreground and has exited.
+- **Left in place:** the `python:3.9-slim` docker image I pulled, because `tests/run-py39` needs
+  it. Removing it takes one command: `docker rmi python:3.9-slim`.
+- **Cleanup:** a stray `__pycache__` from one of my own commands (run without `-B`) was removed.
+  It was never committed.
