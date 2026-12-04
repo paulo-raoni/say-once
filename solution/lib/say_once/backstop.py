@@ -60,6 +60,7 @@ class Found(object):
     def __init__(self):
         self.paths = []
         self.capped = False
+        self.env = []
         self._seen = set()
 
     def add(self, path):
@@ -86,6 +87,13 @@ def _walk_project(root, found):
         parts = [] if rel == "." else rel.split(os.sep)
         under_rules = _in_rules(parts)
         for name in sorted(filenames):
+            if secrets._is_env_file(name) and len(found.env) < 200:
+                try:
+                    st = os.stat(os.path.join(dirpath, name))
+                    found.env.append("%s:%d:%d" % (os.path.join(rel, name), st.st_size,
+                                                   st.st_mtime_ns))
+                except OSError:
+                    pass
             if _is_name(name) or (under_rules and name.lower().endswith(".md")):
                 found.add(os.path.join(dirpath, name))
 
@@ -167,8 +175,14 @@ def _line_without(line, drop, start):
     return _without(line, inside)[0] if inside else line
 
 
+def _kind(kinds):
+    """The kind of secret to name: a strong one first."""
+    ordered = sorted(kinds, key=lambda k: k not in STRONG)
+    return ordered[0] if ordered else "secret"
+
+
 def _judge_file(text, env_values):
-    """[(line number, strong, text of the line's spans)] for one file's text."""
+    """[(line number, strong, text of the line's spans, kind)] for one file's text."""
     kinds, spans = guard.judge_text(text, env_values)
     if not kinds:
         return []
@@ -180,7 +194,8 @@ def _judge_file(text, env_values):
             k, s = guard.judge_text(line, env_values)
             real = [line[a:b] for a, b in s if not _is_placeholder(line[a:b])]
             if k and (real or not s):
-                out.append((i + 1, bool(STRONG.intersection(k)), "".join(real) or line.strip()))
+                out.append((i + 1, bool(STRONG.intersection(k)), "".join(real) or line.strip(),
+                            _kind(k)))
         return out
     masked, segments = text, None
     placeholders = [(a, b) for a, b in spans if _is_placeholder(text[a:b])]
@@ -199,7 +214,9 @@ def _judge_file(text, env_values):
     for index in sorted(by_line):
         k, _ = guard.judge_text(_line_without(lines[index], placeholders, starts[index]),
                                 env_values)
-        out.append((index + 1, bool(STRONG.intersection(k or kinds)), "\0".join(by_line[index] + [lines[index].strip()])))
+        found = k or kinds
+        out.append((index + 1, bool(STRONG.intersection(found)),
+                    "\0".join(by_line[index] + [lines[index].strip()]), _kind(found)))
     return out
 
 
@@ -258,11 +275,20 @@ class Book(object):
         data = _read_json(self.path) if self.path else {}
         self.seen = bool(data.get("seen"))
         self.files = data.get("files") if isinstance(data.get("files"), dict) else {}
+        self.env = data.get("env") if isinstance(data.get("env"), str) else ""
 
     def digest(self, *parts):
         mac = hmac.new(self.key, "\0".join(parts).encode("utf-8", "surrogateescape"),
                        hashlib.sha256)
         return mac.hexdigest()[:16]
+
+    def set_env(self, found):
+        """True when the .env files changed since the last walk: every file must be judged
+        again, a value may have been added to .env after it was written into an instruction file."""
+        sig = hashlib.sha256("\n".join(found.env).encode("utf-8", "surrogateescape")).hexdigest()
+        changed = sig != self.env
+        self.env = sig
+        return changed
 
     def known(self):
         """The hit hashes of the last scan."""
@@ -274,11 +300,12 @@ class Book(object):
 
     def save(self):
         if self.path:
-            _write_json(self.path, {"seen": True, "files": self.files})
+            _write_json(self.path, {"seen": True, "files": self.files, "env": self.env})
 
 
 class Hit(object):
-    def __init__(self, path, line, strong, key, inside):
+    def __init__(self, path, line, strong, key, inside, kind="secret"):
+        self.kind = kind
         self.path = path
         self.line = line
         self.strong = strong
@@ -325,8 +352,8 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
         if env is None:
             env = secrets.load_env_values(ctx.root) if ctx.root else []
         hits = []
-        for line, strong, spanned in _judge_file(text, env):
-            hits.append([book.digest(path, spanned), line, strong])
+        for line, strong, spanned, kind in _judge_file(text, env):
+            hits.append([book.digest(path, spanned), line, strong, kind])
         files[pk] = {"stamp": stamp, "path": path, "hits": hits}
     if replace_all and not above:
         # A walk of the project does not look above it: what was seen there stays as it was.
@@ -338,8 +365,9 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
     for pk, entry in files.items():
         path = entry.get("path", "")
         inside = path == root or path.startswith(root + os.sep)
-        for key, line, strong in entry.get("hits", []):
-            scan.hits.append(Hit(path, line, strong, key, inside))
+        for hit in entry.get("hits", []):
+            kind = hit[3] if len(hit) > 3 else "secret"
+            scan.hits.append(Hit(path, hit[1], hit[2], hit[0], inside, kind))
 
 
 def _gather(ctx, mode, payload):
@@ -369,6 +397,10 @@ def _shown(path, ctx, env):
     return clean
 
 
+def _with_article(kind):
+    return ("an " if kind[:1] in "aeiou" else "a ") + kind
+
+
 def _message(hits, ctx):
     env = []
     try:
@@ -377,10 +409,16 @@ def _message(hits, ctx):
         pass
     parts = []
     for hit in hits[:MAX_HITS_SHOWN]:
-        parts.append("say-once: %s line %d %s. Remove it now with Edit; write where the secret "
-                     "lives instead (e.g. 'in .env as API_TOKEN')."
-                     % (_shown(hit.path, ctx, env), hit.line,
-                        "holds a secret" if hit.strong else "may hold a secret"))
+        what = "%s line %d holds what looks like %s. Anything in this file is loaded into every " \
+            "session and may be committed." % (_shown(hit.path, ctx, env), hit.line,
+                                               _with_article(hit.kind))
+        if hit.inside:
+            parts.append("say-once: %s Finish the step you just took by replacing it with where "
+                         "the secret lives (e.g. 'in .env as API_TOKEN'). If you leave it, tell "
+                         "the person now which line holds it." % what)
+        else:
+            parts.append("say-once: %s Do not edit it yourself; tell the person which file and "
+                         "line, and that it is loaded into every session." % what)
     if len(hits) > MAX_HITS_SHOWN:
         parts.append("say-once: %d more lines in instruction files hold secrets."
                      % (len(hits) - MAX_HITS_SHOWN))
@@ -464,8 +502,9 @@ def _after_tool(payload, ctx):
         _scan(ctx, book, found.paths, True, [MAX_HOOK_BYTES], scan, False)
         scan.hits = [h for h in scan.hits if h.path == real]
     else:
-        found = _gather(ctx, "tree", payload)
-        _scan(ctx, book, found.paths, False, [MAX_HOOK_BYTES], scan, True)
+        found = _gather(ctx, "tree-above", payload)
+        _scan(ctx, book, found.paths, book.set_env(found), [MAX_HOOK_BYTES], scan, True,
+              above=True)
         scan.capped = scan.capped or found.capped
     book.save()
     return scan
@@ -473,8 +512,10 @@ def _after_tool(payload, ctx):
 
 def _new_hits(scan, ctx, book_known):
     base = state.get(ctx, "bs_base")
-    baseline = set(base) if isinstance(base, list) else set(book_known)
-    return [h for h in scan.hits if h.key not in baseline]
+    if not isinstance(base, list):
+        # No baseline in this session: what stands above the project is not known to be new.
+        return [h for h in scan.hits if h.inside and h.key not in book_known]
+    return [h for h in scan.hits if h.key not in set(base)]
 
 
 def on_PostToolUse(payload, ctx):
@@ -507,6 +548,7 @@ def on_SessionStart(payload, ctx):
     _walk_project(ctx.root, found)
     _above_project(ctx.root, found)
     scan = Scan()
+    book.set_env(found)
     _scan(ctx, book, found.paths, True, [MAX_HOOK_BYTES], scan, True, above=True)
     scan.capped = scan.capped or found.capped
     book.save()
@@ -550,7 +592,8 @@ def on_Stop(payload, ctx):
     scan = Scan()
     found = Found()
     _walk_project(ctx.root, found)
-    _scan(ctx, book, found.paths, False, [MAX_HOOK_BYTES], scan, True)
+    _above_project(ctx.root, found)
+    _scan(ctx, book, found.paths, book.set_env(found), [MAX_HOOK_BYTES], scan, True, above=True)
     book.save()
     blocked = _session_set(ctx, "bs_blocked")
     fresh = [h for h in _new_hits(scan, ctx, book.known()) if h.strong and h.key not in blocked]

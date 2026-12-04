@@ -97,7 +97,7 @@ class Base(ProjectCase):
         text = ctx_of(r)
         self.assertIn("say-once: %s line" % path_label, text)
         if line:
-            self.assertIn("line %d holds a secret" % line, text)
+            self.assertIn("line %d holds what looks like" % line, text)
         self.assertNotIn(token(), r.stdout + r.stderr)
         blocked = self.stop()
         self.assertEqual(blocked["decision"], "block")
@@ -121,7 +121,7 @@ class Routes(Base):
         self.append("token %s\n" % token())
         post = self.sub("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "cp"}})
         self.assertEqual(post.returncode, 0, post.stderr)
-        self.assertIn("CLAUDE.md line 4 holds a secret", ctx_of(post))
+        self.assertIn("CLAUDE.md line 4 holds what looks like", ctx_of(post))
         stop = self.sub("Stop", {"stop_hook_active": False})
         self.assertEqual(json.loads(stop.stdout)["decision"], "block")
         self.assertEqual(self.sub("Stop", {"stop_hook_active": True}).stdout.strip(), "")
@@ -147,7 +147,7 @@ class Routes(Base):
                 allowed = "deny" not in r.stdout
                 self.append("pw %s\n" % token())
                 r = self.bash(session=session)
-                self.assertIn("CLAUDE.md line 2 holds a secret", ctx_of(r))
+                self.assertIn("CLAUDE.md line 2 holds what looks like", ctx_of(r))
                 self.assertEqual(self.stop(session=session)["decision"], "block")
                 self.seen_allowed = getattr(self, "seen_allowed", 0) + allowed
         self.assertGreaterEqual(self.seen_allowed, 2)
@@ -237,13 +237,13 @@ class Rules(Base):
         self.h("SessionStart", {"source": "startup"})
         self.append("pw %s\n" % token())
         text = ctx_of(self.h("SessionStart", {"source": "startup"}, session=OTHER))
-        self.assertIn("CLAUDE.md line 4 holds a secret", text)
+        self.assertIn("CLAUDE.md line 4 holds what looks like", text)
         self.assertIsNone(self.stop(session=OTHER))
 
     def test_weak_hit_never_blocks(self):
         self.h("SessionStart", {"source": "startup"})
         self.append("password = Plum" + "Tree42x\n")
-        self.assertIn("line 4 may hold a secret", ctx_of(self.bash()))
+        self.assertIn("line 4 holds what looks like", ctx_of(self.bash()))
         self.assertIsNone(self.stop())
 
     def test_no_data_folder_gives_context_and_never_blocks(self):
@@ -279,7 +279,7 @@ class Rules(Base):
         with open(cfg, "a") as f:
             f.write("pw2 %s\n" % token())
         second = ctx_of(self.h("SessionStart", {"source": "startup"}, session=OTHER))
-        self.assertIn("CLAUDE.md line 2 holds a secret", second)
+        self.assertIn("CLAUDE.md line 2 holds what looks like", second)
         with open(cfg) as f:
             self.assertIn(token(), f.read())
 
@@ -291,6 +291,49 @@ class Rules(Base):
         self.stop()
         later = ctx_of(self.h("SessionStart", {"source": "startup"}, session=OTHER))
         self.assertNotIn("CLAUDE.md line", later)
+
+    def test_above_the_project_after_bash_context_then_one_block(self):
+        self.h("SessionStart", {"source": "startup"})
+        above = os.path.join(self.tmp, "CLAUDE.md")
+        with open(above, "w") as f:
+            f.write("# Above\npw %s\n" % token())
+        r = self.bash("cp notes.txt ../CLAUDE.md")
+        text = ctx_of(r)
+        self.assertIn(above + " line 2 holds what looks like a .env value", text)
+        self.assertIn("Do not edit it yourself; tell the person which file and line, and that it "
+                      "is loaded into every session.", text)
+        self.assertNotIn(token(), r.stdout)
+        self.assertEqual(self.stop()["decision"], "block")
+        self.assertIsNone(self.stop(active=True))
+        self.assertIsNone(self.stop())
+        with open(above) as f:
+            self.assertIn(token(), f.read())
+
+    def test_stop_hook_active_alone_never_blocks(self):
+        self.h("SessionStart", {"source": "startup"})
+        self.append("pw %s\n" % token())
+        self.assertIsNone(self.stop(active=True))
+        self.assertEqual(self.stop()["decision"], "block")
+
+    def test_value_added_to_env_after_it_was_written(self):
+        self.h("SessionStart", {"source": "startup"})
+        self.append("the staging box uses PlumTree42x\n")
+        self.assertEqual(ctx_of(self.bash()), "")
+        self.append("STAGING_PASSWORD=PlumTree42x\n", os.path.join(self.proj, ".env"))
+        text = ctx_of(self.bash())
+        self.assertIn("CLAUDE.md line 4 holds what looks like a .env value", text)
+        self.assertNotIn("PlumTree42x", text)
+        self.assertEqual(self.stop()["decision"], "block")
+
+    def test_wording_inside_the_project(self):
+        self.h("SessionStart", {"source": "startup"})
+        self.append("pw %s\n" % token())
+        text = ctx_of(self.bash())
+        self.assertIn("say-once: CLAUDE.md line 4 holds what looks like a .env value. Anything in "
+                      "this file is loaded into every session and may be committed. Finish the "
+                      "step you just took by replacing it with where the secret lives (e.g. 'in "
+                      ".env as API_TOKEN'). If you leave it, tell the person now which line "
+                      "holds it.", text)
 
     def test_placeholders_are_not_hits(self):
         self.h("SessionStart", {"source": "startup"})
@@ -351,7 +394,7 @@ class Noise(Base):
     def test_a_real_secret_in_that_file_is_found(self):
         text = "# Notes\n\nline\nuse " + "gh" + "p_" + "A1b2" * 9 + " now\n"
         found = self.hits(text)
-        self.assertEqual([(n, s) for n, s, _ in found], [(4, True)])
+        self.assertEqual([(n, s) for n, s, _, _ in found], [(4, True)])
 
 
 class Judge(unittest.TestCase):

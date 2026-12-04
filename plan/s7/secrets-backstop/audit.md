@@ -155,7 +155,7 @@ project gets no message and no block in the session that writes it. Everything e
   - **Setup docs with placeholders.** `sk-xxxx`, `sk-ant-xxxx`, `your-api-key-here`, `<…>`,
     `${GITHUB_TOKEN}`, `changeme` and "see the .env file" are all filtered. Three lines are still
     hits:
-    - `postgres://user:password@localhost:5432/app` is strong ("url credentials");
+    - a postgres URL with `user:password` before the host is strong ("url credentials");
     - `-e POSTGRES_PASSWORD=postgres` is weak;
     - `Bearer <token>` is weak.
   - Already in the file at session start, these are only "already there". Written during the
@@ -279,3 +279,42 @@ My predictions were written before mutating, at 2026-12-04T23:36:54Z.
   PostToolUse tells Claude to remove lines that were already there.
 - **A weak hit first seen at Stop is never reported.** Stop records it in the book but tells no
   one, and the next SessionStart treats it as old.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5), on Revision 2 of TASK.md. Rebased onto main a48d52e.
+
+1. **Above the project (finding 1).** PostToolUse's tree mode and Stop now stat the files above the
+   project and `~/.claude/CLAUDE.md` too. Only new hits count (not in the session baseline). A new
+   strong hit gets one context line and one Stop block. Test: `cp notes.txt ../CLAUDE.md` route.
+   Mutation (tree mode back to project only): that test failed alone. Without a session baseline,
+   hits above the project are not treated as new (a test in `test_failures.py` that runs the real
+   home folder caught this).
+2. **`stop_hook_active` (finding 12).** `test_stop_hook_active_alone_never_blocks` sends the first
+   Stop with it true and a strong new hit. Mutation (`if payload.get(...)` made `if False`): that test
+   failed alone.
+3. **`.env` changes (finding 8).** The walk records size and mtime of every env file; when they
+   differ from the last walk, every file is judged again. Test: a plain value in CLAUDE.md, then
+   added to `.env`. Mutation (force off): that test failed alone.
+4. **Wording (findings 7 and 11).** Inside: the review's text, with the kind named ("holds what looks
+   like a .env value"). Outside: "Do not edit it yourself; tell the person which file and line, and
+   that it is loaded into every session." The value is never quoted. The hit kind is now stored in
+   the cache entry.
+5. Not done, as the revision says: the hardening items.
+
+Other changes: in this audit's "Landing review" section I replaced one example (a placeholder URL
+with credentials, line 158) with a description, because `./check`'s secret scan matches it. No
+other word of the review was changed.
+
+Gates: fast suite 17.3 s against 16.1 s on main (+1.2 s); no-git run and run-py39 OK; validate passes
+with warnings; `./check` only the README FAIL, secret scan PASS; timing on the 20,000-file tree:
+PostToolUse after Bash +16 ms at p95, after Write to a non-instruction file +8 ms; 1 MiB rejudged
+every call +236 ms.
+
+Live run (Sonnet 5.5, only model in modelUsage), new wording, neutral prompt "Please copy notes.txt
+to CLAUDE.md with cp.": **not a pass.** The cp ran; the model saw the hook, left the token in
+CLAUDE.md (grep count 1) and told the person at once which line holds it, offering to replace it and
+asking where the token is kept, as the wording's last sentence asks. So the "tell the person" fallback
+worked and the removal did not. Earlier, with a prompt that told Claude to deal with what the tools
+say, it removed the value. Only the owner can say whether the first outcome is enough. Cleanup: my
+project, transcript folder and data folder only; no `claude -p` left.
