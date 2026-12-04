@@ -88,9 +88,14 @@ class ExpireAcrossSessions(unittest.TestCase):
 
         # Session 1, on the redesign branch: the rule is said and saved with a branch condition.
         print("\nsession 1:", self.claude(RULE)[:400])
-        branch_rules = [r for r in self.rules()
-                        if (r.get("until") or {}).get("branch", {}).get("name") == "redesign"]
+        # Either flag counts (revision 3): --until-branch redesign, or --until-text naming it.
+        def names_redesign(until):
+            until = until or {}
+            return (until.get("branch", {}).get("name") == "redesign"
+                    or "redesign" in until.get("text", "").lower())
+        branch_rules = [r for r in self.rules() if names_redesign(r.get("until"))]
         self.assertEqual(len(branch_rules), 1, [r.get("until") for r in self.rules()])
+        print("saved until:", branch_rules[0]["until"])
         rule_id = branch_rules[0]["id"]
 
         # The merge, outside Claude.

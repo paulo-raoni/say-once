@@ -205,6 +205,75 @@ class AppliesBranch(ExpireCase):
         self.assertEqual(expire.default_branch(ctx), (None, []))
 
 
+class BranchWrittenAsText(ExpireCase):
+    """Revision 3: a branch condition saved with --until-text is read as a branch condition."""
+
+    def text_rule(self, text="the redesign branch is merged"):
+        return self.add(until={"text": text})
+
+    @needs_git
+    def test_merged_branch_ends_the_text_rule(self):
+        default = self.repo()
+        self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        rule = self.text_rule()
+        self.assertTrue(expire.applies(rule, self.ctx()))
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "redesign", date=T_LATER)
+        self.assertFalse(expire.applies(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn("rule ended: Leave web/index.html alone (branch redesign was merged into "
+                      + default + ").", text)
+        stored = self.get(rule["id"])
+        self.assertEqual(stored["status"], "expired")
+        self.assertEqual(stored["until"], {"text": "the redesign branch is merged"})
+
+    @needs_git
+    def test_other_phrasings(self):
+        default = self.repo()
+        self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "redesign", date=T_LATER)
+        for phrase in ("redesign is merged", "Redesign branch lands", "redesign gets merged",
+                       "the merge of redesign"):
+            self.assertFalse(expire.applies(self.text_rule(phrase), self.ctx()), phrase)
+
+    @needs_git
+    def test_unmerged_branch_keeps_the_rule(self):
+        self.repo()
+        self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        rule = self.text_rule()
+        self.assertTrue(expire.applies(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertNotIn("rule ended", text)
+        self.assertNotIn("holds until", text)
+        self.assertEqual(self.get(rule["id"])["status"], "active")
+
+    @needs_git
+    def test_no_such_branch_stays_a_text_condition(self):
+        self.repo()
+        rule = self.text_rule()
+        self.assertIsNone(expire._text_branch(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn('say-once: rule %s holds until "the redesign branch is merged"'
+                      % rule["id"], text)
+        self.assertEqual(self.get(rule["id"])["status"], "active")
+
+    @needs_git
+    def test_words_that_are_not_the_branch_do_not_match(self):
+        default = self.repo()
+        self.commit_on("payments", "api/app.py", "app = 2\n", new=True)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "payments", date=T_LATER)
+        rule = self.text_rule("the payments feature is merged")
+        self.assertIsNone(expire._text_branch(rule, self.ctx()))
+        self.assertTrue(expire.applies(rule, self.ctx()))
+
+    def test_without_git_stays_text(self):
+        rule = self.text_rule()
+        self.assertIsNone(expire._text_branch(rule, self.ctx()))
+        self.assertTrue(expire.applies(rule, self.ctx()))
+
+
 # ---------------------------------------------------------------- SessionStart
 
 def ctx_text(answer):

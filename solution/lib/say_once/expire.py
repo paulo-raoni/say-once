@@ -39,6 +39,14 @@ SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "buil
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
+# Revision 3: a branch condition saved as text. Each pattern captures the candidate name; it is
+# used only when a local branch of that name exists.
+_NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
+TEXT_BRANCH = [
+    re.compile(r"(?i)\b" + _NAME + r"(?:\s+branch)?\s+(?:is|gets)\s+merged\b"),
+    re.compile(r"(?i)\b" + _NAME + r"(?:\s+branch)?\s+lands\b"),
+    re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
+]
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|no longer)\b", re.I)
 WORD = re.compile(r"[A-Za-z0-9]{4,}")
@@ -247,6 +255,35 @@ def _branch(rule, ctx):
     return False, "", tip
 
 
+def _text_branch(rule, ctx):
+    """The local branch a text condition names ("the redesign branch is merged"), or None."""
+    text = (rule.get("until") or {}).get("text")
+    if not isinstance(text, str):
+        return None
+    candidates = []
+    for pattern in TEXT_BRANCH:
+        for m in pattern.finditer(text):
+            name = m.group("name").rstrip(".,;:!?")
+            if name.lower() not in ("the", "branch", "it", "this", "that") and \
+                    name not in candidates:
+                candidates.append(name)
+    if not candidates:
+        return None
+    refs = _refs(ctx)
+    if refs is None:
+        return None
+    local = [r[len("refs/heads/"):] for r in refs if r and r.startswith("refs/heads/")]
+    for name in candidates:
+        if not _usable_name(name):
+            continue
+        if name in local:
+            return name
+        folded = [b for b in local if b.lower() == name.lower()]
+        if len(folded) == 1:
+            return folded[0]
+    return None
+
+
 def _rel_exists(root, path):
     if not isinstance(path, str) or not path:
         return False
@@ -277,6 +314,14 @@ def _evaluate(rule, ctx):
         if tip != until["branch"].get("tip"):
             changes = {"until": {"branch": {"name": until["branch"]["name"], "tip": tip}}}
         return met, reason, changes
+    if "text" in until:
+        name = _text_branch(rule, ctx)
+        if name:
+            # Read as a branch condition with no recorded tip; the rule file is not rewritten,
+            # so the arming tip is not kept (the branch's current tip is used each time).
+            as_branch = dict(rule, until={"branch": {"name": name, "tip": None}})
+            met, reason, _ = _branch(as_branch, ctx)
+            return met, reason, {}
     return False, "", {}
 
 
@@ -371,7 +416,7 @@ def _end_rules(ctx, store):
     lines, ended = [], set()
     for rule in store.list("active"):
         until = rule.get("until") or {}
-        if not until or "text" in until:
+        if not until:
             continue
         try:
             met, reason, changes = _evaluate(rule, ctx)
@@ -398,6 +443,8 @@ def _ask_text(ctx, rules):
         cond = _text_like(rule)
         if cond is None or state.has_item(ctx, "asked", rule["id"]):
             continue
+        if _text_branch(rule, ctx):
+            continue  # read as a branch condition (revision 3)
         if len(lines) >= TEXT_ASK_MAX:
             more += 1
             continue

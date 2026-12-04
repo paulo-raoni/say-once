@@ -147,3 +147,47 @@ added "no `git stash`" to the task. I did not use it again.
   `.env` values): 0 hits. The tests build fake tokens at runtime with `support.gh_token()`.
 - All the sample folders and data dirs my runs created were removed, and so was a `__pycache__`
   that one of my debug runs wrote. I started no long-running process.
+
+## Revision 3: a branch condition written as text
+
+Built: `_text_branch(rule, ctx)` reads `until.text` with the task's patterns ("the <name> branch is
+merged", "<name> is merged", "<name> (branch) lands", "<name> gets merged", "merge of <name>").
+It uses a name only when a local branch of that name exists: exact first, then a unique match
+that ignores case ("Redesign branch lands"). Such a rule is then evaluated exactly as
+`until.branch` with that name, in `applies()` and in both handlers. It is no longer asked about as
+a text condition. With no such branch, or without git, it stays a text condition.
+
+**Conflict in the revision, and how I decided it.** Item 1 says both "never rewrite the rule file"
+and "arming state goes where `--until-branch` arming already goes", which is `until.branch.tip` in
+the rule file. A text rule has no field for a tip, and session state does not outlive a session.
+Decided: nothing is stored. The rule is read as a branch condition with no recorded tip, so each
+check uses the branch's current tip and asks whether it was outside the default branch when the
+rule was said and is inside it now (disagreement 2 above). Effect: the rule ends after a merge
+while the branch still exists, which is the usual case with `--no-ff`. If the branch is deleted
+right after the merge, before any session start sees it, the rule stays and keeps being asked
+about. Storing an arming tip would need the rule file or a new store field, which is the author's
+call.
+
+**Tests, each seen failing first.** Six new tests (`BranchWrittenAsText`): merged ends the rule,
+the other phrasings, unmerged stays, no such branch stays text, "the payments feature is merged"
+does not match even with a merged `payments` branch, and no git. Before the code: 3 failures and
+3 errors.
+- Mutation M1, prediction: drop the "branch exists" check, so the no-branch and payments tests
+  fail. Outcome: those two failed, plus the phrasings test, because the unchecked name keeps its
+  capital ("Redesign").
+- Mutation M2, prediction: end any text rule that names a branch, without the ancestry check, so
+  the unmerged test fails. Outcome: that one failed, plus the merged test, because the mutation's
+  reason text replaced the real one.
+- Both were reverted from a scratch copy, and the suite was green after.
+
+**Gates.** 172 tests pass in 8.6 s. The no-git run passes (17 skipped), `tests/run-py39` passes
+(19 skipped), and `ast.parse` with 3.9 syntax passes.
+
+**e2e, rerun once: failed again, earlier.** The test now accepts either flag. This time haiku
+saved the rule with no condition at all (`until: null`). Its answer: "It does not expire on its
+own, so it will need retiring with `say-once forget r20261204-e44009` after the merge." So
+sessions 2 and 3 were not reached. The condition lives only in the rule's own text ("leave
+web/index.html alone until the redesign branch is merged"), and revision 3 reads `until.text`, not
+the rule text. Reading the same patterns from the rule text when `until` is empty would cover
+this run. It is not built (not in the task). Cleanup verified: no `~/say-once-e2e-s5-*` folder and
+no transcript folder for it remain.
