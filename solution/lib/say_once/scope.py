@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 
-from say_once import secrets, state
+from say_once import secrets, state, usage
 from say_once import store as store_mod
 
 READ_TOOLS = ("Read", "Glob", "Grep")
@@ -459,7 +459,10 @@ def _mark_shown(ctx, rule_id):
         return False
     try:
         state.add_item(ctx, SHOWN, rule_id)
-        return bool(state.has_item(ctx, SHOWN, rule_id))
+        if not state.has_item(ctx, SHOWN, rule_id):
+            return False
+        usage.record(ctx, rule_id)
+        return True
     except Exception:  # the 500-item cap, an unwritable data dir
         return False
 
