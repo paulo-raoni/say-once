@@ -36,6 +36,8 @@ INDEX_MAX_GIT = 50000
 WALK_MAX = 2000
 WALK_DEPTH = 6
 DELETED_LOOKBACK = 300
+HISTORY_MAX = 20000
+HISTORY_TIMEOUT = 0.8  # its own, apart from GIT_BUDGET
 SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
              "__pycache__", ".next"}
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
@@ -50,8 +52,10 @@ TEXT_BRANCH = [
     re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
 ]
 SHA = re.compile(r"^[0-9a-f]{40}$")
-COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|no longer)\b", re.I)
+COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
+                        r"no longer)\b", re.I)
 WORD = re.compile(r"[A-Za-z0-9]{4,}")
+NUMBER = re.compile(r"(?<![A-Za-z0-9])#?(\d+)(?![A-Za-z0-9])")
 STOP_WORDS = {"this", "that", "with", "from", "have", "been", "when", "will", "then", "there",
               "until", "after", "before", "into", "what", "they", "them", "their", "merged",
               "done", "finished", "shipped", "landed", "over", "longer", "branch", "is",
@@ -81,6 +85,7 @@ class _Cache(object):
         self.index = None
         self.renames = None
         self.tops = None
+        self.history = None
 
 
 def _cache(ctx, fresh=False):
@@ -122,6 +127,18 @@ def _git_run(ctx, args, input_text=None):
         return None
     finally:
         c.spent += time.monotonic() - start
+    return out.returncode, out.stdout.decode("utf-8", "replace")
+
+
+def _git_alone(ctx, args, timeout):
+    """Run git with its own timeout, outside the shared budget: (returncode, stdout) or None."""
+    try:
+        out = subprocess.run(
+            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
     return out.returncode, out.stdout.decode("utf-8", "replace")
 
 
@@ -258,7 +275,46 @@ def _branch(rule, ctx):
 
 
 _UNTIL_IN_TEXT = re.compile(r"(?i)\buntil\s+(.+)")
-_ENDS_IN_TEXT = re.compile(r"(?i)\b(?:until|once|after)\s+(.+)")
+_ENDS_IN_TEXT = re.compile(r"(?i)\b(?:once|after)\s+(.+)")
+# "until ..." is read by the prompt hook (the person saying it ended), so only "once" and "after"
+# are left to the save-time nudge, and only when what follows is an event or a date, never a
+# command: "(after npm run build)" is an order of steps.
+_EVENT_START = {
+    "the", "a", "an", "our", "my", "this", "that", "next", "we", "i", "it", "they", "everything",
+    "all", "pr", "issue", "merge", "release", "launch", "deploy", "deployment", "freeze",
+    "migration", "rollout", "review", "approval", "cutover", "sprint", "demo"}
+_DATE_START = re.compile(r"^(?:\d|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|"
+                         r"(?:mon|tues?|wednes|thurs?|fri|satur|sun)day\b|today\b|tomorrow\b)",
+                         re.I)
+_TIME_UNITS = {"day", "days", "week", "weeks", "month", "months", "year", "years", "hour",
+               "hours", "minute", "minutes", "time", "times", "each", "every", "per"}
+_COMMANDS = {
+    "npm", "npx", "yarn", "pnpm", "bun", "node", "deno", "python", "python3", "pip", "pip3",
+    "uv", "poetry", "pytest", "make", "cmake", "cargo", "go", "git", "gh", "docker", "kubectl",
+    "bash", "sh", "zsh", "run", "build", "test", "install", "setup", "sudo", "source", "cd",
+    "gradle", "mvn", "dotnet", "bundle", "rake", "composer", "php", "ruby", "curl", "wget",
+    "brew", "apt", "terraform", "pulumi", "tox", "nox", "just", "task"}
+
+
+def _ends_in_text(text):
+    """The condition of an "once ..." or "after ..." clause that names an event or a date."""
+    for m in _ENDS_IN_TEXT.finditer(text or ""):
+        rest = m.group(1)
+        words = rest.replace("`", " ").split()
+        first = words[0].lower().strip("(\"'.,") if words else ""
+        if not first or rest.lstrip().startswith("`") or first in _COMMANDS or \
+                first.startswith(("./", "/", "-", "$")) or "/" in first:
+            continue
+        second = words[1].lower().strip(".,") if len(words) > 1 else ""
+        if first in ("a", "an") and second in _TIME_UNITS or first in _TIME_UNITS:
+            continue
+        if not (_DATE_START.match(first) or first in _EVENT_START or NUMBER.match(first)):
+            continue
+        end = _CLAUSE_END.search(rest)
+        cond = (rest[:end.start()] if end else rest).strip()
+        if cond:
+            return cond
+    return None
 _CLAUSE_END = re.compile(r"[,;!?]|\.(?:\s|$)|\s+because\b", re.I)
 
 
@@ -361,7 +417,47 @@ def applies(rule, ctx):
         return True
 
 
+_REF = re.compile(r"(?i)(?:#|\b(?:pr|pull request|issue|ticket|bug|mr|v|version)\s*)"
+                  r"(\d+(?:\.\d+)*)(?![\w])")
+_DATE_IN = re.compile(r"(?i)\b\d{4}-\d{2}-\d{2}\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|"
+                      r"nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(?:mon|tues?|wednes|thurs?|fri|satur|"
+                      r"sun)day\b|\btomorrow\b|\bnext\s+(?:week|month)\b")
+_NAMED_DONE = re.compile(r"(?i)^(?:the\s+)?[\w.#/`-]+(?:\s+[\w.#/`-]+){0,3}\s+(?:is|gets|has been|"
+                         r"have been|are|was)\s+(?:merged|done|finished|shipped|landed|released|"
+                         r"ended|over|closed|cut|live|complete|completed)\b")
+# A state that can come true again is a standing gate, never an end.
+_GENERIC = re.compile(r"(?i)\b(?:green|passing|passes|pass|approved|reviewed|builds|works|"
+                      r"working|ready|clean)\b")
+
+
+def _is_end(cond):
+    """True when an "until <condition>" names an event that happens once: a number or `#ref`, a
+    date, a branch-like name, or "the <noun> is <completion word>". A generic state is not."""
+    if not cond or _GENERIC.search(cond):
+        return False
+    return bool(_REF.search(cond) or _DATE_IN.search(cond) or "/" in cond or "`" in cond or
+                _NAMED_DONE.search(cond.strip()))
+
+
+_CLAUSE_WORD = re.compile(r"(?i)\b(?:when|if|once|until|before)\b")
+
+
+def _said_completion(prompt):
+    """True when the prompt holds a completion word outside a when/if/once/until/before clause,
+    and is not a question."""
+    if prompt.rstrip().endswith("?"):
+        return False
+    for sentence in re.split(r"[.!;\n]+", prompt):
+        for m in COMPLETION.finditer(sentence):
+            if not _CLAUSE_WORD.search(sentence[:m.start()]):
+                return True
+    return False
+
+
 def _text_like(rule):
+    if rule.get("until") is None:
+        cond = _clause(rule.get("text"), _UNTIL_IN_TEXT)  # an "until <condition>" in the text
+        return cond if _is_end(cond) else None
     until = rule.get("until") or {}
     if "text" in until:
         return until["text"]
@@ -649,6 +745,60 @@ def _deleted_tops(ctx):
     return tops
 
 
+def _history(ctx):
+    """Every path any commit on any ref touched, from one `git log` per session; None without git.
+
+    Cached on the call's context. A run that git could not finish in its own 0.8 s is None as
+    well: with no answer, only anchored paths count as having existed. It does not draw on the
+    shared git budget, so what runs after it (`_head_hash`) still has all of it.
+    """
+    c = _cache(ctx)
+    if c.history is None:
+        r = _git_alone(ctx, ["-c", "core.quotepath=off", "log", "--all", "--no-renames",
+                             "--name-only", "--format=", "-n", str(HISTORY_MAX)],
+                       HISTORY_TIMEOUT)
+        if r is not None and r[0] == 0:
+            c.history = {line.strip() for line in r[1].splitlines() if line.strip()}
+        else:
+            c.history = False
+    return c.history or None
+
+
+def _all_anchors(store):
+    """Every anchor path of every rule, any status (empty without a store)."""
+    out = set()
+    if store is None:
+        return out
+    try:
+        for rule in store.list():
+            out.update((x or "").rstrip("/") for x in rule.get("anchors") or [])
+    except Exception:
+        pass
+    out.discard("")
+    return out
+
+
+def _anchored(anchors, tok):
+    """True when an anchor names `tok`, a folder that holds it, or a file in it."""
+    want = tok.rstrip("/")
+    return any(a == want or want.startswith(a + "/") or a.startswith(want + "/")
+               for a in anchors)
+
+
+def _existed(ctx, anchors, tok):
+    """True when `tok` was once part of the project: in git history, or a rule's anchor."""
+    if _anchored(anchors, tok):
+        return True
+    history = _history(ctx)
+    if not history:
+        return False
+    want = tok.rstrip("/")
+    if want in history:
+        return True
+    prefix = want + "/"
+    return any(p.startswith(prefix) for p in history)
+
+
 def path_token(ctx, raw, quoted):
     """The project-relative path a CLAUDE.md token names, or None when it is not a path.
 
@@ -721,19 +871,19 @@ def _missing(ctx, tok):
     return not any(os.path.basename(p) == tok for p in _index(ctx))
 
 
-def _claude_md(ctx):
+def _claude_md(ctx, store=None):
     try:
         with open(os.path.join(ctx.root, "CLAUDE.md"), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except OSError:
         return []
-    found, seen = [], set()
+    found, seen, anchors = [], set(), _all_anchors(store)
     for n, raw, quoted in _md_candidates(text):
         tok = path_token(ctx, raw, quoted)
         if tok is None or tok in seen:
             continue
         seen.add(tok)
-        if _missing(ctx, tok):
+        if _missing(ctx, tok) and _existed(ctx, anchors, tok):
             found.append((n, tok))
     if not found:
         return []
@@ -772,7 +922,7 @@ def on_SessionStart(payload, ctx):
             lines += ended_lines
             lines += _ask_text(ctx, store.list("active"))
             lines += _anchors(ctx, store, ended)
-        lines += _claude_md(ctx)
+        lines += _claude_md(ctx, store if os.path.isdir(store.dir) else None)
         digest = _head_hash(ctx)
         if digest:
             state.set(ctx, "head", digest)
@@ -781,24 +931,58 @@ def on_SessionStart(payload, ctx):
         return None
 
 
+def _key_words(value):
+    """(words of four or more characters without the stop words, numbers) of a condition."""
+    words = {w.lower() for w in WORD.findall(value)} - STOP_WORDS
+    return words, set(NUMBER.findall(value))
+
+
 def _nudges(ctx, store, prompt):
-    if not isinstance(prompt, str) or not COMPLETION.search(prompt):
+    """One line per rule whose end the prompt may be reporting.
+
+    The condition is the rule's saved `until`, or the event named after "until" in a rule saved
+    with none (see `_is_end`). The prompt must say something ended (a completion word outside a
+    when/if/once/until/before clause) and not be a question. For a rule saved with none, every
+    key word of the condition must be in the prompt and every `#ref` must match, a number never
+    standing in for the words.
+    """
+    if not isinstance(prompt, str) or not _said_completion(prompt):
         return []
-    said = {w.lower() for w in WORD.findall(prompt)}
+    said, said_numbers = _key_words(prompt)
+    said_refs = set(_REF.findall(prompt))
     lines = []
     for rule in store.list("active"):
-        until = rule.get("until") or {}
-        if not until or "date" in until:
-            continue
-        value = until.get("text") or until.get("path_exists") or until.get("path_absent") or \
-            (until.get("branch") or {}).get("name") or ""
-        words = {w.lower() for w in WORD.findall(value)} - STOP_WORDS
-        if not words & said:
-            continue
+        until = rule.get("until")
+        plain = None
+        if until is None:
+            plain = _text_like(rule)
+            if not plain:
+                continue
+            words, _ = _key_words(plain)
+            refs = set(_REF.findall(plain))
+            if not (words or refs) or not words <= said or not refs <= said_refs:
+                continue
+        else:
+            if not until or "date" in until:
+                continue
+            value = until.get("text") or until.get("path_exists") or \
+                until.get("path_absent") or (until.get("branch") or {}).get("name") or ""
+            words, numbers = _key_words(value)
+            if numbers:
+                if not numbers <= said_numbers:
+                    continue
+            elif not words & said:
+                continue
         if not _once(ctx, "nudged", rule["id"]):
             continue
-        lines.append("say-once: if %s no longer applies (it held until %s), retire it with "
-                     "`say-once forget %s`." % (rule["text"], _condition(rule), rule["id"]))
+        if plain:
+            lines.append("say-once: rule %s was to last until '%s'; the person may have just "
+                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`."
+                         % (rule["id"], plain, rule["id"], plain.replace('"', "'")))
+        else:
+            lines.append("say-once: if %s no longer applies (it held until %s), retire it "
+                         "with `say-once forget %s`." % (rule["text"], _condition(rule),
+                                                         rule["id"]))
     return lines
 
 
@@ -847,7 +1031,7 @@ def on_PostToolUse(payload, ctx):
         rule = _store(ctx).get(rule_id)
         if rule is None or rule.get("until") is not None:
             return None
-        cond = _clause(rule["text"], _ENDS_IN_TEXT)
+        cond = _ends_in_text(rule["text"])
         if not cond:
             return None
         return _answer(ctx, [

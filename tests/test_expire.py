@@ -321,7 +321,11 @@ class ConditionLeftInRuleText(ExpireCase):
         return ctx_text(expire.on_PostToolUse(payload, self.ctx()))
 
     def test_save_time_nudge(self):
-        rule = self.add(self.TEXT)
+        # Revision 2 of blind-b: an "until" clause is read by the prompt hook, so it gets no save
+        # nudge; "once <event>" still does.
+        until_rule = self.add(self.TEXT)
+        self.assertEqual(self.post("say-once add", "saved %s\n" % until_rule["id"]), "")
+        rule = self.add(self.TEXT.replace("until", "once"))
         text = self.post("say-once add --text '...' --by person",
                          "saved %s\nThis rule is global, so it belongs in CLAUDE.md.\n"
                          % rule["id"])
@@ -343,7 +347,7 @@ class ConditionLeftInRuleText(ExpireCase):
 
     def test_save_nudge_scrubs_and_never_quotes_the_response(self):
         token = gh_token()
-        rule = self.add("Freeze the API until the launch is done")
+        rule = self.add("Freeze the API once the launch is done")
         text = self.post("say-once add", "saved %s\n%s\n" % (rule["id"], token))
         self.assertIn("ends 'the launch is done'", text)
         self.assertNotIn(token, text)
@@ -512,7 +516,18 @@ class ClaudeMdPaths(ExpireCase):
         for raw, quoted in cases:
             self.assertIsNone(self.token(raw, quoted), raw)
 
+    @needs_git
     def test_missing_path_flagged_once_others_not(self):
+        # blind-b: only a path that existed before is warned about. The paths the CLAUDE.md
+        # below names inside the say-once block or a URL are in git history, so the block and
+        # token filters are what keep them out.
+        self.repo()
+        for rel in ("api/users.py", "api/legacy.py", "api/old.py"):
+            self.write(rel)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "files")
+        self.git("rm", "-q", "api/app.py", "api/users.py", "api/legacy.py", "api/old.py")
+        self.git("commit", "-q", "-m", "drop")
         self.write("CLAUDE.md", "\n".join([
             "# P",
             "The API lives in `api/app.py`; web in `web/index.html`.",  # line 2: app.py missing
@@ -540,6 +555,7 @@ class ClaudeMdPaths(ExpireCase):
             expire.on_SessionStart({"source": "startup"}, self.ctx(session=OTHER_SESSION))))
 
     def test_cap_with_count(self):
+        self.add("anchors", anchors=["api/gone%d.py" % i for i in range(7)])
         self.write("CLAUDE.md", "".join("- `api/gone%d.py`\n" % i for i in range(7)))
         text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
         self.assertEqual(text.count("CLAUDE.md line"), 5)
@@ -579,13 +595,20 @@ class Attacks(ExpireCase):
                     out.append(f.read())
         return "\n".join(out)
 
+    @needs_git
     def test_secret_next_to_missing_path(self):
         token = gh_token()
-        self.write("api/main.py")
+        self.repo()
+        self.write("api/%s.py" % token)  # existed once, so it reaches the warning path
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "token file")
+        self.git("rm", "-q", "api/app.py", "api/%s.py" % token)
+        self.git("commit", "-q", "-m", "drop both")
         self.write("CLAUDE.md", "Old handler `api/app.py` used token=%s and `api/%s.py`.\n"
                    % (token, token))
         text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
         self.assertIn("`api/app.py`", text)
+        self.assertIn("`api/[secret].py`", text)  # the path was warned about, scrubbed
         self.assertNotIn(token, text)
         self.assertTrue(os.path.isdir(self.data))
         self.assertNotIn(token, self.state_text())

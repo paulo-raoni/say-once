@@ -29,13 +29,20 @@ _INTERPRETERS = ("python", "python2", "python3", "node", "ruby", "perl", "php", 
                  "zsh", "deno", "bun")
 _PY_VERSIONED = re.compile(r"^python3\.\d+$")
 # Flags of common runners that take the next word as their value.
-_VALUE_FLAGS = ("-C", "-f", "-c", "-p", "-w", "--prefix", "--project", "--config", "--cwd",
+_VALUE_FLAGS = ("-C", "-f", "-c", "-w", "--prefix", "--project", "--config", "--cwd",
                 "--workspace", "--filter", "--file", "--directory", "--manifest-path")
 # A second word after which the next word is also part of the signature.
 _RUN_WORDS = ("run", "run-script", "exec", "x", "compose")
 _SOURCE_EXT = re.compile(r"\.(?:py|js|mjs|cjs|ts|tsx|jsx|rb|sh|go|rs|java|kt|php|pl|json|ya?ml|"
                          r"toml|cfg|ini|txt|md)$")
 _MAX_WORDS = 4
+# A signature keeps plain words only; a word with `@`, `=` or `://`, or a long one, is cut with
+# all that follows.
+_MAX_WORD = 24
+_RUNNERS = ("npm", "npx", "yarn", "pnpm", "python", "python2", "python3", "make", "gmake")
+# Flags whose value is a credential: the value is cut, and nothing after it is kept.
+_SECRET_FLAGS = ("-p", "--password", "--pass", "--token", "--auth", "--api-key", "--secret",
+                 "-u", "--user", "-H", "--header")
 _ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string")
 _WRAPPER_FLAGS_WITH_VALUE = ("-s", "--signal", "-k", "--kill-after", "-n", "--adjustment")
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
@@ -45,6 +52,8 @@ _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgr
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
               "which", "type", "command", "echo", "printf", "true", "false")
 _READ_ONLY_GIT = ("log", "show", "diff", "status", "grep", "blame")
+# A version or help probe asks what a tool is, so its failure says nothing about the project.
+_PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
 _EXIT = re.compile(r"^\s*(?:Exit code|exit code|exit status)\s*:?\s*(\d+)")
 _UNUSABLE = re.compile(
@@ -60,6 +69,7 @@ _NETWORK = re.compile(
     r"temporary failure in name resolution|\b(?:401|403|404|5\d\d)\b.{0,20}(?:not found|"
     r"forbidden|unauthorized|error))")
 _ERROR_SCAN = 4096
+_BACKTICK = re.compile(r"`([^`\n]+)`")
 
 _CORRECTION = re.compile(
     r"\bno,|\bactually\b|\bwe use\b|\binstead\b|\buse\b[^.!?\n]{1,60}?\bnot\b", re.I)
@@ -72,7 +82,21 @@ NUDGE = ("say-once: `%s` failed here. If it does not work in this project at all
          "copy the error>\"`.")
 
 DENY = ("say-once: `%s` does not work in this project: %s (why: %s; %s, %s; id %s). If this has "
-        "been fixed, retire the lesson with `say-once forget %s`.")
+        "been fixed, retire the lesson with `say-once forget %s`. %s")
+WAY_ON = "Run `%s` instead and carry on."
+WAY_ON_NONE = "Do what the lesson says instead and carry on."
+_KNOWN = ("make", "gmake", "npm", "npx", "yarn", "pnpm", "bun", "node", "python", "python3",
+          "pip", "pip3", "pytest", "uv", "poetry", "cargo", "go", "gradle", "./gradlew", "mvn",
+          "dotnet", "bundle", "rake", "docker", "docker-compose", "bash", "sh", "just", "task",
+          "deno", "composer", "php", "ruby", "tox", "nox", "git")
+_CMD_IN_TEXT = re.compile(
+    r"(?<![\w./-])((?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:%s)\b(?!:)(?:[^;,\n`]|\.(?=\S))*)" %
+    "|".join(re.escape(k) for k in _KNOWN))
+_QUOTED = re.compile(r"'([^'\n]+)'|\"([^\"\n]+)\"")
+_NPM_LIKE_RUN = ("npm", "yarn", "pnpm")
+_KNOWN_NAMES = set(_KNOWN) | {"gradlew"}
+_CMD_END = re.compile(r"\s+(?:instead|rather|not|because|since|when|as|does|doesn't|do|is|fails|"
+                      r"cannot|can't|never|which|but|and then|so)\b.*$", re.I)
 
 CORRECTION_HINT = ("say-once: a command failed earlier in this session. If this corrects how a "
                    "command works here, save it with `say-once add ... --fails \"<the command "
@@ -155,14 +179,23 @@ def _is_interpreter(word):
     return base in _INTERPRETERS or bool(_PY_VERSIONED.match(base))
 
 
-def signature_words(words):
-    """The signature of one segment (assignments already stripped or not) as a word list."""
+def _bad_word(word, script=False):
+    """True for a word a signature must not keep: it may hold a secret in plain words.
+
+    The script an interpreter runs (`bash ./scripts/some_long_name.sh`) may be long."""
+    return (len(word) > _MAX_WORD and not script) or "@" in word or "=" in word or \
+        "://" in word
+
+
+def _signature(words):
+    """(signature word list, the word it was cut at or None)."""
     words = _strip_env(words)
     if not words:
-        return []
+        return [], None
     first, rest = words[0], words[1:]
     sig = [first]
-    positional = []  # (word) after skipping flags and their values
+    positional = []  # words after skipping flags and their values
+    cut = None
     i = 0
     interp = _is_interpreter(first)
     while i < len(rest):
@@ -171,11 +204,22 @@ def signature_words(words):
             break
         if w.startswith("-") and len(w) > 1:
             if interp and w == "-m" and i + 1 < len(rest):
-                return [first, "-m", rest[i + 1]]
+                if _bad_word(rest[i + 1]):
+                    return [first], rest[i + 1]
+                return [first, "-m", rest[i + 1]], None
             if interp and w in ("-c", "-e"):
-                return [first, w]
-            if w in _VALUE_FLAGS and "=" not in w:
-                i += 1
+                return [first, w], None
+            if w in _SECRET_FLAGS and not (w == "-u" and interp):
+                if i + 1 < len(rest) and not rest[i + 1].startswith("-"):
+                    cut = rest[i + 1]  # the credential, and what follows it, is dropped
+                    break
+            elif w.startswith("-p") and not w.startswith("--") and len(w) > 2 and not interp \
+                    and w != "-pl":
+                cut = w  # `-p<password>`, glued
+                break
+            elif "=" not in w and i + 1 < len(rest) and not rest[i + 1].startswith("-") and \
+                    (w in _VALUE_FLAGS or rest[i + 1].isdigit()):
+                i += 1  # the flag's value: a known one, or a number (`--jobs 4`)
             i += 1
             continue
         if w.isdigit():
@@ -184,12 +228,16 @@ def signature_words(words):
         i += 1
     if interp:
         # `python3 manage.py test`: the script, then one plain subcommand after it.
-        if positional:
-            sig.append(positional[0])
-            if len(positional) > 1 and not _is_pathlike(positional[1]):
-                sig.append(positional[1])
-        return sig[:_MAX_WORDS]
+        for n, w in enumerate(positional[:2]):
+            if _bad_word(w, script=not n) or (n and _is_pathlike(w)):
+                cut = cut or (w if _bad_word(w, script=not n) else None)
+                break
+            sig.append(w)
+        return sig[:_MAX_WORDS], cut
     for w in positional:
+        if _bad_word(w):
+            cut = w
+            break
         if _is_pathlike(w) or len(sig) >= _MAX_WORDS:
             break
         sig.append(w)
@@ -197,6 +245,20 @@ def signature_words(words):
             break
         if len(sig) >= 3 and sig[-1] not in _RUN_WORDS:
             break
+    return sig, cut
+
+
+def signature_words(words):
+    """The signature of one segment (assignments already stripped or not) as a word list.
+
+    It keeps the command and its subcommand words, at most four. Flags are skipped. It is cut at
+    the first word that may hold a secret in plain words: one with `@`, `=` or `://`, one over
+    24 characters, the value of a credential flag (`-p`, `--token`, `-u`, ...), or a word glued
+    to `-p`. When the cut leaves only a runner (`npm`, `make`, ...), there is no signature.
+    """
+    sig, cut = _signature(words)
+    if cut is not None and len(sig) == 1 and os.path.basename(sig[0]) in _RUNNERS:
+        return []
     return sig
 
 
@@ -222,6 +284,12 @@ def segment_signature(words, env_values=()):
     clean, hits = secrets.scrub(sig, env_values=env_values)
     if hits or clean != sig:
         return None
+    # A word the signature was cut at that is a secret in itself: no signature at all.
+    cut = _signature(words)[1]
+    if cut is not None:
+        clean, hits = secrets.scrub(cut, env_values=env_values)
+        if hits or clean != cut:
+            return None
     return sig
 
 
@@ -231,6 +299,24 @@ def signature(command, env_values=()):
     if not segs:
         return None
     return segment_signature(_first_segment(segs), env_values)
+
+
+def _norm(words):
+    """Drop flags that sit between words (`make -j8 test` is `make test`), and the number after
+    one. Flags at the end, or after `--`, stay: `npm run lint -- --fix=false` keeps its own."""
+    out, i = [], 0
+    while i < len(words):
+        w = words[i]
+        if w == "--":
+            return out + words[i:]
+        if w.startswith("-") and len(w) > 1 and any(
+                not x.startswith("-") for x in words[i + 1:words.index("--", i)
+                                                    if "--" in words[i:] else None]):
+            i += 2 if i + 1 < len(words) and words[i + 1].isdigit() else 1
+            continue
+        out.append(w)
+        i += 1
+    return out
 
 
 def matches(prefix, words):
@@ -243,8 +329,8 @@ def matches(prefix, words):
         want = shlex.split(prefix)
     except ValueError:
         want = prefix.split()
-    want = _strip_env(want)
-    have = _strip_env(words)
+    want = _norm(_strip_env(want))
+    have = _norm(_strip_env(words))
     if not want or have[:len(want)] != want:
         return False
     if len(want) == 1:
@@ -257,7 +343,7 @@ def is_read_only(words):
     if not words:
         return False
     first = os.path.basename(words[0])
-    if first in _READ_ONLY:
+    if first in _READ_ONLY or any(w in _PROBE_FLAGS for w in words[1:]):
         return True
     return first == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT
 
@@ -287,6 +373,11 @@ _NAMES = (
 )
 # npm/yarn/pnpm lifecycle banner: "> name@1.0.0 test" then "> jest --config ...".
 _BANNER = re.compile(r"(?:^|\n)> (?:\S+@\S+ )?([\w:.-]+)\n> ([\w./+-]+)")
+_NO_MODULE = re.compile(r"cannot find module", re.I)
+# A test runner's own result: the missing module is then a test's, not the script's entry point.
+_RUNNER_RESULT = re.compile(
+    r"(?i:cannot find module[^\n]*\bfrom ')|(?m:^\s*FAIL\s)|(?m:^\s*Tests:)|\u2715|"
+    r"(?i:\b\d+\s+failing\b)")
 _NPM_LIKE = ("npm", "yarn", "pnpm", "bun")
 _OUTPUT_SCAN = 4000
 
@@ -315,7 +406,10 @@ def _names(text):
     for kind, pattern in _NAMES:
         out += [(kind, m.group(1)) for m in pattern.finditer(text)]
     for script, first in _BANNER.findall(text):
-        if any(kind == "command" and name == first for kind, name in out):
+        # The banner names the script npm ran. A "not found" for the script's own command, or a
+        # "cannot find module" (node could not load what the script runs), is that script's.
+        if any(kind == "command" and name == first for kind, name in out) or \
+                (_NO_MODULE.search(text) and not _RUNNER_RESULT.search(text)):
             out.append(("script", script))
     return out
 
@@ -349,6 +443,59 @@ def attribute(command, text):
     if len(hits) != 1 or is_read_only(hits[0]):
         return None
     return hits[0]
+
+
+def _canon(words):
+    """A command's words with flags between words dropped and the npm script aliases folded:
+    `npm run test`, `npm run-script test`, `npm t` and `npm tst` are `npm test`."""
+    words = _norm(_strip_env(list(words)))
+    if len(words) >= 2 and os.path.basename(words[0]) in _NPM_LIKE_RUN:
+        if words[1] in ("run", "run-script") and len(words) >= 3:
+            words = [words[0]] + words[2:]
+        if len(words) >= 2 and words[1] in ("t", "tst"):
+            words = [words[0], "test"] + words[2:]
+    return words
+
+
+def way_on(text, fails, scrub=None):
+    """The line that leads on from a refusal: the lesson's working command, in backticks.
+
+    It is the first whole backticked or quoted span, or the first known command in the lesson's
+    text, that does not start with any of the lesson's own failing prefixes (or an alias of one),
+    is not malformed (`tool:`), holds no credential and is unchanged by `scrub`. None of them,
+    and the line is general.
+    """
+    def usable(cmd):
+        try:
+            words = shlex.split(cmd)
+        except ValueError:
+            return False
+        if not words or words[0].endswith(":") or os.path.basename(words[0]) not in _KNOWN_NAMES \
+                and not _ASSIGNMENT.match(words[0]):
+            return False
+        canon = _canon(words)
+        for p in fails:
+            try:
+                want = _canon(shlex.split(p))
+            except ValueError:
+                return False
+            if want and canon[:len(want)] == want:
+                return False
+        if _signature(words)[1] is not None:
+            return False  # a credential flag, or a word that may be one
+        if scrub is not None and scrub(cmd) != cmd:
+            return False
+        return True
+
+    candidates = [m.strip() for m in _BACKTICK.findall(text or "")]
+    candidates += [(a or b).strip() for a, b in _QUOTED.findall(text or "")]
+    for m in _CMD_IN_TEXT.finditer(text or ""):
+        candidates.append(_CMD_END.sub("", m.group(1)).strip())
+    for cmd in candidates:
+        cmd = " ".join(cmd.split())
+        if cmd and len(cmd) <= 160 and "`" not in cmd and usable(cmd):
+            return WAY_ON % cmd
+    return WAY_ON_NONE
 
 
 def sig_hash(sig):
@@ -489,7 +636,9 @@ def on_PreToolUse(payload, ctx):
                 return None
             return {"deny": _scrubbed(ctx, DENY % (
                 _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
-                rule["said_at"][:10], rule["id"], rule["id"]))}
+                rule["said_at"][:10], rule["id"], rule["id"],
+                way_on(_flat(rule["text"]), rule["fails"],
+                       lambda c: _scrubbed(ctx, c))))}
         return None
     except Exception:
         return None
