@@ -52,9 +52,10 @@ NUDGE = ("say-once: this prompt may state a decision, preference, constraint or 
 PROTOCOL = (
     "say-once keeps this project's agreed rules in .say-once/. When the person states a "
     "decision, preference, constraint or correction, save it with `say-once add --text ... "
-    "--why ... --quote ... --by person` (see the say-once skill). If no reason was given, ask "
-    "once. Never save a credential value: save where it lives instead. Change rules only "
-    "through say-once (add, forget, list, block).")
+    "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific "
+    "folders, commands or words, pass `--path`, `--command` or `--keyword`. If no reason was "
+    "given, ask once. Never save a credential value: save where it lives instead. Change rules "
+    "only through say-once.")
 
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")

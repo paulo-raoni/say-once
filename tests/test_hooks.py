@@ -25,6 +25,8 @@ class SessionStart(ProjectCase):
     def test_protocol_is_short(self):
         from say_once import remember
         self.assertLessEqual(len(remember.PROTOCOL), 600)
+        self.assertIn("if the rule is about specific folders, commands or words, pass `--path`, "
+                      "`--command` or `--keyword`", remember.PROTOCOL)
 
     def test_recall_then_block_on_disk(self):
         rule_id = self.add("Run the tests with make test")
