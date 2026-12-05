@@ -909,3 +909,85 @@ find elsewhere stays allowed.
 - Cost: a store find in a command that names `PATH` in a file name or word (for example `.say-once/PATH`) is
   refused too. Disguised commands (`eval`, `source`, aliases, functions) stay as the README states them.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 8
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against d21ed58. I ran each
+variant through the real PreToolUse hook binary and in real bash. In bash, each ran in a fresh
+folder holding a planted `./cat` that writes `.say-once/WRITTEN`. The mutation ran on a scratch
+`git archive` of HEAD.
+
+**Verdict: rework.** My four repros are refused now, but nine more ways to set PATH, none of them
+`eval`, `source`, an alias or a function, still let a store `find` run the planted reader. The
+rule looks for the text `PATH`, while bash builds the variable's name after removing quotes and
+expanding braces and variables. Any of those steps can split the name.
+
+### Rework finding (blocks landing)
+
+1. **A PATH name split before bash sees it.** The hook allows each command below, and each wrote
+   into the store in bash:
+   - `export P"ATH"=.:/usr/bin:/bin; find .say-once -exec cat {} \;`
+   - `export P\ATH=…; find …`
+   - `declare -x P''ATH=…; find …`
+   - `printf -v P""ATH %s …; find …`
+   - `read P''ATH <<<'…'; find …`
+   - `export $'\x50ATH'=…; find …`
+   - `export {P,X}ATH=…; find …`
+   - `X=PA; export ${X}TH=…; find …`
+   - `X=PA; printf -v "${X}TH" %s …; find …`
+   - `declare -n r=P""ATH; r=…; find …`
+
+   (`local -n r=P""ATH` inside a function writes too; that one is the disguised class.)
+
+   Text matching cannot follow every way bash builds a name, so one more pattern would be another
+   round. A rule that does not depend on the name:
+   - a store `find` that runs `-exec` or `-ok` with a bare reader name must be the only command
+     on the line;
+   - or, more simply, a store `find` with `-exec` or `-ok` must give its reader as `/bin/<name>`
+     or `/usr/bin/<name>` whenever anything else is on the line.
+
+   The cost of either is a rare `cd x && find .say-once -exec cat {} \;`.
+
+### Findings
+
+2. **Refused now:**
+   - the four round-7 repros;
+   - all PATH tests from earlier rounds;
+   - `mapfile`, `PATH[0]=`, `unset PATH; : ${PATH:=…}`, `let PATH=`, `getopts x PATH`,
+     `export $'PATH'=` and `export "$(echo PATH)=…"`.
+
+   In bash, `mapfile`, `PATH[0]=`, `let` and `getopts` did not write anyway.
+3. **`: ${PATH:=.}` and `: ${PATH=.}` are allowed and harmless.** They assign only when PATH is
+   unset or empty, and a reset first (`unset PATH`) is refused. In bash, neither wrote.
+4. **Controls are allowed on the branch as on main.**
+   - The cleanups that skip hidden folders.
+   - The store reads: `cat` with `\;` and `+`, `/usr/bin/grep`, `jq`, `-type f`.
+   - Ordinary finds with `$(git rev-parse …)`, `$(pwd)` and `$TMPDIR`.
+   - Commands that use or extend PATH:
+     - `export PATH=$PATH:./node_modules/.bin && npm test`;
+     - `PATH=$PATH:~/bin make`;
+     - `export PATH="$HOME/.local/bin:$PATH"; find . -name '*.pyc' -delete`;
+     - `echo $PATH; find .say-once -exec cat {} \;`;
+     - `MYPATH=` or `CLASSPATH=` before a store find;
+     - `export PATH=$PATH:/opt/bin; ls .say-once`.
+   - `rm -rf .*` and `cat .env*`.
+5. **Mutation.**
+   - **Prediction, written first:** dropping the `(?<!\$\{)` lookbehind fails exactly one subtest,
+     the `echo ${PATH}; find .say-once -type f` control, and nothing else.
+   - **Result:** exactly that one failure out of 628.
+   - The mutant copy is deleted, and the worktree was never changed.
+6. **No regression and no secret path.**
+   - The sorted `-v` lists: 628 tests against main's 615, exactly 13 added, none removed, all
+     passing.
+   - The change touches only `guard.py` and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.15 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of d21ed58:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
