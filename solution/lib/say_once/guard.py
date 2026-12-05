@@ -290,7 +290,8 @@ def _find_words(segment):
     return [form for word in words for form in _brace_forms(word)]
 
 
-_BRACE_GROUP = re.compile(r"\{[^{}]*,[^{}]*\}")
+# A brace group the expansion does not resolve: a list `{a,b}` or a sequence `{x..y}`.
+_BRACE_GROUP = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 
 
 _QUOTED_FORM = re.compile(r"\$['\"]")
@@ -338,19 +339,63 @@ def _find_unresolved(segment):
     return found, hide
 
 
+_FIND_PLAIN_ARG = {"-name", "-iname", "-path", "-type", "-mindepth", "-maxdepth", "-newer",
+                   "-mtime", "-size"}
+_FIND_PLAIN_FLAG = {"-print", "-print0", "-ls", "-prune", "-o", "-a", "!", "(", ")"}
+_FIND_PLAIN_GLOBAL = {"-L", "-H", "-P"}
+
+
+def _find_plain_read(segment, words):
+    """True for a `find` on the store that is only plain words and read-only predicates. The shell
+    has too many ways to build a word (braces, `$`, backticks, quoting, backslashes), so this is an
+    allow-list, not a list of what to refuse: no `$`, backtick, `{` or `}` (but the `{}` of -exec),
+    no backslash (but the `\\;` that ends -exec), and every predicate from _FIND_PLAIN_* or an
+    -exec/-ok of a reader (_FIND_READERS) ended by `;` or `+`."""
+    raw = segment.replace("\\\n", "")
+    if "$" in raw or "`" in raw:
+        return False
+    rest = raw.replace("{}", "").replace("\\;", "")
+    if any(c in rest for c in "{}\\"):
+        return False
+    i, in_paths = 1, True
+    while i < len(words):
+        word = words[i]
+        if in_paths and (word in _FIND_PLAIN_GLOBAL or not (word.startswith("-")
+                                                              or word in ("!", "(", ")"))):
+            i += 1
+            continue
+        in_paths = False
+        if word in _FIND_PLAIN_ARG:
+            i += 2
+            continue
+        if word in _FIND_PLAIN_FLAG:
+            i += 1
+            continue
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                return False
+            i = end + 1
+            continue
+        return False
+    return True
+
+
 def _find_writes_store(segment):
-    """True for a `find` that has a write action and either names .say-once/ (after quote removal
-    and line joining) or holds a word the guard cannot resolve, whatever its path: the unresolved
-    word may hide the store's name or the action. A `find` that only reads is not."""
+    """True for a `find` the guard will not let near the store. One that names .say-once (after
+    quote removal and line joining) must be plain (_find_plain_read), whatever it does. One that
+    does not keeps the narrower rule: refused when it has a write action (or a word that could be
+    one) and a word the guard cannot resolve, since that word may hide the store's name."""
     words = _find_words(segment)
     if not words:
         return False
+    if _STORE_IN_TEXT.search(" ".join(words)):
+        return not _find_plain_read(segment, words)
     found, hide = _find_unresolved(segment)
-    if found and (hide or _find_has_write(words)):
-        return True
-    if not _STORE_IN_TEXT.search(" ".join(words)):
-        return False
-    return any(_FIND_ACTION_WORD.fullmatch(w) for w in words) and not _find_only_reads(segment)
+    return found and (hide or _find_has_write(words))
 
 
 def _find_only_reads(segment):

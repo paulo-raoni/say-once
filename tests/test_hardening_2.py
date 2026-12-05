@@ -81,6 +81,17 @@ class Item2StoreThroughFind(GuardCase):
                     "find .say-once $'\\x2dexec' rm {} \\;",
                     "find .say-once -mindepth 1 $'\\x2dfls' .say-once/x",
                     "find .say-once {{{{{-delete,x},y},z},w},v}",
+                    # An allow-list for a find that names the store: no brace range, no
+                    # expansion, no backslash but the one that ends -exec.
+                    "find .say-once -{d..d}elete", "find .say-once -de{l..l}ete",
+                    "find .say-o{n..n}ce -delete",
+                    "find .say-once -type f -ex{e..e}c touch {}.w \\;",
+                    "find .say-once $(echo -delete)", "find .say-once `echo -delete`",
+                    "find .say-once $(echo -de)lete", "find .say-once -de$(echo l)ete",
+                    "A=-delete; find .say-once $A", "find .say-once ${A:--delete}",
+                    'find .say-once ${A-"-delete"}', "find .say-once -de${A}lete",
+                    # Accepted cost: a brace in a find on the store, even in a pattern.
+                    "find .say-once -name '*.{json,md}' -exec cat {} \\;",
                     # Accepted cost: any ANSI-C or locale quoting in a find.
                     "find . -name $'*.py' -print"):
             with self.subTest(cmd=cmd):
@@ -103,7 +114,10 @@ class Item2StoreThroughFind(GuardCase):
                     "find \"$TMPDIR\" -name 'x*' -delete",
                     "cat $(echo notes.txt)",
                     "find . -name '*.{pyc,pyo}' -delete",
-                    "find .say-once -name '*.{json,md}' -exec cat {} \\;"):
+                    "find .say-once -print", "find .say-once -ls", "find .say-once -type f",
+                    "find .say-once -name 'r*.json' -print",
+                    "find .say-once -newer x -ls",
+                    "find .say-once '(' -name a -o -name b ')' -print"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
 

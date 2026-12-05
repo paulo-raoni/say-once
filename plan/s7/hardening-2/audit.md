@@ -540,3 +540,31 @@ name is literal, and only the action is hidden.
 - **Secret search over the added lines of 9dac511:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 5
+
+Revision 6, one `fix(guard)` commit. A `find` whose words name `.say-once` (after quote removal) is allowed only
+if every word is plain (`_find_plain_read`): no `$`, no backtick, no `{` or `}` but the `{}` of `-exec`, no
+backslash but the `\;` that ends `-exec`, and every predicate from the read-only list (`-name`, `-iname`,
+`-path`, `-type`, `-mindepth`, `-maxdepth`, `-newer`, `-mtime`, `-size`, `-print`, `-print0`, `-ls`, `-prune`,
+`-o`, `-a`, `!`, `(`, `)`, plus `-L`/`-H`/`-P` before the paths) or `-exec`/`-ok` of a reader ended by `;` or
+`+`. Anything else in such a find is refused, whatever it does. A `find` that does not name the store keeps the
+rules of revisions 1-5 (a write action, or a word that could be one, together with an unresolved word), so
+`$(git rev-parse ...)`, `$(pwd)` and `$TMPDIR` stay allowed there. `{x..y}` sequences now count as unresolved
+like `{a,b}` groups (this is how `.say-o{n..n}ce -delete` is caught).
+- Tests: every repro of the review (brace ranges in action and name, `$(...)`, backticks, `$A`, `${A:--...}`,
+  `${A-"..."}`, `-de${A}lete`), all earlier named repros (still in the list), and the read controls
+  `-exec cat`/`grep`/`jq`, `-print`, `-ls`, `-type f`, `-name 'r*.json' -print`, `-newer x -ls`, quoted
+  parentheses. All repros fail on the previous commit (checked on a scratch `git archive`).
+- **Accepted cost:** `-name '*.{json,md}'` (any `{` or `}`), `$`, a backtick or a stray backslash in a find on the
+  store is refused, even in a read.
+- **Mutation 1.** Prediction, written first: dropping `$` from the `$`-or-backtick test fails the seven
+  `$(...)`/`$A`/`${...}` subtests and no other. Result: only three failed (`$'-delete'`, `$"-delete"` and
+  `A=-delete; find .say-once $A`). My prediction was wrong: a word such as `$(echo` or `-de${A}lete` is not
+  in the predicate list, so the allow-list refuses it anyway. The `$` test is load-bearing only for words that
+  look plain (`$A`, `$'...'`). Reverted.
+- **Mutation 2.** Prediction: accepting any unknown predicate fails the quoted-action and joined-line cases.
+  Result: only `find .say-once "-delete"` failed; the joined `-de\<NL>lete` is still caught by the older
+  `-delete` text rule, so the layers overlap. Reverted; tree matches the diff.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the
+  diff.
