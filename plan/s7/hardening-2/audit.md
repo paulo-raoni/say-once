@@ -191,3 +191,75 @@ expansion cut at its 64-form limit, and any `$'...'` (ANSI-C) quoting, which `sh
 - **Known limit, not fixed:** `find .say-once -dele${x}te` (an empty variable inside the word) is still allowed,
   as are the equivalence and collating classes `.[[=e=]]nv`, `.[[.e.]]nv` and `.[!]]nv`; the backstop catches
   what they write.
+
+## Landing review, fix round
+
+Reviewer: the same fresh context as the landing review, on Opus 5.5 (claude-opus-5-5), against
+99e7266. Probes went through the real PreToolUse hook binary, and each residual was confirmed in
+real bash on a scratch project. The mutation ran on a scratch `git archive` of HEAD.
+
+**Verdict: rework.** The three repros are closed and nothing regresses, but a `find` can still
+delete the store through two forms the fix set out to close: `$"…"` quoting on the action word,
+and the same brace and `$'…'` tricks moved into the store's name.
+
+### Rework findings (block landing)
+
+1. **`find .say-once $"-delete"`** is allowed. Bash's `$"…"` (locale quoting) gives `-delete`,
+   and the store is deleted. `_find_unreadable` looks only for `$'`. Treat `$"` the same way.
+2. **The store's name, written with the tricks the fix closed for actions,** hides the store from
+   `_find_writes_store`. It returns early because `.say-once` is not seen in the words. All three
+   of these are allowed, and each deletes the store in bash:
+   - `find .say-$'once' -delete`;
+   - `find .say-o{{{{{nce,x},y},z},w},v} -delete` (5 levels);
+   - `find .say-o{x,…70 times…,nce} -delete`.
+
+   The branch already refuses `find .say-o{nce,x} -delete`, so this is the same nesting and count
+   limit in the name position. A fix: in a `find`, run the unreadable check whenever a word is
+   unreadable and the segment could name the store (for example, it holds `.say-` once quoting is
+   stripped), not only when `.say-once` is seen whole.
+
+### Findings
+
+- **The three repros are refused** through the real hook. So are these variants: 8 nesting levels,
+  63, 70 and 200 alternatives, six groups in one word, `-de$'l'ete`, `-exec $'rm'`,
+  `$'\x3b' -delete`, `find $'.say-once'`, a deep brace inside `-delete`, a deep brace inside a
+  quoted word, escaped braces, and `cd .say-once && find . -{…}`.
+- **False positives: none that matter.** These stay allowed:
+  - store reads `-exec cat {} \;`, `-exec cat {} +`, `-exec grep -l foo {} +`, `-exec jq . {} \;`
+    and `-name '*.{json,md}' -exec cat {} \;`;
+  - outside the store: `find . -name '*.{pyc,pyo}' -delete`, `find . -{name,iname} x -delete`,
+    `find . -name $'*.py' -delete`, `find src -name $'a\tb' -exec rm {} +`, a deep brace in
+    `find .`, `$(git rev-parse …)` and `` `pwd` ``.
+
+  One read of the store is now refused: `find .say-once -name $'*.json'`. It is rare, and
+  refusing it is the safe side. Not a blocker.
+- **Not this lane's, open on main too, for a follow-up:** `rm -rf .say-o{nce,x}`,
+  `rm -rf .say-$'once'` and the deep-brace `rm` are allowed. Hiding the store's name defeats
+  every store tool, not only `find`. `-dele${x}te`, `.[[=e=]]nv`, `.[[.e.]]nv` and `.[!]]nv`
+  are recorded as known limits, as Revision 2 asked.
+- **The new tests:** three subtests were added to `test_denied`; nothing was removed or loosened.
+
+### Mutation
+
+Prediction, written first: change `len(forms) >= 64` to `> 64`. That is never true, since
+`_brace_forms` cuts at 64. I predicted:
+- exactly `Item2StoreThroughFind.test_denied` fails, on its 70-alternative subtest, and the other
+  627 tests stay green;
+- in the hook probe, the 70- and 200-alternative forms become allowed, and so does the
+  63-alternative form.
+
+The suite result matched: one failure, on that subtest. The probe matched for 70 and 200. The
+63-alternative form stayed refused, against my prediction: its 64 forms fit the limit, so
+`-delete` is read directly. The mutated copy is deleted, and the worktree was never changed.
+
+### Gates
+
+- **Sorted `-v`:** 628 against main's 615. Exactly 13 lines are added, none removed, and every
+  test passes.
+- **Fast suite, median of three:** main 22.32 s, branch 25.02 s.
+- **Other runs:** the no-git run is OK (39 skipped), and `tests/run-py39` is OK (41 skipped).
+- **Validation:** `claude plugin validate solution` passed with warnings, and `./check` is all
+  PASS.
+- **Secret search** over the 44 added lines of 99e7266: no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
