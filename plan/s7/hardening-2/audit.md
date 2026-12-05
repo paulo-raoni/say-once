@@ -368,3 +368,79 @@ writes, and the read-only finds, are judged as before.
   case); `$'-delete'`-style and `-{{{{{delete...` cases and every control stay green; no other test fails.
   Result: exactly those 11 subtests failed in `test_denied`, nothing else. Reverted; the tree matches the diff.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 3
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against 06b5d96. I ran every
+probe through the real PreToolUse hook binary and checked each `find` that was allowed in real
+bash on a scratch store. The mutation ran on a scratch `git archive` of HEAD.
+
+**Verdict: rework.** All 26 repros from earlier rounds are refused. But a `find` can still hide
+its action inside `$'…'` quoting with a backslash escape, and the rule is meant to cover that
+quoting. The "could itself be the action" test only looks for a `-` right after `$'` or `$"`,
+or for quoting glued to text before it, so an escaped `-` or quoting glued after it slips
+through.
+
+### Rework finding (blocks landing)
+
+1. **A `find` hole that this rule should catch.** Each command below is allowed by the hook, and
+   in bash each one deletes the store or writes into it:
+
+   | Command | Effect in bash |
+   |---|---|
+   | `find .say-once $'\x2ddelete'` | deletes the store |
+   | `find .say-once $'\055delete'` | deletes the store |
+   | `find .say-once $'\055'delete` | deletes the store |
+   | `find .say-once $'\x2d'{delete,true}` | deletes the store |
+   | `find .say-once $'\x2dexec' rm {} \;` | deletes the rule files |
+   | `find .say-once -mindepth 1 $'\x2dfls' .say-once/x` | writes `.say-once/x` |
+
+   Fix options, either works:
+   - count any `$'…'` that holds a backslash, or is glued to text after it, as possibly the
+     action;
+   - simpler: count any `$'…'` or `$"…"` in a `find` as possibly the action. The cost is a rare
+     `find . -name $'*.py' -print`.
+
+   Add these six as tests that fail before the fix.
+
+### Other findings
+
+2. **An untested branch (the mutation survived).** I wrote this prediction first: changing
+   `word.startswith(("-", "{"))` to `word.startswith("-")` leaves all 628 tests green. That is
+   what happened. In the hook probe, `find .say-once {{{{{-delete,x},y},z},w},v}` and
+   `{-delete,x}{a,b}{c,d}{e,f}{g,h}` became allowed on the mutant and stay refused on HEAD, as
+   predicted. Add one of them to `test_denied`. The mutant copy is deleted; the worktree was
+   never changed.
+3. **The cross-tool name-hiding class (on the hardening list, does not block).** These forms are
+   allowed, and `rm` with the same names is allowed too:
+   - globs: `find .say-onc? -delete`, `.say-*`, `.say-on[c]e` and `.s*y-once` (the first and
+     third were confirmed deleting in bash);
+   - name tests: `find . -path '*say-once*' -delete` and `find . -name '.say-*' -exec rm -rf {} +`;
+   - a `cd` chain: `cd .say-onc? && find . -delete`;
+   - unknown variables: `find "$D" -delete` and `find $SAY_STORE -delete`;
+   - broad finds: `find -L . -name '*.json' -delete` and `find . -delete`.
+4. **Refused, as they should be:** `./*/../.say-once`, `cd .say-once && find`,
+   `D=.say-once; find $D`, `-name .say-once -delete` or `-exec rm`, `-o -exec rm`, `, -delete`,
+   `-fprint0`, `-fprintf`, `-okdir`, `-exec ln`, `-exec $'\x72m'`, `-exec 'r'$'m'`, and
+   `$'\x3b' -delete`.
+5. **False positives: none.** All 21 controls stay allowed:
+   - reads of the store: `-exec cat {} \;` and `+`, `grep`, `jq`, `-name '*.{json,md}'`;
+   - ordinary cleanups: `-delete`, `-exec rm`, `-exec rm -rf`, `sed -i`, `gzip`, `-prune`,
+     `__pycache__`;
+   - paths from substitutions and variables: `$(git rev-parse …)`, `$(pwd)`, `` `pwd` ``,
+     `$TMPDIR`, `$USER`.
+
+   `find . -name $'*.py' -delete` is now refused, a cost the executor accepted.
+6. **No regression and no secret path.** Sorted `-v`: 628 against main's 615, exactly 13 added,
+   none removed, all passing. The change touches only how `guard.py` reads `find`, and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.06 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of 06b5d96:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
