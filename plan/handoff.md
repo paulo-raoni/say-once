@@ -18,38 +18,26 @@ Resume from this file; the repo wins where they differ. Updated 2026-12-04 ~20:1
 - e2e (`SAY_ONCE_E2E=1`) only when a slice is about to land.
 - At the end: `plan/status.md` (landed with links, in flight, waiting, decided alone); clean up.
 
-## State (updated 2026-12-05 ~23:35 UTC)
+## State (updated 2026-12-05 ~01:25 UTC)
 
-- **The owner's S7 instruction** (models, and the S7 phase) is recorded in `plan/slices.md` ("S7:
-  prove it", "Models"). Executors run on Sonnet. Critics, reviewers, graders and the red team run on
-  Opus. E2E: haiku smoke, Sonnet proving, Opus final pass. New features freeze Sun 6 Dec 23:00 CET;
-  the full freeze is Tue 8 Dec 23:00 CET.
-- **Landed:** PR #1–#10 (S1–S6, fix1, docs); #11 e2e-models; #12 secrets-store; #13 secrets-instr;
-  #14 blind-a. All are merge commits.
-- **In flight** (worktrees under `.worktrees/`):
-  - `blind-b` (`fix/blind-b`): fix round, revision 3; the executor is being resumed.
-  - `secrets-backstop` (`fix/secrets-backstop`): in its Opus landing review.
-  - `readme` (`docs/readme`): its fix round is done. The judge's-read agent is re-checking it and
-    running the five-minute walkthrough live on Sonnet.
-- **Visible results:**
-  - `plan/s7/blind-grading.md`: Sonnet 14/18, Opus 13/18;
-  - `plan/s7/red-team.md`;
-  - `plan/s7/judges-read.md`.
+- **The owner's S7 instruction** is recorded in `plan/slices.md` ("S7: prove it", "Models").
+  Executors run on Sonnet; critics, reviewers, graders and the red team on Opus. E2E: haiku smoke,
+  Sonnet proving, Opus final pass. New features freeze Sun 6 Dec 23:00 CET (22:00 UTC); the full
+  freeze is Tue 8 Dec 23:00 CET.
+- **Landed:** PR #1-#20, all merge commits. S7 so far: #11 e2e-models, #12 secrets-store,
+  #13 secrets-instr, #14 blind-a, #15 blind-b, #16 secrets-backstop, #17 ext-retire (extension 1),
+  #18 docs records, #19 README, #20 cleanup (plain code, central output scrub; four review rounds,
+  the later ones under the regression/secret exception, recorded in `plan/slices.md`).
+- **In flight:** nothing. No worktree besides main.
+- **Visible results:** `plan/s7/blind-grading.md`, `plan/s7/red-team.md`, `plan/s7/judges-read.md`.
 - **Next:**
-  1. Land blind-b, backstop and readme. Whoever lands the backstop adds its README line.
-  2. A cleanup lane from `judges-read.md` section B, plus A2 (scrub in `main.build_output`) and A4.
-     It goes in after blind-b and backstop, because the files are shared. It needs a critique.
-  3. S7d: at most three extensions, before the Sunday freeze.
-  4. Commit the plan and work-log files through a docs PR.
-  5. Refresh `plan/status.md`.
-- **Waiting for Paulo** (`plan/waiting-for-paulo.md`):
-  - the hash question;
-  - a secret in CLAUDE.md blocking every stop;
-  - a plain word in a failure signature.
-
-  Also: whether Claude declining to remove a secret, when told "do nothing else", is acceptable.
-- **Scratchpad leftovers:** `store.py.orig` and `try1.py`, made by an agent; remove them when no
-  agent is running.
+  1. S7d: at most two more extensions before the Sunday freeze; candidate: a real "back an
+     instruction with a check".
+  2. Items left in `plan/hardening.md`.
+  3. Refresh `plan/status.md` when stopping.
+- **Waiting for Paulo** (`plan/waiting-for-paulo.md`): the hash question; a secret in CLAUDE.md
+  blocking every stop; a plain word in a failure signature; Claude declining to remove a secret
+  when told "do nothing else".
 
 ## Process reminders
 

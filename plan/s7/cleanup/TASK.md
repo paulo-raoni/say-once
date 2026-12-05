@@ -106,3 +106,151 @@ helper falls out of items 4 to 11 naturally.
   or trailer line.
 - Push nothing.
 - Clean tree, and `TASK.md` untouched.
+
+---
+
+## Revision 1: from the critique (`plan/s7/cleanup/critique.md`, verdict "accept with changes")
+
+Where this revision and the text above disagree, this revision wins. ext-retire has landed, so
+branch from current main. Read the critique: each finding has file:line evidence.
+
+**Boundary.** Any file under `solution/lib/say_once/` and `solution/bin/`, named one by one in the
+audit, and new tests in `tests/test_cleanup.py`. No other test file may change.
+
+**Do, in this order. Never cut these:**
+1. **Item 5 first: `.env` values cached per hook run (finding 3).** Clear the cache at the start of
+   every dispatch, so `test_backstop.py`'s in-process `.env` edits still pass.
+2. **Item 1, the central scrub (findings 1, 2 and 10).**
+   - Reword `remember.PROTOCOL` so it scrubs to itself (use ";"). Add a test that every module-level
+     string the plugin outputs scrubs to itself.
+   - `build_output` gets an optional root. Scrub each answer before joining and before `_cap`, and
+     keep the per-module scrubs.
+   - Route the CLI's output through one scrubbing `_say`; the three copies become one.
+   - **The tidy leak:** `tidy.Quoter` must scrub before it cuts. Test it with the critique's
+     reproduction, a GitHub-shaped token built at runtime in a CLAUDE.md line.
+   - Mutation gate on this item, with the prediction written first.
+3. **Item 3, the backstop gap (finding 5).**
+   - Apply the no-baseline rule to Bash and to the Edit/Write route above the project
+     (`backstop.py`, around 486-497).
+   - Test the case and record in the audit that after a mid-session turn-on, the next SessionStart
+     reports old secrets above the project once, `~/.claude/CLAUDE.md` included.
+4. **Item 8:** take plan codes out of comments.
+5. **Item 7:** fix the comments that lie.
+6. **Item 11:** remove the clever and/or, and add `_name_parts` for the name splitter that is
+   repeated four times in `secrets.py`.
+7. **Item 6, dead code:** `learn`, `FILE_TOOLS`, and the Windows reparse-point code.
+   **Keep `REFUSED`:** it is read.
+
+**Do if time allows, in this order:**
+8. **Item 10:** comment each dense regex with one example. **Do not merge the two one-liner
+   regexes; they differ.** Use no `re.VERBOSE` rewrites.
+9. **Item 4, only these sub-items:**
+   - merge the identical git read-only lists;
+   - one `_say`/`_fail`;
+   - one atomic write for all five copies (backstop included), keeping the `.tmp-*.json` names
+     and the file modes.
+10. **Item 2, the git helper, only with an explicit contract (finding 4).**
+    - Each caller keeps its own timeout value and its own search behaviour; the helper only sets
+      `GIT_OPTIONAL_LOCKS=0`.
+    - Do not stop git from searching above the project for remember and enforce.
+    - Name the change, with a test.
+
+**Dropped, because each fails a named test or changes behaviour:**
+- merging `_who`;
+- importing `_applies` normally;
+- merging the read-only command lists beyond git's;
+- removing `REFUSED`;
+- merging the one-liner regexes;
+- item 9 (named numbers); stored `[:16]` values must not change.
+
+**Gates, sharpened (finding 10):**
+- **Timing:** the median of three runs on main and on the branch; the branch within 5%.
+- **Gate 8:** run the three red-team test files with `-v` on main and on the branch. The sorted
+  lists of test names and results must be identical, apart from new tests.
+- All other gates as before.
+
+For hardening, not this lane: `_ONE_LINER` misses `/usr/bin/python3 -c` naming CLAUDE.md;
+`remember.py:96` hard-codes other modules' state keys; store.py has two system-field mechanisms.
+
+---
+
+## Revision 2: fix round from the landing review (verdict "rework")
+
+The review is appended to `plan/s7/cleanup/audit.md` in your worktree. Part of the cause is this
+task's own item 1, whose test checked the plugin's strings with no `.env`. Where this revision and
+the text above disagree, this revision wins. Each item gets a test that fails before the fix.
+
+1. **The central output pass must not redact the plugin's own words (review finding 1).**
+   - In the central pass only (`build_output` and `remember.say`), leave out every `.env` value that
+     appears, case-insensitively, inside any of the plugin's own fixed strings: the module-level
+     constants, the templates and the command names (`say-once`, `forget`, `--path` and the rest).
+     Build that set once per process.
+   - Known secret shapes, encodings and every other check still apply in the central pass.
+   - The save-time and per-module scrubs are **unchanged**: rule text is scrubbed with every `.env`
+     value when it is saved, exactly as now.
+   - Tests:
+     - with a `.env` holding common values (`secret`, `pass`, `once`, `rule`, `test`, `password`,
+       `admin`, `changeme`, `path`, `block`), every fixed string and every command the plugin tells
+       Claude to run comes through `build_output` and `say` unchanged;
+     - the review's four examples are unchanged;
+     - a token-shaped `.env` value and a long random `.env` value are still redacted by the central
+       pass, including the judge's A2 case.
+   - Mutation, with the prediction written first.
+2. **The comment at `expire.py:30` (review finding 2):** "the budgeted git calls of one hook share
+   GIT_BUDGET; the history read has its own timeout".
+
+Gates: the same as before. Add one `fix(output)` commit and a `## Fix round` section in the audit.
+
+---
+
+## Revision 3: second fix round from the fix-round review (verdict "rework")
+
+This is a second round. The owner's standing order allows one for a regression or a secret getting
+through, and both apply. The review is the `## Landing review, fix round` section in your audit
+(commit 905c733). Where this revision and the text above disagree, this revision wins. Each item
+gets a test that fails before the fix.
+
+1. **Scrub recalled rule fields with every `.env` value, where they are printed (finding 1).**
+   - The SessionStart recall in `remember.py` (around 385-388) scrubs each rule field it prints
+     (text, why, who) with every `.env` value, exactly as the save-time scrub does.
+   - Do the same wherever rule fields are printed without such a scrub: check `enforce.py` (around
+     436 and 516) and `expire.py` (around 962), and list in the audit each place you changed or
+     confirmed.
+   - Test: the review's repro gives no clear value. That is `DB_PASSWORD=postgres`, a symlinked
+     store, and a hand-edited rule holding the value.
+2. **Narrow the plugin's own words to text it can print (finding 1).**
+   - Collect module-level string constants, and the string templates inside functions that reach
+     output.
+   - Leave out docstrings and regex pattern sources: compiled patterns, and strings passed to
+     `re.compile` or `re.*`.
+   - Add a test that fails if the inside-function branch is removed (finding 7).
+   - Test: `postgres` and `abc123` in `.env` are no longer in the excluded set.
+3. **Scrub a rule's text and its reason separately, then compose the line (finding 2).**
+   - In the SessionStart recall and in `say-once list`, so "(why: …)" is never read as part of a
+     secret phrase in the text.
+   - Test: "Rotate the API token every month", with why "policy requires it", shows the reason
+     intact; the review's password and secret examples too.
+4. **Correct the audit's sentence "the per-module scrubs still use every value"** to what is now
+   true.
+
+Gates: the same as before, plus the red-team `-v` comparison against main.
+- Add one `fix(output)` commit.
+- Append a `## Fix round 2` section to the audit.
+
+---
+
+## Revision 4: third, narrow fix round (verdict "rework": a secret path)
+
+The review is the `## Landing review, fix round 2` section in your audit (commit ce4a2be). It is
+allowed by the same standing-order exception as revision 3. Do only these two things, each with a
+test that fails before the fix:
+
+1. **The skipped rule-file names (finding 1).** The SessionStart answer that carries
+   `"fields_scrubbed": True` must hold only text scrubbed field by field. Scrub each skipped file
+   name in the module with every `.env` value and the prose rule, or give those names their own
+   answer without the switch. Test: a file named `the staging password is <value>.json`, with the
+   value built at runtime, prints no value at SessionStart.
+2. **The test gap (finding 6).** Add a test that an author name written as a sentence ("the
+   password is …") is redacted in the SessionStart recall.
+
+Gates: the same as before. Add one `fix(output)` commit and a `## Fix round 3` line in the audit.
