@@ -6,9 +6,10 @@ import tempfile
 import unittest
 
 import support
-from support import UUID, ProjectCase
+from support import UUID, ProjectCase, needs_git
+from test_expire import ExpireCase, T_LATER, ctx_text
 
-from say_once import guard, secrets
+from say_once import expire, guard, secrets
 from say_once.main import Ctx
 
 
@@ -144,6 +145,76 @@ class H5FlagValues(GuardCase):
                 "file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": "a",
                 "new_string": "Connect with mysql -uroot -pZq7hunterXy db"}}, self.ctx)
         self.assertIn("secret in a flag", (ans or {}).get("deny", ""))
+
+
+class H6FastForward(ExpireCase):
+    """A fast-forward merge ends a branch rule, though the branch's commits are older than it."""
+
+    def fast_forwarded(self, rule_maker):
+        default = self.repo()
+        tip = self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        rule = rule_maker(tip)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--ff-only", "redesign", date=T_LATER)
+        return default, rule
+
+    def branch_rule(self, tip):
+        return self.add(until={"branch": {"name": "redesign", "tip": tip}})
+
+    def text_rule(self, tip):
+        return self.add(until={"text": "the redesign branch is merged"})
+
+    @needs_git
+    def test_1_fast_forward_ends_the_branch_rule(self):
+        default, rule = self.fast_forwarded(self.branch_rule)
+        self.assertFalse(expire.applies(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn("branch redesign was merged into " + default, text)
+        self.assertEqual(self.get(rule["id"])["status"], "expired")
+
+    @needs_git
+    def test_2_fast_forward_ends_the_text_rule(self):
+        default, rule = self.fast_forwarded(self.text_rule)
+        self.assertFalse(expire.applies(rule, self.ctx()))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn("branch redesign was merged into " + default, text)
+
+    @needs_git
+    def test_3_branch_without_commits_of_its_own_stays_disarmed(self):
+        default = self.repo()
+        self.git("checkout", "-q", "-b", "redesign")
+        tip = self.git("rev-parse", "HEAD")
+        rule = self.branch_rule(tip)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--ff-only", "redesign", date=T_LATER)
+        self.assertTrue(expire.applies(rule, self.ctx()))
+
+    @needs_git
+    def test_4_without_a_reflog_the_commit_date_guess_is_used(self):
+        """Test 1's case, with the reflog gone: the old guess lands on the branch tip, so the
+        rule does not end. This fails if the reflog is not what ends it in test 1."""
+        _, rule = self.fast_forwarded(self.branch_rule)
+        shutil.rmtree(os.path.join(self.root, ".git", "logs"))
+        self.assertTrue(expire.applies(rule, self.ctx()))
+
+    @needs_git
+    def test_5_remote_tracking_ref_made_after_the_rule(self):
+        default, rule = self.fast_forwarded(self.branch_rule)
+        remote = os.path.join(self.tmp, "remote.git")
+        self.git("init", "-q", "--bare", remote)
+        self.git("remote", "add", "origin", remote)
+        self.git("push", "-q", "origin", default, date=T_LATER)
+        self.assertFalse(expire.applies(rule, self.ctx()))
+
+    @needs_git
+    def test_6_squash_merge_is_left_as_before(self):
+        default = self.repo()
+        tip = self.commit_on("redesign", "web/index.html", "<p>new</p>\n", new=True)
+        rule = self.branch_rule(tip)
+        self.git("checkout", "-q", default)
+        self.git("merge", "-q", "--squash", "redesign")
+        self.git("commit", "-q", "-m", "squash", date=T_LATER)
+        self.assertTrue(expire.applies(rule, self.ctx()))
 
 
 if __name__ == "__main__":

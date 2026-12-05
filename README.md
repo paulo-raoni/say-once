@@ -128,6 +128,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 - **You:** "Until the redesign branch is merged, keep the old layout." Claude saves it with
   `--until-branch redesign`. `--until-date 2026-12-31` works the same way.
+  A branch rule ends when the branch is merged into the default branch, by a merge commit or a
+  fast-forward; a squash or rebase merge does not end it.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
