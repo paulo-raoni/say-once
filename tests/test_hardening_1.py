@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import support
-from support import UUID
+from support import UUID, ProjectCase
 
 from say_once import guard, secrets
 from say_once.main import Ctx
@@ -72,6 +72,40 @@ class H3PasswordEndingInDigits(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(secrets.scrub("install " + text + " first", ())[0],
                                  "install " + text + " first")
+
+
+class H4EnvKeyNames(ProjectCase):
+    VALUES = {"DBPW": "sunflower", "WIFI_PSK": "sunflower2", "JWT": "sunflowers",
+              "PSK": "marigold"}
+
+    def setUp(self):
+        super().setUp()
+        secrets._ENV_CACHE.clear()
+        self.addCleanup(secrets._ENV_CACHE.clear)
+        self.write(".env", "".join("%s=%s\n" % kv for kv in self.VALUES.items())
+                   + "JWT_ALGORITHM=HS256\nJWT_ISSUER=acme\n")
+
+    def test_env_values_are_loaded(self):
+        held = secrets.load_env_values(self.proj)
+        for value in self.VALUES.values():
+            self.assertIn(value, held)
+        self.assertNotIn("acme", held)
+        for key in ("JWT_ALGORITHM", "JWT_ISSUER", "JWKS_URL"):
+            self.assertFalse(secrets._env_key_is_secret(key), key)
+
+    def test_add_stores_secret_mark(self):
+        for value in self.VALUES.values():
+            with self.subTest(value=value):
+                r = self.cli("add", "--text", "log in with " + value + " on staging",
+                             "--quote", "q", "--by", "person")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNowhere(value, r)
+        self.assertIn("[secret]", self.stored_text())
+
+    def test_prose_names_are_not_changed(self):
+        for text in ("sign with JWT: HS256", "PSK: WPA2", "Set JWT=RS256 in staging"):
+            with self.subTest(text=text):
+                self.assertEqual(secrets.scrub(text, ())[0], text)
 
 
 if __name__ == "__main__":

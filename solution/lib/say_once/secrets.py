@@ -86,7 +86,20 @@ def is_secret_name(name):
 def _suffix_secret(part):
     part = part.lower()
     return (part in _SUFFIX_WORDS or (part.endswith("s") and part[:-1] in _SUFFIX_WORDS)
-            or part.endswith(("signature", "passcode")))
+            or part.endswith(("signature", "passcode"))
+            or (part.endswith("pw") and part[:-2] in _SECRET_PREFIXES))  # dbpw, adminpw
+
+
+# Secret names that only .env keys use: as words of ordinary text, "JWT: HS256" and "PSK: WPA2"
+# name an algorithm, so is_secret_name does not know them.
+_ENV_KEY_WORDS = ("psk", "jwt")
+
+
+def _env_key_is_secret(key):
+    """True when an .env key marks its value as secret: is_secret_name, or a last part of psk or
+    jwt (WIFI_PSK, JWT; not JWT_ALGORITHM)."""
+    parts = _name_parts(key)
+    return is_secret_name(key) or bool(parts and parts[-1].lower() in _ENV_KEY_WORDS)
 
 
 def _suffix_only_name(name):
@@ -449,7 +462,7 @@ def _read_env_values(root):
                 if (len(value) < _MIN_PLAIN_WORD and re.match(r"^[A-Za-z]+$", value)
                         and _suffix_only_name(key)):
                     continue
-                if (is_secret_name(key) or _URL_WITH_USER.match(value)
+                if (_env_key_is_secret(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
     return sorted(values, key=len, reverse=True)
