@@ -128,3 +128,21 @@ all nine commands, exit 0; unit suite 524 tests OK. Lines are in `solution/lib/s
   `failures.py:466-495`. Check: rule `check` field and PreToolUse refusal `enforce.py:437-470`.
 - Network: `grep` for urllib/http/socket/subprocess over `backstop.py`, `usage.py`: no hits.
 - Not verified: the page's slash install form; the judge's live runs are the evidence for steps 1-5.
+
+### Fix round 2 (Revision 4, judge's follow-up check)
+
+- G1 (job 3, until/once/after): save-time hint reads only "once" and "after": `expire.py:278-281`
+  (`_ENDS_IN_TEXT`) and `expire.py:834-858` (`on_PostToolUse`). An "until <branch> is merged" is read as a
+  branch condition when that branch exists: `expire.py:341` (`_text_branch`). Other "until" events are
+  asked about: `expire.py:457` (`_text_like`, `_ask_text`), and saying it happened brings the retire nudge:
+  `expire.py:940` (`_nudges`). The judge checked the three cases in a scratch project.
+- G3: `backstop.json` stores file paths: `backstop.py:229-231,346`.
+- G4: `CLAUDE.local.md` above the project: `backstop.py:111`; outside the project Claude is told not to
+  edit it and to tell the person: `backstop.py:419-421`.
+- G5: 10 sessions since the rule was saved: `usage.py:155-157`; nudge waits for the set to change:
+  `usage.py:193-195`.
+- G6: blank line restored before "Rule file fields"; the scrubber line and the backstop bullet are wrapped.
+- To stay at 250 lines: the Install code block became two inline lines; two bullets in Install and one
+  "Reads" paragraph were shortened (no facts removed).
+- Not done: G2 (optional, dead-path check "were in the project and are gone"): no room, and the current
+  wording stays true enough.

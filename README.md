@@ -9,19 +9,15 @@ rule that keeps being broken becomes a block that only you can lift.
 
 ## Install
 
-```
-/plugin install say-once --marketplace paulo-raoni/say-once
-```
-
-The same from a shell: `claude plugin install say-once --marketplace paulo-raoni/say-once`.
-Start a new session after installing.
+In a session: `/plugin install say-once --marketplace paulo-raoni/say-once`.
+From a shell: `claude plugin install say-once --marketplace paulo-raoni/say-once`. Start a new
+session after installing.
 
 - **Needs:** macOS or Linux (it uses `fcntl`) and Python 3.9 or later. On Linux, `python3` must be
-  on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`, `/usr/local/bin`),
-  then Apple's `/usr/bin/python3` if the Command Line Tools are installed. A `python3` elsewhere
-  (pyenv, conda) is not used.
-- **Without Python 3.9+:** every hook and `say-once` call does nothing and exits 0. SessionStart
-  adds one line saying say-once is off.
+  on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
+  `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
+  `python3` elsewhere (pyenv, conda) is not used.
+- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; SessionStart says it is off.
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
   `.say-once/`, or else the current folder. Everything works except `--until-branch` (it never
   ends) and your git name on rules.
@@ -65,6 +61,7 @@ macOS, `xcode-select -p`, to find a Python 3.9+. The git calls in `expire` run w
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | One line: `export SAY_ONCE_PROJECT=<project root>` | The SessionStart hook |
 
 Nothing else is written. The plugin never writes `CLAUDE.md`.
+
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
 id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`,
 `mode`, `strikes`, `status`, `status_reason`, `supersedes`, `superseded_by`. Status is `active`,
@@ -94,12 +91,12 @@ project gets a subfolder named by a hash of its path. It holds `session-<id>.jso
 `session-<id>.lock` lock files (ids, counters and hashes, at most 64 characters a value) and
 `storewatch.json`, the rule fingerprints. It also holds `usage.json` (when sessions started, and
 how often each scoped rule was acted on: ids, stamps and counts) and the backstop's files:
-`backstop.json` (file stamps and hashes of the last scan) and `backstop.key` (a random key, mode
+`backstop.json` (file paths, stamps and hit hashes of the last scan) and `backstop.key` (a random key, mode
 0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
 files are not pruned yet. The `say-once` command line keeps no state there.
 
-**Reads.** It reads `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200) and
-keeps their values in memory only, to keep them out of what it stores or prints.
+**Reads.** `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200); values stay in
+memory, to keep them out of what it stores or prints.
 
 ## The six jobs
 
@@ -134,9 +131,10 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
   propose edits for paths in it that no longer exist (up to 5). A condition only you can judge
-  (`--until-text`) is raised once per session until you retire the rule. If the text says "until
-  X is merged" and no condition was saved, it can be read as a branch condition, and Claude is
-  told to re-add it with one.
+  (`--until-text`) is raised once per session until you retire the rule. Text like "until the
+  redesign branch is merged", saved with no condition, is read as a branch condition when that
+  branch exists here; other "until" events are asked about, and saying one happened brings a
+  nudge to retire. Text like "once" or "after" an event gets a hint to re-add with a condition.
 - **You see:** one line saying which rule ended and why, and a block change for CLAUDE.md.
 
 ### 4. Learn from failures
@@ -155,10 +153,11 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   hand-written lines of CLAUDE.md. Stop asks once to settle a possible contradiction. Claude runs
   `say-once supersede <old> --by <new>`, or `forget`. `say-once tidy` lists duplicates and
   contradictions on demand. Scoped rules stay out of CLAUDE.md, and the block holds 25 lines at most.
-  At SessionStart, `usage.py` counts the session. After at least 10 sessions, if a scoped rule at
-  least 14 days old never came up (or has not for 30 days and 10 sessions), Claude is told to ask
-  you whether to retire it, at most once a week. Project-wide, blocked and struck rules are never
-  judged. Use is counted on this machine only.
+  At SessionStart, `usage.py` counts the session. If a scoped rule at least 14 days old never came
+  up in the 10 sessions since it was saved (or has not for 30 days and 10 sessions), Claude is
+  told to ask you whether to retire it, at most once a week and only when the set of such rules
+  changed. Project-wide, blocked and struck rules are never judged. Use is counted on this
+  machine only.
 - **You see:** one CLAUDE.md line where there were two, and now and then a question about a rule
   that never comes up.
 
@@ -177,8 +176,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **The scrubber** (`secrets.py`) redacts values read from your `.env` files, known token shapes
   (private keys, `sk-`, GitHub, npm, AWS, Slack, `Bearer`, URL credentials) and random-looking
   strings, `NAME=value` with a secret-looking name, values under secret-looking JSON and YAML
-  keys, and prose such as "the password is X". It replaces them with `[secret]`. Rule text is scrubbed before it is stored, and
-  again before most output.
+  keys, and prose such as "the password is X". It replaces them with `[secret]`. Rule text is
+  scrubbed before it is stored, and again before most output.
 - **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
@@ -188,11 +187,12 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **The store watcher** (see "What it writes") keeps `.say-once/` to scrubbed rule files.
 - **The backstop** (`backstop.py`) looks at the result, because a shell can hide what it writes. It
   scans `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/**/*.md` in the project, `CLAUDE.md` in
-  the folders above it and in the Claude config folder, at SessionStart, after tool calls that
-  could write a file, and at Stop. It reports file and line, never the value, and tells Claude to
-  replace the secret with where it lives. At Stop it blocks Claude at most once per session for
-  each such line, and only for a strong hit (a `.env` value, a known token shape or a high-entropy string).
-  It never writes an instruction file itself.
+  the folders above it (`CLAUDE.local.md` too) and in the Claude config folder, at SessionStart,
+  after tool calls that could write a file, and at Stop. It reports file and line, never the
+  value, and tells Claude to replace the secret with where it lives. For a file outside the
+  project it tells Claude not to edit it and to tell you. At Stop it blocks Claude at most once
+  per session for each such line, and only for a strong hit (a `.env` value, a known token shape
+  or a high-entropy string). It never writes an instruction file itself.
 - **Known limits.** Plain-language phrasings are best effort: `--password X`, `mysql -pX`,
   `user:X@host` without a scheme, a `Bearer` token under 20 characters, and "api key (X)" are not
   caught. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
