@@ -1,0 +1,107 @@
+"""The cleanup lane: every printed line is scrubbed once, and the backstop's no-baseline rule.
+
+Every secret-shaped value is built at runtime, so this repo holds no secret shape.
+"""
+
+import contextlib
+import io
+import json
+import os
+import pkgutil
+import unittest
+
+import support  # noqa: F401
+from support import ProjectCase, gh_token
+
+from say_once import main, remember, secrets, tidy
+
+import say_once
+
+
+def context_of(result):
+    if not result.stdout.strip():
+        return ""
+    return json.loads(result.stdout)["hookSpecificOutput"].get("additionalContext", "")
+
+
+class CentralScrub(ProjectCase):
+    def test_a_symlinked_store_with_a_token_in_why_does_not_reach_session_start(self):
+        rule_id = self.add()
+        path = os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")
+        with open(path, encoding="utf-8") as f:
+            rule = json.load(f)
+        rule["why"] = "because " + gh_token()
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rule, f)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.rename(os.path.join(self.proj, ".say-once"), elsewhere)
+        os.symlink(elsewhere, os.path.join(self.proj, ".say-once"))
+        r = self.hook("SessionStart", {})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = context_of(r)
+        self.assertIn(rule_id, text, "the rule was not recalled, so the test proves nothing")
+        self.assertNotIn(gh_token(), text)
+        self.assertNotIn(gh_token()[:12], text)
+
+    def test_build_output_scrubs_each_answer_with_the_env_values(self):
+        self.write(".env", "DB_PASSWORD=Plum" + "Tree" + "42x\n")
+        out = main.build_output(
+            "UserPromptSubmit", [{"context": "use " + "Plum" + "Tree" + "42x here"}], self.proj)
+        self.assertNotIn("PlumTree42x", json.dumps(out))
+
+    def test_build_output_scrubs_a_deny_and_a_block(self):
+        deny = main.build_output("PreToolUse", [{"deny": "no: " + gh_token()}], self.proj)
+        self.assertNotIn(gh_token(), json.dumps(deny))
+        block = main.build_output("Stop", [{"block": "no: " + gh_token()}], self.proj)
+        self.assertNotIn(gh_token(), json.dumps(block))
+
+    def test_a_secret_is_scrubbed_before_the_cut_not_after(self):
+        # A token that straddles the context limit must not leave its first half behind.
+        filler = "x " * ((main.CONTEXT_MAX - 20) // 2 - 6)
+        out = main.build_output("SessionStart", [{"context": filler + gh_token()}], self.proj)
+        self.assertNotIn(gh_token()[:12], json.dumps(out))
+
+    def test_session_start_holds_the_protocol_verbatim(self):
+        r = self.hook("SessionStart", {})
+        self.assertIn(remember.PROTOCOL, context_of(r))
+
+    def test_every_module_level_string_scrubs_to_itself(self):
+        # The scrubber must never eat a sentence the plugin prints on purpose.
+        checked = 0
+        for info in pkgutil.iter_modules(say_once.__path__):
+            mod = __import__("say_once." + info.name, fromlist=["x"])
+            for name, value in vars(mod).items():
+                if isinstance(value, str) and len(value) > 20 and not name.startswith("__"):
+                    self.assertEqual(secrets.scrub(value)[0], value, "%s.%s" % (info.name, name))
+                    checked += 1
+        self.assertGreater(checked, 20)
+
+
+class TidyQuote(ProjectCase):
+    def test_a_token_after_80_characters_is_not_cut_into_a_prefix(self):
+        line = "x" * 80 + " " + gh_token()
+        quoted = tidy.Quoter(self.proj)(line)
+        self.assertNotIn(gh_token()[:8], quoted)
+
+    def test_the_tidy_command_does_not_print_a_token_prefix(self):
+        self.write("CLAUDE.md", "- " + "Run the tests with make test every time " * 2
+                   + gh_token() + "\n- Run the tests with make test every time.\n")
+        self.add("Run the tests with make test every time")
+        r = self.cli("tidy")
+        self.assertNotIn(gh_token()[:8], r.stdout)
+
+
+class CliOutput(ProjectCase):
+    def test_say_scrubs_what_it_prints(self):
+        self.write(".env", "DB_PASSWORD=Plum" + "Tree" + "42x\n")
+        ctx = main.Ctx(self.proj, None, "unknown", None)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            remember.say(ctx, "line one\nthe value is PlumTree42x and " + gh_token())
+        self.assertNotIn("PlumTree42x", out.getvalue())
+        self.assertNotIn(gh_token(), out.getvalue())
+        self.assertIn("line one", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

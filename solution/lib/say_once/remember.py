@@ -81,7 +81,7 @@ PROTOCOL = (
     "decision, preference, constraint or correction, save it with `say-once add --text ... "
     "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific folders, "
     "commands or words, pass `--path`, `--command` or `--keyword`. " + NO_REASON
-    + " Never save a credential: save where it lives instead. Change rules only with say-once.")
+    + " Never save a credential; save where it lives instead. Change rules only with say-once.")
 
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")
@@ -159,11 +159,14 @@ def _block_report(store, root, rules=None, env=None):
     return _scrub("\n".join(lines), env)
 
 
-def _say(text):
-    sys.stdout.write(text.rstrip("\n") + "\n")
+def say(ctx, text):
+    """Print one command-line answer, scrubbed with the project's .env values. Every command
+    that prints goes through here, so no printed line can carry a secret."""
+    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
+    sys.stdout.write(clean.rstrip("\n") + "\n")
 
 
-def _fail(message):
+def fail(message):
     sys.stderr.write("say-once: %s\n" % message)
     return 1
 
@@ -194,7 +197,7 @@ def cmd_add(argv, ctx):
 
     for rid in a.supersedes:
         if not store_mod.ID_RE.match(rid):
-            return _fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
+            return fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
 
     until_value = None
     if a.until_date is not None:
@@ -203,7 +206,7 @@ def cmd_add(argv, ctx):
                 raise ValueError
             datetime.date.fromisoformat(a.until_date)
         except ValueError:
-            return _fail("--until-date takes an absolute date, YYYY-MM-DD: run `date` and pass "
+            return fail("--until-date takes an absolute date, YYYY-MM-DD: run `date` and pass "
                          "a date")
         until_value = {"date": a.until_date}
     elif a.until_path_exists is not None:
@@ -223,7 +226,7 @@ def cmd_add(argv, ctx):
     store = _store(ctx)
     for rid in a.supersedes:
         if store.get(rid) is None:
-            return _fail("--supersedes names no rule in this project")
+            return fail("--supersedes names no rule in this project")
 
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
@@ -236,7 +239,7 @@ def cmd_add(argv, ctx):
     try:
         rule = store.add(fields)
     except store_mod.RuleError as e:
-        return _fail(str(e))
+        return fail(str(e))
     for rid in a.supersedes:
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
@@ -250,23 +253,23 @@ def cmd_add(argv, ctx):
         except store_mod.RuleError:
             pass
 
-    _say("saved %s" % rule["id"])
+    say(ctx, "saved %s" % rule["id"])
     if store.last_hits:
-        _say("secrets removed before saving (%s): stored as [secret]."
+        say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     overlaps = store.overlapping(rule)
     env = secrets.load_env_values(ctx.root)
     if overlaps:
-        _say("Active rules with an overlapping scope. If the new rule replaces one, run "
+        say(ctx, "Active rules with an overlapping scope. If the new rule replaces one, run "
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
              "`say-once forget <id>`:")
         for other in overlaps:
-            _say("  " + _scrub(_describe(other), env))
+            say(ctx, "  " + _scrub(_describe(other), env))
     if store_mod.is_global(rule):
-        _say("This rule is global, so it belongs in CLAUDE.md.")
-        _say(_block_report(store, ctx.root, env=env))
+        say(ctx, "This rule is global, so it belongs in CLAUDE.md.")
+        say(ctx, _block_report(store, ctx.root, env=env))
     else:
-        _say("This rule is scoped; it is not written into CLAUDE.md.")
+        say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
     return 0
 
 
@@ -277,23 +280,23 @@ def cmd_why(argv, ctx):
     p.add_argument("reason", help="the reason the person gave")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
     if not a.reason.strip():
-        return _fail("why takes the reason as its second word")
+        return fail("why takes the reason as its second word")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
-        return _fail("no active rule with that id in this project")
+        return fail("no active rule with that id in this project")
     try:
         rule = store.update(a.id, {"why": a.reason})
     except store_mod.RuleError as e:
-        return _fail(str(e))
-    _say("updated %s: the reason is saved" % a.id)
+        return fail(str(e))
+    say(ctx, "updated %s: the reason is saved" % a.id)
     if store.last_hits:
-        _say("secrets removed before saving (%s): stored as [secret]."
+        say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     if store_mod.is_global(rule):
-        _say(_block_report(store, ctx.root))
+        say(ctx, _block_report(store, ctx.root))
     return 0
 
 
@@ -304,19 +307,19 @@ def cmd_list(argv, ctx):
     store = _store(ctx)
     rules = store.list(None if a.all else "active")
     if not rules:
-        _say("No rules yet." if a.all else "No active rules.")
+        say(ctx, "No rules yet." if a.all else "No active rules.")
         return 0
     env = secrets.load_env_values(ctx.root)
     for rule in rules:
-        _say(_scrub(_describe(rule), env))
+        say(ctx, _scrub(_describe(rule), env))
         scope = rule["scope"]
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
         if bits:
-            _say(_scrub("    scope " + "; ".join(bits), env))
+            say(ctx, _scrub("    scope " + "; ".join(bits), env))
     _, left_out = store_mod.block_rules(rules)
     if left_out:
-        _say("Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
+        say(ctx, "Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
     return 0
 
 
@@ -326,20 +329,20 @@ def cmd_forget(argv, ctx):
     p.add_argument("--why", default="", help="why it no longer holds")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None:
-        return _fail("no rule with that id in this project")
+        return fail("no rule with that id in this project")
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
         store.update(a.id, {"status": "retired",
                             "status_reason": a.why or "retired by the person"})
     except store_mod.RuleError as e:
-        return _fail(str(e))
-    _say("retired %s" % a.id)
+        return fail(str(e))
+    say(ctx, "retired %s" % a.id)
     if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        _say(_block_report(store, ctx.root))
+        say(ctx, _block_report(store, ctx.root))
     return 0
 
 
@@ -348,7 +351,7 @@ def cmd_block(argv, ctx):
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
     store = _store(ctx)
-    _say(_block_report(store, ctx.root))
+    say(ctx, _block_report(store, ctx.root))
     return 0
 
 

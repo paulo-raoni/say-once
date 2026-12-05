@@ -119,18 +119,40 @@ def _cap(text, limit):
     return text[:limit - 20].rstrip() + "\n[say-once: cut]"
 
 
-def build_output(event, answers):
-    """Merge module answers into the event's hook JSON, or return None for no output."""
+def build_output(event, answers, root=None):
+    """Merge module answers into the event's hook JSON, or return None for no output.
+
+    Every answer string is scrubbed here, with the .env values of `root` (when given), before
+    the strings are joined and cut. So every line a hook outputs passes the scrubber, whatever
+    module wrote it.
+    """
+    env_values = []
+    if root:
+        has_text = any(isinstance(a, dict) and any(isinstance(a.get(k), str) and a[k].strip()
+                                                   for k in ("context", "deny", "block"))
+                       for a in answers)
+        if has_text:
+            env_values = secrets.load_env_values(root)
+
+    def text_of(ans, key):
+        value = ans.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return None
+        return secrets.scrub(value.strip(), env_values)[0]
+
     contexts, denies, blocks = [], [], []
     for ans in answers:
         if not isinstance(ans, dict):
             continue
-        if isinstance(ans.get("context"), str) and ans["context"].strip():
-            contexts.append(ans["context"].strip())
-        if event == "PreToolUse" and isinstance(ans.get("deny"), str) and ans["deny"].strip():
-            denies.append(ans["deny"].strip())
-        if event == "Stop" and isinstance(ans.get("block"), str) and ans["block"].strip():
-            blocks.append(ans["block"].strip())
+        context = text_of(ans, "context")
+        if context:
+            contexts.append(context)
+        deny = text_of(ans, "deny") if event == "PreToolUse" else None
+        if deny:
+            denies.append(deny)
+        block = text_of(ans, "block") if event == "Stop" else None
+        if block:
+            blocks.append(block)
     if event == "Stop":
         if not blocks:
             return None
@@ -177,7 +199,7 @@ def dispatch(event, raw):
             answers.append(handler(payload, ctx))
         except Exception as e:
             err(name, e)
-    out = build_output(event, answers)
+    out = build_output(event, answers, ctx.root)
     return json.dumps(out, ensure_ascii=True) if out else ""
 
 
