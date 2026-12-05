@@ -80,3 +80,100 @@ in main is clean again. The plan files in main were not touched.
   (`block_matches` and `in_block_on_disk` compare with the unscrubbed render). Critique finding 6, not an item
   here; a candidate for its own slice.
 - `--token env:CI_TOKEN)` is redacted by a path other than the flag rule; not changed.
+
+## Landing review
+
+Reviewer: a fresh context that did not write this lane, on Opus 5.5 (claude-opus-5-5). I read the
+diff against main 03b86d6, not the claims above, and probed `guard.on_PreToolUse`, the real hook
+binary and real bash on scratch projects. Mutations ran on a scratch `git archive` of HEAD; the
+worktree was never changed except by this section.
+
+**Verdict: rework.** Item 2 leaves the store deletable through the very brace form it closes.
+Everything else holds.
+
+### Rework finding (blocks landing)
+
+1. **Item 2, brace expansion is closed only up to the helper's bounds.** `_find_words` reuses
+   `_brace_forms`, which expands at most 4 nested groups and keeps at most 64 forms; an unexpanded
+   word is then read as neither an action nor a write. Both of these are allowed by the real
+   PreToolUse hook, and in real bash each deletes `.say-once/` whole:
+   - `find .say-once -{{{{{delete,true},true},true},true},true}` (5 levels);
+   - `find .say-once -{true,true,...(70 times)...,delete}` (more than 64 alternatives).
+
+   The fix is small: in a `find` that names the store, a word that still holds a `{...,...}` group
+   after expansion, or an expansion that hit the limit, counts as a write. The same class also
+   has `find .say-once $'-delete'` (ANSI-C quoting, which `shlex` does not remove), allowed and
+   deleting. Add the three as fails-before tests. `find .say-once -dele${x}te` (an empty variable
+   inside the word) is open too; a known-limit line is enough for that one.
+
+### Findings by item
+
+1. **H2.** The six classes of the test and `.[e-f]n[v]`, `.[[:lower:]][[:alpha:]]v`,
+   `.[[:alpha:][:digit:]]nv`, `.[]]nv` are refused; the ten bracket controls of critique finding 2
+   keep main's verdict. Still open, also on main, all expand to `.env` in bash:
+   `.[[=e=]]nv`, `.[[.e.]]nv` (equivalence and collating classes) and `.[!]]nv` (the one-character
+   substitution runs first and turns `[!]` into `!`). The backstop catches what they write; a
+   known-limit line or a follow-up, not a blocker.
+   - **The test edit keeps its purpose.** Assertions and the `>= 2` threshold are unchanged. With
+     the guard made to refuse `.*v` and `.*[v]` (scratch copy), it fails "0 not greater than or
+     equal to 2". The tuple is `(".e*", ".*v", ".*[v]")`, while the critique wrote
+     `(".e*", ".*v", ".*[v]", ".[[:alpha:]]nv")`. Dropping the fourth form removes one backstop
+     subtest of a guard-refused form; the test's claim (two allowed forms caught after the write)
+     is untouched. A small deviation, recorded above by the executor, not a blocker.
+2. **find and substitution.** All repros of the critique are refused, plus `.say-o{nce,x}`,
+   `.say-o\<NL>nce`, `'find'`, `f\ind`, `-d{e,}lete`, `$(echo .say-once)/rules`,
+   `rm -rf "$(echo .say-once)"`. Controls allowed: `find .say-once -exec cat|grep|jq`, `-exec grep
+   -e -delete {} +`, `find . -name '*.py' -delete`, `$(git rev-parse ...)`, `` `pwd` ``, `$(pwd)`,
+   `$TMPDIR`, `cat $(echo .say-once)`. Open, also on main: `find .say-once | xargs rm`. See the
+   rework finding.
+3. **H1 stdin.** All three repros refused, plus `-X dev /dev/stdin`, `-u -X dev -W ignore -`,
+   `/dev/fd/0<<`, `-X importtime=1 -`, `ruby /dev/stdin`. All thirteen controls (the six, `-m
+   json.tool -`, `-X dev x.py`, `-X utf8 manage.py`, `-W ignore x.py -`, `x.py <<EOF`, `-m pytest
+   /dev/stdin`, `-m pytest -k`) stay allowed. `node -r fs /dev/stdin` and `node --require fs -`
+   stay allowed (the critique made `-r` optional; the backstop covers it).
+4. **The "already scrubbed" mark.** Every caller of `_body`, `refusal_line`, `context_line`,
+   `_block_body` and `_blocks_what` passes the field scrubber; `id` and `said_at` are format-checked
+   by the store; the lift id must match `ID_RE`. I planted secrets by hand into the stored rule
+   (text, why, name, path, command, keyword, glob, forbid, fails), six kinds (a `.env` value,
+   `ghp_`, `AKIA`, "the password is X", "my token: X", a URL password), with a plain and a
+   symlinked `.say-once`, and fired the scope write, prompt keyword, command scope, enforce sure,
+   maybe and lift, and failures hooks through the real binary: 204 of 216 fired (the 12 others are
+   forbid rules, which never give a "maybe"), 0 leaks on the branch, 0 on main. The harness does
+   see leaks: with the field scrubber neutered it found 28. The CLAUDE.md block, `list` and recall
+   are untouched.
+5. **Placeholders.** The four passwords and `hunter2!`, `Hunter2,`, `Sunflower)`, `x.`, `1234.`,
+   `12345,`, quoted values stay redacted. Newly printed: an all-caps word or a 1-3 digit number
+   followed by one `.,;:)` (`--password HUNTER.`, `--api-key ABCDEF)`), the same shapes main
+   already prints without the mark, as the revision asked. `--password Sunflower;` and
+   `-p Sunflower.` print on main and on the branch alike: not this lane's, worth a follow-up.
+
+### Regression, e2e, mutation
+
+- **Sorted `-v`:** main 615, branch 628; the diff is exactly the 13 new tests, none removed or
+  changed; `test_b1_glob_forms` keeps its name and passes.
+- **Own words:** the branch scrubber, run over `solution/`, README and the plan docs, redacts no
+  line main does not; it redacts 13 fewer (the item-5 quotes and their comments). No printed
+  sentence of the plugin is redacted by the change.
+- **E2E skip: justified.** Revision 1 waived it with a reason; only one word of a reason changes,
+  and each place is proven through the real hook process.
+- **Mutation (mine, not the brace line).** Prediction, written first: `scope.field_scrubber`
+  returning its input fails exactly `test_other_fields_are_still_scrubbed` and nothing else; in my
+  harness the prose kinds leak at scope and enforce, failures never, shapes and `.env` values
+  never. Result: exactly that one failure out of 628. Harness: 28 leaks, all of the kind
+  "the password is X" at scope and enforce, none at failures, none of shapes or `.env`, as
+  predicted; "my token: X" did not leak, which I had predicted it would (a non-prose pass catches
+  it). The mutation lived only in a scratch copy, now deleted.
+
+### Gates
+
+- Fast suite, median of three: main 22.38 s (615), branch 25.07 s (628), +2.7 s. The budget is
+  the owner's (P6).
+- `SAY_ONCE_TEST_NO_GIT=1`: 628 OK, 39 skipped. `tests/run-py39`: 628 OK, 41 skipped.
+- `claude plugin validate solution`: passed with warnings. `./check`: all PASS.
+- Secret search over the 455 added lines (token-shape regexes and the scrubber): only made-up
+  values in tests, comments and this audit; no credential.
+- Merged tree: main is still 03b86d6, the branch's base, so the merge is a fast-forward and the
+  merged tree is the tested tree.
+- Main checkout: `git status --short -- solution tests` is empty, and no `__pycache__` there.
+- README: no line changed and none made false by this lane, beyond the rework finding, which
+  the "disguised command" known limit does not excuse for a form the lane set out to close.
