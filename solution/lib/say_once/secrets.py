@@ -319,43 +319,61 @@ _ENV_CACHE = {}
 
 
 _OWN_TEXT = {"count": -1, "text": ""}
+_OWN_WORD_MAX = 24  # a longer .env value is never one of the plugin's words
 
 
-def _strings_in(value, out, seen, depth=0):
-    """Collect every string held by a module-level value: constants, tuples of words, and the
-    string constants inside functions and classes (templates, command names, option names)."""
-    if depth > 6 or id(value) in seen:
-        return
-    seen.add(id(value))
-    if isinstance(value, str):
-        out.append(value)
-    elif isinstance(value, (tuple, list, set, frozenset)):
-        for item in value:
-            _strings_in(item, out, seen, depth + 1)
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            _strings_in(key, out, seen, depth + 1)
-            _strings_in(item, out, seen, depth + 1)
-    elif isinstance(value, type):
-        for item in vars(value).values():
-            _strings_in(item, out, seen, depth + 1)
-    elif hasattr(value, "__code__"):
-        _strings_in(value.__code__, out, seen, depth + 1)
-    elif hasattr(value, "co_consts"):
-        _strings_in(value.co_consts, out, seen, depth + 1)
+# A string that reads as a regular expression, not as a sentence: a backslash, "(?", "[^", a
+# character range such as "[A-z]", a leading "^" or a trailing "$".
+_REGEX_LIKE = re.compile(r"\\|\(\?|\[\^|\[[A-Za-z0-9]-|^\^|\$$")
+
+
+def _code_strings(code, doc, out, depth=0):
+    """Add the string constants of a code object, and of the functions inside it."""
+    for const in code.co_consts:
+        if isinstance(const, str):
+            if const != doc and not _REGEX_LIKE.search(const):
+                out.append(const)
+        elif hasattr(const, "co_consts") and depth < 4:
+            _code_strings(const, None, out, depth + 1)
+
+
+def _module_strings(mod):
+    """What a module can print: its string constants and the templates inside its functions and
+    classes. Left out: docstrings, regex sources (a string that a compiled pattern of the module
+    holds, or that reads like a regular expression), and the tuples and dicts of words the code
+    checks against."""
+    values = [v for k, v in list(vars(mod).items()) if k not in ("_ENV_CACHE", "_OWN_TEXT")]
+    patterns = [v for v in values if isinstance(v, re.Pattern)]
+    sources = [p.pattern for p in patterns if isinstance(p.pattern, str)]
+    out, seen = [], set()
+
+    def add_function(fn):
+        code = getattr(fn, "__code__", None)
+        if code is not None and id(code) not in seen:
+            seen.add(id(code))
+            _code_strings(code, fn.__doc__, out)
+
+    for value in values:
+        if isinstance(value, str):
+            if (value != mod.__doc__ and not _REGEX_LIKE.search(value)
+                    and not any(value in src for src in sources)):
+                out.append(value)
+        elif isinstance(value, type) and value.__module__ == mod.__name__:
+            for item in vars(value).values():
+                add_function(item)
+        elif getattr(value, "__module__", None) == mod.__name__:
+            add_function(value)
+    return out
 
 
 def own_text():
-    """All the plugin's own fixed words, lower-cased, as one string. Built once per process
-    (again if more of the plugin's modules were loaded since)."""
+    """The plugin's own printable words, lower-cased, as one string, from the loaded say_once
+    modules. Built once per process (again if more modules were loaded since)."""
     names = sorted(n for n in sys.modules if n.startswith("say_once."))
     if _OWN_TEXT["count"] != len(names):
-        out, seen = [], set()
+        out = []
         for name in names:
-            mod = sys.modules[name]
-            for key, value in list(vars(mod).items()):
-                if key not in ("_ENV_CACHE", "_OWN_TEXT"):  # these hold the .env values
-                    _strings_in(value, out, seen)
+            out += _module_strings(sys.modules[name])
         _OWN_TEXT["text"] = "\n".join(out).lower()
         _OWN_TEXT["count"] = len(names)
     return _OWN_TEXT["text"]
@@ -363,11 +381,14 @@ def own_text():
 
 def output_env_values(root):
     """The .env values for the pass over what the plugin prints. A value that is one of the
-    plugin's own words ("secret", "once", "rule", "pass") is left out: matching it would redact
-    the plugin's fixed sentences and commands. Rule text was already scrubbed with every value
-    when it was saved, and the per-module scrubs still use every value."""
+    plugin's own printable words ("secret", "once", "rule", "pass") is left out: matching it
+    would redact the plugin's fixed sentences and commands. Rule fields are scrubbed with every
+    value where they are printed (see remember) and when they are saved."""
+    values = load_env_values(root)
+    if all(len(v) > _OWN_WORD_MAX for v in values):
+        return values  # no value is short enough to be one of the plugin's words: skip the read
     text = own_text()
-    return [v for v in load_env_values(root) if v.lower() not in text]
+    return [v for v in values if len(v) > _OWN_WORD_MAX or v.lower() not in text]
 
 
 def clear_env_cache():
@@ -513,7 +534,7 @@ def _weak_value_ok(word, value):
     return False
 
 
-def _scrub_once(text, env_values, use_entropy, hits):
+def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     text = _scrub_env(text, env_values, hits)
 
     for kind, pattern, repl in _TOKENS:
@@ -550,7 +571,8 @@ def _scrub_once(text, env_values, use_entropy, hits):
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
         return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
-    text = _PROSE.sub(prose, text)
+    if use_prose:
+        text = _PROSE.sub(prose, text)
 
     if use_entropy:
         def ent(m):
@@ -566,15 +588,15 @@ def _scrub_once(text, env_values, use_entropy, hits):
     return text
 
 
-def scrub(text, env_values=(), max_len=None, use_entropy=True):
+def scrub(text, env_values=(), max_len=None, use_entropy=True, use_prose=True):
     """Return (clean_text, hits). Scrub, then truncate, then scrub again."""
     if text is None:
         return text, []
     if not isinstance(text, str):
         text = str(text)
     hits = set()
-    text = _scrub_once(text, env_values, use_entropy, hits)
+    text = _scrub_once(text, env_values, use_entropy, hits, use_prose)
     if max_len is not None and len(text) > max_len:
         text = text[:max_len]
-        text = _scrub_once(text, env_values, use_entropy, hits)
+        text = _scrub_once(text, env_values, use_entropy, hits, use_prose)
     return text, sorted(hits)

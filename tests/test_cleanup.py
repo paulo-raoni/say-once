@@ -4,12 +4,14 @@ Every secret-shaped value is built at runtime, so this repo holds no secret shap
 """
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
 import pkgutil
 import stat
 import subprocess
+import sys
 import unittest
 
 import support  # noqa: F401
@@ -163,6 +165,79 @@ class OwnWordsSurvive(ProjectCase):
         self.assertIn(rule_id, text)
         self.assertNotIn(gh_token()[:12], text)
         self.assertIn("say-once add", text)  # the plugin's own command is intact
+
+
+class RecallScrub(ProjectCase):
+    """Recalled and listed rule fields are scrubbed with every .env value, one field at a time."""
+
+    def edit(self, rule_id, **fields):
+        path = os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")
+        with open(path, encoding="utf-8") as f:
+            rule = json.load(f)
+        rule.update(fields)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rule, f)
+
+    def test_a_common_env_value_in_a_hand_edited_rule_is_not_recalled(self):
+        rule_id = self.add()
+        self.edit(rule_id, text="login uses postgres on staging", why="postgres is the default")
+        other = self.add("Admin login uses master here")
+        self.write(".env", "DB_PASSWORD=postgres\nADMIN_PASSWORD=master\n")
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.rename(os.path.join(self.proj, ".say-once"), elsewhere)
+        os.symlink(elsewhere, os.path.join(self.proj, ".say-once"))
+        text = context_of(self.hook("SessionStart", {}))
+        self.assertIn(rule_id, text)
+        self.assertNotIn("postgres", text)
+        self.assertNotIn("postgres", self.cli("list").stdout)
+        # "master" is one of the plugin's own words, so only the recall's own scrub catches it.
+        self.assertIn(other, text)
+        self.assertNotIn("login uses master", text)
+        self.assertNotIn("login uses master", self.cli("list").stdout)
+
+    def test_the_reason_is_not_read_as_part_of_a_secret_phrase_in_the_text(self):
+        cases = (("Rotate the API token every month", "policy requires it"),
+                 ("Never log the password field", "audit found it"),
+                 ("Use the staging secret from Vault", "copies drift"))
+        for text, why in cases:
+            with self.subTest(text=text):
+                rule_id = self.add(text)
+                self.edit(rule_id, why=why)
+                recalled = context_of(self.hook("SessionStart", {}))
+                self.assertIn("(why: %s;" % why, recalled)
+                # Scoped rules are recalled by SessionStart too: only a CLAUDE.md block hides them.
+                listed = self.cli("list").stdout
+                self.assertIn("(why: %s;" % why, listed)
+                self.cli("forget", rule_id)
+
+
+class OwnWordsAreOnlyPrintableText(ProjectCase):
+    def test_a_word_only_in_a_docstring_or_a_regex_is_not_the_plugins_word(self):
+        text = secrets.own_text()
+        for word in ("postgres", "abc123"):
+            self.assertNotIn(word, text)
+        self.write(".env", "DB_PASSWORD=postgres\nTOKEN=abc123\n")
+        secrets.clear_env_cache()
+        self.assertEqual(sorted(secrets.output_env_values(self.proj)), ["abc123", "postgres"])
+
+    def test_a_template_inside_a_function_counts(self):
+        # A word that is only in a function's string, never at module level.
+        path = os.path.join(self.tmp, "zzprobe.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('"""docstringonly"""\n\n\ndef say():\n    """fnDocOnly"""\n'
+                    '    return "zebraquux says %s"\n')
+        spec = importlib.util.spec_from_file_location("say_once.zzprobe", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["say_once.zzprobe"] = mod
+        try:
+            spec.loader.exec_module(mod)
+            text = secrets.own_text()
+            self.assertIn("zebraquux", text)
+            self.assertNotIn("docstringonly", text)
+            self.assertNotIn("fndoconly", text)
+        finally:
+            del sys.modules["say_once.zzprobe"]
+        self.assertNotIn("zebraquux", secrets.own_text())
 
 
 class TidyQuote(ProjectCase):

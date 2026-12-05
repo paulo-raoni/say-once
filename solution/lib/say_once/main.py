@@ -138,7 +138,11 @@ def build_output(event, answers, root=None):
         value = ans.get(key)
         if not isinstance(value, str) or not value.strip():
             return None
-        return secrets.scrub(value.strip(), env_values)[0]
+        # An answer with "fields_scrubbed" holds rule fields the module already scrubbed one by
+        # one. Reading the composed line as prose would take "(why: ..." as part of a secret
+        # phrase in the rule's text, so only that rule is skipped; every other check applies.
+        prose = not ans.get("fields_scrubbed")
+        return secrets.scrub(value.strip(), env_values, use_prose=prose)[0]
 
     contexts, denies, blocks = [], [], []
     for ans in answers:

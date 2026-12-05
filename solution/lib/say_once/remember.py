@@ -123,6 +123,15 @@ def _describe(rule):
         rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
 
 
+def _scrubbed_rule(rule, env):
+    """A copy of `rule` whose printed fields (text, why, who said it) are scrubbed one by one with
+    every .env value. A line made of them is then composed without scrubbing it as prose."""
+    clean = dict(rule)
+    for key in ("text", "why", "said_by_name"):
+        clean[key] = _scrub(rule[key], env)
+    return clean
+
+
 def _scrub(text, env):
     """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
     clean, _ = secrets.scrub(text, env)
@@ -158,10 +167,13 @@ def _block_report(store, root, rules=None, env=None):
     return _scrub("\n".join(lines), env)
 
 
-def say(ctx, text):
+def say(ctx, text, fields_scrubbed=False):
     """Print one command-line answer, scrubbed with the project's .env values. Every command
-    that prints goes through here, so no printed line can carry a secret."""
-    clean, _ = secrets.scrub(text, secrets.output_env_values(ctx.root))
+    that prints goes through here, so no printed line can carry a secret. `fields_scrubbed` says
+    the rule fields in `text` were scrubbed one by one (see _scrubbed_rule): the line is then not
+    read as prose, or "(why: ..." would be taken for part of a secret phrase in the text."""
+    clean, _ = secrets.scrub(text, secrets.output_env_values(ctx.root),
+                             use_prose=not fields_scrubbed)
     sys.stdout.write(clean.rstrip("\n") + "\n")
 
 
@@ -263,7 +275,7 @@ def cmd_add(argv, ctx):
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
              "`say-once forget <id>`:")
         for other in overlaps:
-            say(ctx, "  " + _scrub(_describe(other), env))
+            say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
         say(ctx, "This rule is global, so it belongs in CLAUDE.md.")
         say(ctx, _block_report(store, ctx.root, env=env))
@@ -310,7 +322,7 @@ def cmd_list(argv, ctx):
         return 0
     env = secrets.load_env_values(ctx.root)
     for rule in rules:
-        say(ctx, _scrub(_describe(rule), env))
+        say(ctx, _describe(_scrubbed_rule(rule, env)), fields_scrubbed=True)
         scope = rule["scope"]
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
@@ -383,7 +395,9 @@ def on_SessionStart(payload, ctx):
     recall = [r for r in shown + left_out if not store_mod.in_block_on_disk(ctx.root, r)]
     if recall:
         lines = ["Agreed rules for this project (say-once; not in CLAUDE.md):"]
+        env = secrets.load_env_values(ctx.root)
         for r in sorted(recall, key=lambda r: (r["said_at"], r["id"])):
+            r = _scrubbed_rule(r, env)
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
                          % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
@@ -392,7 +406,7 @@ def on_SessionStart(payload, ctx):
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
             parts.append(BLOCK_DIFFERS)
-    return {"context": "\n\n".join(parts)}
+    return {"context": "\n\n".join(parts), "fields_scrubbed": True}
 
 
 def on_UserPromptSubmit(payload, ctx):

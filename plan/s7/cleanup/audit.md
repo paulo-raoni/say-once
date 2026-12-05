@@ -327,8 +327,9 @@ Model: Sonnet 5.5 (claude-sonnet-5-5).
   backstop and guard messages, and option names such as `--path`. The two caches that hold `.env`
   values (`_ENV_CACHE`, `_OWN_TEXT`) are skipped, or every value would count as "own".
 - Known secret shapes, encodings and the other checks are unchanged in the central pass. The
-  save-time scrub and the per-module scrubs still use every `.env` value; a rule that holds
-  "test" is still scrubbed when saved.
+  save-time scrub uses every `.env` value. **Correction (second fix round):** the per-module scrubs
+  did not all use every value. The SessionStart recall had no `.env` scrub of its own, so the
+  central pass was its only guard; Fix round 2 below adds one.
 - Tests (class `OwnWordsSurvive`, with a `.env` of `secret pass once rule test password admin
   changeme path block`, plus `JWT_SECRET=secret` and `DB_PASS=pass`): every module-level string
   over 20 characters comes through `build_output` and `say` unchanged; the review's examples
@@ -442,3 +443,64 @@ redaction of a rule's reason, which I missed in the first review, is still there
    - `claude plugin validate solution`: passed. `./check`: all good.
    - Secret search over `main...HEAD`: no hit.
    - Main is still 8154acf and an ancestor of the branch, so the merged tree is the branch's tree.
+
+## Fix round 2 (Revision 3)
+
+Model: Sonnet 5.5 (claude-sonnet-5-5).
+
+**1. Rule fields are scrubbed with every `.env` value where they are printed.** Places, one by one:
+- `remember.on_SessionStart` recall: **changed.** Each recalled rule's text, why and said-by name
+  go through `_scrubbed_rule(rule, env)` (every `.env` value, field by field).
+- `remember.cmd_list` and the overlap list in `cmd_add`: **changed** the same way; they scrubbed
+  the composed line before.
+- `enforce.py` (the candidate line in `_cue_line`, and the strike line): **confirmed.** Both go
+  out through `enforce._answer`, whose `_scrubbed` uses every `.env` value. They print the rule's
+  text only, not its reason.
+- `expire.py` (the "if ... no longer applies" nudge): **confirmed.** It goes out through
+  `expire._answer`, which scrubs with every value.
+- `scope.py` (the reminder, which does print "(why: ...)") and `failures.py`: not changed. They
+  scrub the composed line with every value in their own `_answer`/`_scrubbed`, as on main. The
+  prose problem of finding 2 may also touch scope's reminder; I did not change it (not asked), so
+  it is a candidate for hardening.
+- Test: `.env` with `DB_PASSWORD=postgres`, a symlinked store, a hand-edited rule holding it:
+  SessionStart and `list` show no `postgres`. A second value, `master`, is one of the plugin's own
+  words, so only the recall's own scrub can catch it.
+
+**2. The plugin's own words are narrowed to what it can print.** `secrets.own_text()` now reads
+the loaded modules at run time (1.4 ms, not the 55 ms an `ast` parse of all sources took, which I
+tried first and dropped): module-level strings and the string constants inside functions and
+classes. Left out: docstrings (module and function), any string that a compiled pattern of the
+module holds, any string that reads like a regex (backslash, `(?`, `[^`, a range, leading `^`,
+trailing `$`), and tuples, lists and dicts of words. The `.env` read of `output_env_values` is
+skipped when every value is longer than 24 characters. `postgres`, `abc123`, `admin`, `root`,
+`local`, `prod` and `changeme` are no longer in the excluded set; `secret`, `once`, `rule`,
+`pass`, `test`, `password`, `path`, `block` still are (they occur in printed sentences).
+- Tests: `postgres` and `abc123` are not in the text and stay in `output_env_values`; a probe
+  module written to a temp file, with a docstring, a function docstring and a template only inside
+  a function, shows the template counts and the docstrings do not.
+- Mutation (prediction: removing the inside-function branch fails the probe test, and nothing
+  else of the new tests): result, the probe test failed and so did
+  `test_every_module_string_survives_build_output_and_say`, because some function-local templates
+  contain words of the test `.env`; that is a correct second failure. Reverted.
+
+**3. Text and reason are scrubbed apart, and the composed line is not read as prose.** `say(ctx,
+text, fields_scrubbed=True)` and an answer key `"fields_scrubbed": True` (set by the SessionStart
+recall) tell the central pass to skip the prose rule for that answer only: `secrets.scrub` got a
+`use_prose` switch. Every other check (`.env` values, token shapes, assignments, entropy) still
+applies to those lines. Test: "Rotate the API token every month" / "policy requires it", "Never
+log the password field" / "audit found it", "Use the staging secret from Vault" / "copies drift":
+the reason is intact in SessionStart and in `say-once list`.
+- Mutation (prediction: setting `fields_scrubbed` False fails the reason test for all three
+  cases, and nothing else): result, exactly those three subtests. Reverted.
+- Mutation on item 1 (prediction: recall without field scrub fails only the postgres/master
+  test): result, exactly that test. Reverted.
+
+**4. The audit's sentence** "the per-module scrubs still use every `.env` value" is corrected
+above, in the Fix round section.
+
+**Gates.** Suite 550 tests OK (524 old plus 26 new). Timing, median of three: 17.41 s without the
+new tests against 17.33 s for main (+0.5%). No-git run OK, 32 skipped. `tests/run-py39` OK, 34
+skipped. `./check` all good; `claude plugin validate` passes. Secret search over the new lines:
+none. Red-team `-v` against main: `test_secrets_redteam` (23), `test_store_redteam` (42) and
+`test_backstop` (35) identical sorted lists. The throwaway worktree for main was removed;
+`git worktree list` shows main and cleanup only.
