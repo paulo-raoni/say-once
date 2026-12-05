@@ -8,12 +8,13 @@ import io
 import json
 import os
 import pkgutil
+import stat
 import unittest
 
 import support  # noqa: F401
 from support import ProjectCase, gh_token
 
-from say_once import main, remember, secrets, tidy
+from say_once import main, remember, secrets, state, tidy
 
 import say_once
 
@@ -153,6 +154,40 @@ class NoBaseline(ProjectCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "")
         self.check_one_report_then_none()
+
+
+class AtomicWrite(ProjectCase):
+    def setUp(self):
+        super().setUp()
+        os.makedirs(self.data)
+
+    def test_it_writes_with_mode_0600_and_leaves_no_temp_file(self):
+        path = os.path.join(self.data, "out.json")
+        state.atomic_write(path, "{}\n")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{}\n")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(os.listdir(self.data), ["out.json"])
+
+    def test_a_failed_rename_removes_the_temp_file_and_keeps_the_old_one(self):
+        path = os.path.join(self.data, "out.json")
+        state.atomic_write(path, "old")
+        seen = []
+        real = os.replace
+
+        def boom(src, dst):
+            seen.append(os.path.basename(src))
+            raise OSError("no")
+        os.replace = boom
+        try:
+            with self.assertRaises(OSError):
+                state.atomic_write(path, "new")
+        finally:
+            os.replace = real
+        self.assertTrue(seen[0].startswith(".tmp-") and seen[0].endswith(".json"), seen)
+        self.assertEqual(os.listdir(self.data), ["out.json"])
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "old")
 
 
 if __name__ == "__main__":

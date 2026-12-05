@@ -51,14 +51,17 @@ def _load(path):
         return {}
 
 
-def _save(path, data):
-    folder = os.path.dirname(path)
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-", suffix=".json")
+def atomic_write(path, text):
+    """Replace the file at `path` with `text`, all at once: write a temp file beside it, then
+    rename it over the target, so a reader sees the old file or the new one, never half.
+
+    The temp file is named .tmp-<random>.json and has mode 0600 (store.watch deletes leftovers
+    by that name). The caller makes the folder.
+    """
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, sort_keys=True)
-            f.write("\n")
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -66,6 +69,11 @@ def _save(path, data):
         except OSError:
             pass
         raise
+
+
+def _save(path, data):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    atomic_write(path, json.dumps(data, sort_keys=True) + "\n")
 
 
 def _check_str(value):

@@ -17,7 +17,6 @@ import hmac
 import json
 import os
 import re
-import tempfile
 
 from say_once import guard, secrets, state
 
@@ -234,17 +233,7 @@ def _read_json(path):
 def _write_json(path, data):
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, sort_keys=True)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    state.atomic_write(path, json.dumps(data, sort_keys=True))
 
 
 def _key(data_dir):
