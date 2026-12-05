@@ -13,6 +13,10 @@ INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md")
 STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), never by editing "
                  ".say-once/ directly.")
 
+_INSTRUCTION_SECRET_REFUSAL = (
+    "say-once: this command writes an instruction file and also reads an env file, the "
+    "environment, or a $-expansion or substitution, which may put a secret there. Edit the file "
+    "with the Edit tool instead, and say where a secret lives rather than its value.")
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
@@ -499,13 +503,20 @@ def _find_only_reads(segment):
     return True
 
 
-def _quote_aware_segments(command):
+def _quote_aware_segments(command, with_pipes=False, ignore_quotes=False):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
     quoted argument stays in its command.
 
     Shell splitter 2 of 5. Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
-    script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens."""
-    segments, current, quote, i = [], [], None, 0
+    script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens.
+
+    With `with_pipes` it returns (segment, piped) pairs: `piped` is True for a segment that
+    follows a single `|` or `|&` (not `||`) and so takes the pipe's output as its input. In that
+    mode `>|` is a redirect and does not split. Without it, the result and the splits are those
+    every other caller relies on. With `ignore_quotes` a quote character opens nothing (only for
+    the pipe check, where an apostrophe in a heredoc body or a comment must not hide a pipe)."""
+    segments, flags, current, quote, i = [], [], [], None, 0
+    piped = False  # whether the segment being built follows a pipe
     while i < len(command):
         ch = command[i]
         if quote:
@@ -518,17 +529,31 @@ def _quote_aware_segments(command):
         elif ch == "\\" and i + 1 < len(command):
             current.append(ch + command[i + 1])
             i += 1
-        elif ch in "'\"":
+        elif ch in "'\"" and not ignore_quotes:
             quote = ch
             current.append(ch)
         elif ch in ";&|\n":
-            segments.append("".join(current))
+            before = command[i - 1] if i else ""
+            after = command[i + 1] if i + 1 < len(command) else ""
+            if with_pipes and ch == "|" and before == ">":
+                current.append(ch)
+                i += 1
+                continue
+            text = "".join(current)
+            segments.append(text)
+            flags.append(piped)
+            is_pipe = with_pipes and ch == "|" and before != "|" and after != "|"
+            if is_pipe and after == "&":
+                i += 1
+            # A newline after a pipe keeps the pipe: the target is on the next line.
+            piped = is_pipe or (piped and not text.strip())
             current = []
         else:
             current.append(ch)
         i += 1
     segments.append("".join(current))
-    return segments
+    flags.append(piped)
+    return list(zip(segments, flags)) if with_pipes else segments
 
 
 def _one_liner_names_store(command):
@@ -542,7 +567,193 @@ def _one_liner_names_store(command):
     return False
 
 
+# What a command on a line that names the store may be when it takes a pipe's output, or is
+# `xargs`: a reader (the allow-list the plugin already keeps for `find -exec`), a few filters that
+# only read their input, and say-once itself. No uniq, less or more: uniq writes to a second
+# operand, and a pager runs the program named in LESSOPEN. This is an allow-list, not a list of
+# writers: everything else is refused. The `find` rule (stand alone, or use /bin) is not applied
+# here: a pipe never stands alone, and a bare name keeps today's default for PATH.
+_PIPE_READERS = _FIND_READERS | {"sort", "cut", "tr", "nl", "column", "basename", "dirname",
+                                 "say-once"}
+_XARGS_FLAGS = {"-0", "--null", "-r", "--no-run-if-empty", "-t"}
+_XARGS_VALUED = "InLPda"  # -I s, -n N, -L N, -P N, -d c, -a file; glued (-n1, -I{}) too
+_SORT_FLAGS = re.compile(r"-[nru]+$")
+
+
+def _shell_built(segment):
+    """True when the segment has a `$`, a backtick or a `<(`, `>(` that the shell would expand:
+    outside single quotes (inside them the characters are plain)."""
+    quote = None
+    for i, ch in enumerate(segment):
+        if i and segment[i - 1] == "\\" and quote != "'":
+            continue
+        if quote == "'":
+            quote = None if ch == "'" else quote
+        elif ch in "'\"":
+            quote = None if quote == ch else (quote or ch)
+        elif ch in "$`":
+            return True
+        elif ch in "<>" and quote is None and segment[i + 1:i + 2] == "(":
+            return True
+    return False
+
+
+def _sort_args_read_only(args):
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word.startswith("-") and word != "-":
+            if _SORT_FLAGS.match(word):
+                pass
+            elif word in ("-k", "-t"):
+                i += 1
+                if i >= len(args):
+                    return False
+            elif not (len(word) > 2 and word[:2] in ("-k", "-t")):
+                return False
+        i += 1
+    return True
+
+
+def _reader_ok(words):
+    """words[0] is one of _PIPE_READERS, given as a bare name or under /bin or /usr/bin."""
+    if not _system_program(words[0], _PIPE_READERS):
+        return False
+    return os.path.basename(words[0]) != "sort" or _sort_args_read_only(words[1:])
+
+
+def _xargs_ok(words):
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        word = words[i]
+        if word in _XARGS_FLAGS:
+            i += 1
+        elif word in ("-" + c for c in _XARGS_VALUED):
+            i += 2
+        elif len(word) > 2 and word[1] in _XARGS_VALUED and not word.startswith("--"):
+            i += 1
+        else:
+            return False
+    if i > len(words):
+        return False
+    return i == len(words) or _reader_ok(words[i:])
+
+
+def _pipe_target_ok(segment, piped):
+    """One command of a line that names the store, judged because it follows a pipe or is
+    xargs: True when it is on the allow-list."""
+    if _shell_built(segment):
+        return False
+    try:
+        words = shlex.split(segment)
+    except ValueError:  # a stray quote (from a heredoc body or a comment): read it without quotes
+        words = re.sub(r"['\"]", "", segment).split()
+    if not words:
+        return True
+    if _system_program(words[0], {"xargs"}):
+        return _xargs_ok(words)
+    if piped and _system_program(words[0], {"python3"}):
+        return words[1:] == ["-m", "json.tool"]
+    return _reader_ok(words)
+
+
+def _runs_xargs(segment):
+    """True when the segment's program is xargs, also after (, {, a VAR=value or a wrapper."""
+    words = segment.split()
+    if words:
+        words[0] = words[0].lstrip("({")
+    return any(os.path.basename(w) == "xargs" for w in _command_words(words)[:1])
+
+
+def _names_store_unquoted(command):
+    try:
+        text = " ".join(shlex.split(command))
+    except ValueError:
+        text = re.sub(r"['\"\\]", "", command)
+    return bool(_STORE_ANYWHERE.search(text) or _STORE_ANYWHERE.search(command))
+
+
+def _pipes_into_non_reader(command):
+    """True when a command line that names .say-once has a pipe target, or an xargs, that is not a
+    reader: `find .say-once | xargs rm` must not get past the first word's check."""
+    if not _names_store_unquoted(command):
+        return False
+    splits = [_quote_aware_segments(command, with_pipes=True)]
+    if "<<" in command or re.search(r"(?:^|\s)#", command):
+        # A heredoc body or a comment may hold an apostrophe that is no quote to the shell: the
+        # lines after it are ordinary pipelines. Stricter, and only on such a line.
+        splits.append(_quote_aware_segments(command, with_pipes=True, ignore_quotes=True))
+    for split in splits:
+        for segment, piped in split:
+            if (piped or _runs_xargs(segment)) and not _pipe_target_ok(segment, piped):
+                return True
+    # `>(cmd)` takes the output of the command it is given to, as a pipe target does.
+    for opener, inner in _typed_substitutions(command):
+        if opener == ">(" and any(not _pipe_target_ok(seg, True)
+                                  for seg in _quote_aware_segments(inner)):
+            return True
+    return False
+
+
+def _substitutions(command):
+    """The inner text of every $(...), `...`, <(...), >(...) and subshell (...) in the raw text,
+    at every depth, each as its own command. It looks only at a command that names .say-once or
+    an instruction file: any other command is not this guard's business, and the scan must cost
+    nothing there. Quotes, heredocs and comments are ignored: judging more text than the shell
+    would run is only stricter (a literal '$(rm -rf .say-once)' in single quotes is refused too)."""
+    command = command.replace("\\\n", "")
+    if ".say-once" not in command and not _NAMES_INSTRUCTIONS.search(command):
+        return []
+    inners = {inner for _, inner in _typed_substitutions(command)}
+    # An inner text that names neither can write neither (a variable set outside it is not seen
+    # by the checks on main either).
+    return [i for i in inners if ".say-once" in i or _NAMES_INSTRUCTIONS.search(i)]
+
+
+def _typed_substitutions(command):
+    """(opener, inner text) pairs: the opener is "$(", "`", "<(", ">(" or "(". One linear pass
+    with a stack. Each opener is judged only up to its own close; an opener that never closes is
+    judged to the end of the text, the outermost one only (it holds the others)."""
+    found, stack, tick, i, n = [], [], None, 0, len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "(":
+            opener = command[i - 1] + "(" if i and command[i - 1] in "$<>" else "("
+            stack.append((opener, i + 1))
+        elif ch == ")":
+            if stack:
+                opener, start = stack.pop()
+                found.append((opener, command[start:i]))
+        elif ch == "`":
+            # Every text between two consecutive backticks is judged, not a pairing: a backtick in
+            # quotes (a markdown fence) must not shift the pairs and hide a real substitution.
+            if tick is not None:
+                found.append(("`", command[tick + 1:i]))
+            tick = i
+        i += 1
+    if stack:
+        opener, start = stack[0]
+        found.append((opener, command[start:]))
+    if tick is not None:
+        found.append(("`", command[tick + 1:]))
+    return found
+
+
+def inner_commands(command):
+    """Every command run inside a substitution or subshell of `command`, at any depth."""
+    return _substitutions(command)
+
+
 def bash_writes_store(command):
+    """True when a Bash command, or anything inside a substitution or subshell of it, could
+    write, move or delete anything under .say-once/."""
+    return _writes_store(command) or any(_writes_store(inner) for inner in _substitutions(command))
+
+
+def _writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     command = command.replace("\\\n", "")
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
@@ -551,6 +762,8 @@ def bash_writes_store(command):
     if any(_find_writes_store(seg) for seg in segments):
         return True
     if _store_find_runs_unpinned_reader(command, segments):
+        return True
+    if _pipes_into_non_reader(command):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)
@@ -627,13 +840,12 @@ def on_PreToolUse(payload, ctx):
             return None
         if bash_writes_store(command):
             return {"deny": STORE_REFUSAL}
+        if any(_NAMES_INSTRUCTIONS.search(c) and bash_writes_secret_source(c)
+               for c in inner_commands(command)):
+            return {"deny": _INSTRUCTION_SECRET_REFUSAL}
         if _NAMES_INSTRUCTIONS.search(command):
             if bash_writes_secret_source(command):
-                return {"deny": "say-once: this command writes an instruction file and also "
-                                "reads an env file, the environment, or a $-expansion or "
-                                "substitution, which may put a secret there. Edit the file with "
-                                "the Edit tool instead, and say where a secret lives rather "
-                                "than its value."}
+                return {"deny": _INSTRUCTION_SECRET_REFUSAL}
             # The .env values are matched on the raw command first: a hex or UUID value would
             # otherwise be turned into "ID" before it could match. Only the entropy step sees
             # the id-normalised text.
