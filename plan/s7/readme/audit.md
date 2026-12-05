@@ -100,3 +100,31 @@ Gates re-run: `./check` all PASS (README 226 lines); `--help` run again for all 
   the README says to start a new session and marks it unverified.
 - Not run: the five-minute walkthrough in a live session (costs usage; the e2e files cover save,
   scope, strike and block).
+
+## Follow-up (readme-2)
+
+Rebased onto main `480ac07`. Gates: `./check` all PASS (README 250 lines, cap 250); `--help` re-run for
+all nine commands, exit 0; unit suite 524 tests OK. Lines are in `solution/lib/say_once/` unless noted.
+
+- F1 (step 4): project-wide vs scoped CLAUDE.md: `store.py:57-59` (`is_global`), `store.py:305-311`.
+- F2 (step 5): first read shows the rule, first write refused once: `scope.py:483-498`. "Claude usually
+  declines" is the judge's live observation, not code.
+- F3: values under secret-looking JSON and YAML keys: `secrets.py:125-129` (judge's read).
+- F4: a Bash command that names an instruction file and holds a secret shape is refused:
+  `guard.py` `on_PreToolUse` (the `_NAMES_INSTRUCTIONS` branch calling `judge_text`).
+- Readability: reviewer-style notes replaced by "Start a new session after installing."; watcher
+  described once (What it writes), Secrets points to it; long lines wrapped.
+- Backstop: `backstop.py:1-12` docstring; files scanned `backstop.py:77-119` (project walk, folders
+  above, config folder); runs at SessionStart/PostToolUse/PostToolUseFailure/Stop `backstop.py:521-604`;
+  file and line, never value `backstop.py:404-425`; Stop blocks only strong hits, once per hit key per
+  session `backstop.py:36-37,586-603`; never writes instruction files (module only writes data dir:
+  `backstop.py:234-262`). Data files `backstop.json`, `backstop.key` (0600) `backstop.py:43-44,250-266`;
+  baseline `bs_base` is in the session file `backstop.py:45,555-558`. In `MODULES`: `main.py:18`.
+- Usage nudge: `usage.py:1-6,15-24` (thresholds), `usage.py:134-165` (candidates: scoped, active, not
+  block, no strikes), `usage.py:172-200` (once per 7 days), `tidy.py:422-435` (SessionStart hook),
+  nudge text `usage.py:209-225`. Data file `usage.json`: `usage.py:6,26`.
+- Extensions: nudge as above (asks, does not retire). Failures noticed from the tool error or output
+  tail: `failures.py:416-465` (PostToolUseFailure, PostToolUse). Refusal of a matching command once:
+  `failures.py:466-495`. Check: rule `check` field and PreToolUse refusal `enforce.py:437-470`.
+- Network: `grep` for urllib/http/socket/subprocess over `backstop.py`, `usage.py`: no hits.
+- Not verified: the page's slash install form; the judge's live runs are the evidence for steps 1-5.

@@ -13,41 +13,40 @@ rule that keeps being broken becomes a block that only you can lift.
 /plugin install say-once --marketplace paulo-raoni/say-once
 ```
 
-The same from a shell, which is the form checked against `claude plugin install --help`:
-`claude plugin install say-once --marketplace paulo-raoni/say-once`. The slash form is the one the
-challenge brief gives; it was not run from inside a session.
+The same from a shell: `claude plugin install say-once --marketplace paulo-raoni/say-once`.
+Start a new session after installing.
 
 - **Needs:** macOS or Linux (it uses `fcntl`) and Python 3.9 or later. On Linux, `python3` must be
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`, `/usr/local/bin`),
   then Apple's `/usr/bin/python3` if the Command Line Tools are installed. A `python3` elsewhere
   (pyenv, conda) is not used.
-- **Without Python 3.9+:** every hook and every `say-once` call does nothing and exits 0. SessionStart
-  adds one line saying say-once is off. Nothing is saved.
+- **Without Python 3.9+:** every hook and `say-once` call does nothing and exits 0. SessionStart
+  adds one line saying say-once is off.
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
-  `.say-once/`, or else the current folder. Rules, scopes, failures, blocks, `--until-date` and
-  `--until-path-*` all work. `--until-branch` conditions never end, and rules do not record your
-  git name.
-- **Try it without installing:** clone this repo, then run `./try-plugin <folder>`. It starts
-  Claude in that folder with only this plugin loaded.
+  `.say-once/`, or else the current folder. Everything works except `--until-branch` (it never
+  ends) and your git name on rules.
+- **Try it without installing:** clone this repo, then run `./try-plugin <folder>`: Claude starts
+  in that folder with only this plugin loaded.
 
 ## Try it in five minutes
 
-1. After installing, start a new session in a project (not verified: whether a running session loads
-   new hooks). Run `/say-once:rules`. It answers "No active rules." If it never runs, or SessionStart says "say-once is off", check Python above.
-2. Say: "From now on we use pnpm, because the lockfile is shared."
-3. Claude saves it with `say-once add`, through its Bash tool. Unless you already allow Bash, Claude
-   Code may ask you to approve that call the first time.
-4. Look for `.say-once/rules/r<date>-<id>.json`, and accept the CLAUDE.md change Claude proposes.
-   Run `/say-once:rules` again to see the rule, who said it, when and why.
-5. To see a block: ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, ask
-   it to edit a file there (it is refused once, then goes through), then say "you did it again"
-   twice (or run `say-once strike <id> --path 'generated/**'` twice). After the second strike every such edit is refused until you run `/say-once:unblock <id>`.
+1. After installing, start a new session in a project. Run `/say-once:rules`. It answers "No
+   active rules." If it never runs, or SessionStart says "say-once is off", check Python above.
+2. Say: "From now on we use pnpm, because the lockfile is shared." Claude saves it with
+   `say-once add` through Bash, and Claude Code may ask you to approve that call the first time.
+3. Look for `.say-once/rules/r<date>-<id>.json`. If the rule is project-wide, accept the CLAUDE.md
+   change Claude proposes; a scoped rule stays out of CLAUDE.md. Run `/say-once:rules` again to see
+   the rule, who said it, when and why.
+4. To see a block, ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, ask
+   it to edit a file there (say-once shows Claude the rule, or refuses the first write once, and
+   Claude usually declines), then say "you did it again" twice (or run
+   `say-once strike <id> --path 'generated/**'` twice). After the second strike every such edit is
+   refused until you run `/say-once:unblock <id>`.
 
 Most of what say-once prints goes to Claude, not to you: hints, refusals and recalled rules arrive
-as context or as a tool refusal. You see Claude acting on them, and the files it changes.
+as context or as a tool refusal. You see Claude acting on them.
 
 ## Network
-
 say-once makes no network calls. The code imports no `urllib.request`, `http`, `socket` or other
 network module. `urllib.parse` is used only to URL-encode text when the scrubber looks for secrets.
 `_NETWORK` in `failures.py` is a pattern that classifies error text ("connection refused"); it
@@ -62,24 +61,22 @@ macOS, `xcode-select -p`, to find a Python 3.9+. The git calls in `expire` run w
 | Where | What | Who writes it |
 |---|---|---|
 | `.say-once/rules/<id>.json` in the project | One rule per file. Meant to be committed. | The plugin, always through `store.py` (see below) |
-| The plugin data folder, one subfolder per project | Per-session state and the store watcher's fingerprints | The hooks |
+| The plugin data folder, one subfolder per project | Session state, watcher fingerprints, usage counts, backstop files | The hooks |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | One line: `export SAY_ONCE_PROJECT=<project root>` | The SessionStart hook |
 
 Nothing else is written. The plugin never writes `CLAUDE.md`.
-
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
 id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`,
-`mode`, `strikes`, `status`, `status_reason`, `supersedes`, `superseded_by`. A rule's status is
-`active`, `expired`, `stale`, `retired` or `superseded`. It ends on one condition kind: `date`,
-`path_exists`, `path_absent`, `branch` or `text`. Strike counts live in the rule file.
+`mode`, `strikes`, `status`, `status_reason`, `supersedes`, `superseded_by`. Status is `active`,
+`expired`, `stale`, `retired` or `superseded`. `until` is one of `date`, `path_exists`,
+`path_absent`, `branch` or `text`. Strike counts live in the rule file.
 
 **Who writes the rule files.** The `say-once` command, and the hooks that end a rule, mark it
 stale, count strikes and re-scrub it. Hooks do this at SessionStart, at UserPromptSubmit after git
 HEAD moves, at PostToolUse and at Stop. Expect `git diff` changes under `.say-once/` after a session.
 
 **Commit `.say-once/` so the team shares the rules.** With git, a rule holds your `git config
-user.name` (`said_by_name`), the session id, and your own words (`source.quote`, up to 200
-characters). Expect these in what you commit.
+user.name`, the session id, and your own words (`source.quote`, up to 200 characters).
 
 **Keep `.say-once/` for rules only.** The store watcher deletes everything in `.say-once/` that is
 not a scrubbed rule file, including your own notes. It also deletes `.tmp-*.json` files older than
@@ -95,17 +92,20 @@ beyond the newest 25 are given to Claude at SessionStart instead.
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
 project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
 `session-<id>.lock` lock files (ids, counters and hashes, at most 64 characters a value) and
-`storewatch.json`, the rule fingerprints. Session files are not pruned yet. The `say-once`
-command line keeps no state there.
+`storewatch.json`, the rule fingerprints. It also holds `usage.json` (when sessions started, and
+how often each scoped rule was acted on: ids, stamps and counts) and the backstop's files:
+`backstop.json` (file stamps and hashes of the last scan) and `backstop.key` (a random key, mode
+0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
+files are not pruned yet. The `say-once` command line keeps no state there.
 
 **Reads.** It reads `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200) and
-keeps their values in memory only, so it can keep them out of everything it stores or prints.
+keeps their values in memory only, to keep them out of what it stores or prints.
 
 ## The six jobs
 
 Hooks run for six events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
-PostToolUseFailure and Stop. PreToolUse, PostToolUse and PostToolUseFailure run on every tool call.
-The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you say into a rule.
+PostToolUseFailure and Stop; the three tool events run on every tool call. The skill
+`solution/skills/say-once/SKILL.md` tells Claude how to turn what you say into a rule.
 
 ### 1. Remember: who, when and why
 
@@ -115,7 +115,7 @@ The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you 
   SessionStart shows Claude the project-wide rules that are not already in CLAUDE.md. Scoped rules
   come up only where they apply (job 2).
 - **You see:** a saved rule id, and a CLAUDE.md change to accept. Ask "what did we agree?" or
-  `/say-once:rules` and get each rule with who said it, when and why.
+  run `/say-once:rules`: each rule comes with who said it, when and why.
 
 ### 2. Bring it back where it belongs
 
@@ -133,9 +133,10 @@ The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you 
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
-  propose edits for paths in it that no longer exist (up to 5). A condition only you can judge (`--until-text`) is raised once per session until you retire the
-  rule. If the rule text says "until X is merged" and no condition was saved, it can be read as a
-  branch condition, and Claude is told to re-add it with one.
+  propose edits for paths in it that no longer exist (up to 5). A condition only you can judge
+  (`--until-text`) is raised once per session until you retire the rule. If the text says "until
+  X is merged" and no condition was saved, it can be read as a branch condition, and Claude is
+  told to re-add it with one.
 - **You see:** one line saying which rule ended and why, and a block change for CLAUDE.md.
 
 ### 4. Learn from failures
@@ -154,7 +155,12 @@ The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you 
   hand-written lines of CLAUDE.md. Stop asks once to settle a possible contradiction. Claude runs
   `say-once supersede <old> --by <new>`, or `forget`. `say-once tidy` lists duplicates and
   contradictions on demand. Scoped rules stay out of CLAUDE.md, and the block holds 25 lines at most.
-- **You see:** one CLAUDE.md line where there were two.
+  At SessionStart, `usage.py` counts the session. After at least 10 sessions, if a scoped rule at
+  least 14 days old never came up (or has not for 30 days and 10 sessions), Claude is told to ask
+  you whether to retire it, at most once a week. Project-wide, blocked and struck rules are never
+  judged. Use is counted on this machine only.
+- **You see:** one CLAUDE.md line where there were two, and now and then a question about a rule
+  that never comes up.
 
 ### 6. Block a rule that keeps being broken
 
@@ -163,30 +169,38 @@ The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you 
   that breaks a `remind` rule while it was in Claude's context also counts. The second strike
   turns the rule into a `block`. PreToolUse then refuses every matching call. It also refuses
   Claude's own attempts to lift the block, unless your prompt asked for it.
-- **You see:** a refusal that names the rule. Only you lift it: `/say-once:unblock <id> <reason>`.
+- **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.
 
 ## Secrets
 
 - **One write path.** Only `store.py` writes `.say-once/rules/`, and every write passes the scrubber.
 - **The scrubber** (`secrets.py`) redacts values read from your `.env` files, known token shapes
   (private keys, `sk-`, GitHub, npm, AWS, Slack, `Bearer`, URL credentials) and random-looking
-  strings, `NAME=value` with a secret-looking name, JSON and YAML keys, and prose such as "the
-  password is X". It replaces them with `[secret]`. Rule text is scrubbed before it is stored, and
+  strings, `NAME=value` with a secret-looking name, values under secret-looking JSON and YAML
+  keys, and prose such as "the password is X". It replaces them with `[secret]`. Rule text is scrubbed before it is stored, and
   again before most output.
 - **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
   text holds a secret. A Bash command that writes one of them is refused when it expands a
-  variable, reads the environment or names an env file, or when it holds a secret shape. Use Edit.
-- **The store watcher** deletes anything under `.say-once/` that is not a scrubbed rule file, and
-  re-scrubs rule files that changed.
+  variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
+  command that only names one of them and holds a secret shape is refused too. Use Edit.
+- **The store watcher** (see "What it writes") keeps `.say-once/` to scrubbed rule files.
+- **The backstop** (`backstop.py`) looks at the result, because a shell can hide what it writes. It
+  scans `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/**/*.md` in the project, `CLAUDE.md` in
+  the folders above it and in the Claude config folder, at SessionStart, after tool calls that
+  could write a file, and at Stop. It reports file and line, never the value, and tells Claude to
+  replace the secret with where it lives. At Stop it blocks Claude at most once per session for
+  each such line, and only for a strong hit (a `.env` value, a known token shape or a high-entropy string).
+  It never writes an instruction file itself.
 - **Known limits.** Plain-language phrasings are best effort: `--password X`, `mysql -pX`,
   `user:X@host` without a scheme, a `Bearer` token under 20 characters, and "api key (X)" are not
-  caught. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a name that
-  does not look secret, a `.env` value that is a plain word of up to 16 letters or a number is let
-  through, and `true`, `false` and 1 to 3 digit numbers always are. A
-  plain-word password (`sshpass hunter2`) cannot be detected. The guard reads command text; it
-  does not run it, so a disguised command (`bash -c`, `base64 | sh`) can get past it.
+  caught. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
+  name that does not look secret, a `.env` value that is a plain word of up to 16 letters or a
+  number is let through, and `true`, `false` and 1 to 3 digit numbers always are. A plain-word
+  password (`sshpass hunter2`) cannot be detected. The guard reads command text; it does not run
+  it, so a disguised command (`bash -c`, `base64 | sh`) can get past it. The backstop catches
+  what such a command writes, after the fact.
 
 ## Commands
 
@@ -205,21 +219,32 @@ The skill `solution/skills/say-once/SKILL.md` tells Claude how to turn what you 
 | `/say-once:forget <id> [--why "..."]` | Slash command: retire a rule |
 | `/say-once:unblock <id> [reason]` | Slash command: lift a block |
 
-`say-once` is on `PATH` in Claude's Bash tool while the plugin is on. `say-once <command> --help`
-shows every option.
+`say-once` is on `PATH` in Claude's Bash tool while the plugin is on; `--help` shows every option.
+
+## Extensions
+
+Three extensions from the brief are built:
+- **Retire instructions that never matter:** the "never came up" nudge in job 5. It asks; it does
+  not retire a rule by itself.
+- **Turn a command that keeps failing into an instruction:** a command that cannot run here is
+  noticed from what the tools report (the PostToolUseFailure error, or the output tail of a
+  PostToolUse), not only from what you type. Claude saves the lesson, and later refuses it once.
+- **Back an instruction with a check:** a rule that keeps being broken becomes a hook check
+  (PreToolUse) that refuses the matching action. It is a hook check, not a test or a lint rule.
 
 ## Uninstall
 
-`claude plugin uninstall say-once` (or `/plugin uninstall`) removes the plugin and its data folder.
-Add `--keep-data` to keep the folder. In each project, delete `.say-once/` and the lines between
-the say-once markers in `CLAUDE.md`.
+`claude plugin uninstall say-once` (or `/plugin uninstall`) removes the plugin and its data folder;
+`--keep-data` keeps the folder. In each project, delete `.say-once/` and the lines between the
+say-once markers in `CLAUDE.md`.
 
 ## How it is built
 
 `solution/hooks/hooks.json` sends each of the six events to one dispatcher, `bin/say-once`. It runs
 `lib/say_once/main.py`, which calls the modules in `main.MODULES` order: `guard`, `expire`,
-`remember`, `scope`, `failures`, `enforce`, `tidy`, `store`. A module that crashes is skipped; a crash
-never blocks a tool call or the session (refusals and Stop blocks are on purpose). It is plain
-Python standard library, with no installs. Run the unit tests with `python3 -B -m unittest discover -s tests`. The live end-to-end tests spend Claude
-usage, so they skip unless you set `SAY_ONCE_E2E=1`. The `plan/` folder holds the design, the
+`remember`, `scope`, `failures`, `enforce`, `tidy`, `store`, `backstop`. A module that crashes is
+skipped; a crash never blocks a tool call or the session (refusals and Stop blocks are on
+purpose). It is plain Python standard library, with no installs. Run the unit tests with
+`python3 -B -m unittest discover -s tests`. The live end-to-end tests spend Claude usage, so they
+skip unless you set `SAY_ONCE_E2E=1`. The `plan/` folder holds the design, the
 critiques and the audits, and `.worklog/` holds the work log.
