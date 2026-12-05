@@ -176,6 +176,7 @@ _WRAP_CLOSE = "`*\"')]>}.,;:!?"
 # A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [. The characters
 # = @ < > , { and % alone never make a token a password.
 _PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
+_VARIABLE = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
 _FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
 # A version or a version range, never a secret: "1.2.3", "^4.0.1-beta", ">=2,<3", "pkg@1.4.0".
@@ -247,13 +248,21 @@ def _plain_value(value):
     return bool(re.match(r"^\d+%?$", value) or _VERSION.match(value))
 
 
+def _name_at_version(core):
+    """A package pinned to a version, "pkg@1.4.0", "npm:react@^18.2.0", "${PKG}@^1.2.3". The
+    part before the last "@" must hold no password character: "Xk9#mQ2v!Lp7$Rt4@2024" is a
+    password that ends in digits."""
+    before, at, after = core.rpartition("@")
+    return bool(at and _VERSION.match(after)
+                and not _PASSWORD_CHARS.search(_VARIABLE.sub("", before)))
+
+
 def _is_password_token(core):
     # --name=value, -Dname=value and NAME=value: only the value is judged.
     assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
     if assignment:
         core = assignment.group(1)
-    after_at = core.split("@")[-1]
-    if _plain_value(core) or ("@" in core and _VERSION.match(after_at)):
+    if _plain_value(core) or _name_at_version(core):
         return False
     if len(core) < _TOKEN_MIN_LEN or SECRET in core:
         return False

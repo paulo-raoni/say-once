@@ -8,7 +8,7 @@ import unittest
 import support
 from support import UUID
 
-from say_once import guard
+from say_once import guard, secrets
 from say_once.main import Ctx
 
 
@@ -51,6 +51,27 @@ class H1InterpreterWrites(GuardCase):
                     "mybash -c \"cat CLAUDE.md; env\""):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
+
+
+class H3PasswordEndingInDigits(unittest.TestCase):
+    PW = "Xk9#mQ2v!Lp7$Rt4#Wn8zB3@2024"
+
+    def test_password_is_redacted(self):
+        for text in ("log in with password %s" % self.PW, "the value is %s here" % self.PW,
+                     self.PW):
+            with self.subTest(text=text):
+                clean, hits = secrets.scrub(text, ())
+                self.assertNotIn("Xk9#mQ2v", clean)
+                self.assertTrue(hits)
+
+    def test_versions_are_not_touched(self):
+        for text in ("react@18.2.0", "pnpm@9.1.0", "@scope/pkg@^2.0.0-beta.1", "node@>=18",
+                     "python@3.11.6", "npm:react@^18.2.0", "pkg@npm:other@^1.2.3",
+                     "${PKG}@^1.2.3", "name+tag@^1.2.3", "node:20-alpine@^1.0",
+                     "@types/node@^20.11.0", "@babel/core@^7.24.0"):
+            with self.subTest(text=text):
+                self.assertEqual(secrets.scrub("install " + text + " first", ())[0],
+                                 "install " + text + " first")
 
 
 if __name__ == "__main__":
