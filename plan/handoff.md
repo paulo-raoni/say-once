@@ -18,26 +18,29 @@ Resume from this file; the repo wins where they differ. Updated 2026-12-04 ~20:1
 - e2e (`SAY_ONCE_E2E=1`) only when a slice is about to land.
 - At the end: `plan/status.md` (landed with links, in flight, waiting, decided alone); clean up.
 
-## State (updated 2026-12-05 ~01:25 UTC)
+## State (updated 2026-12-05 ~04:55 UTC)
 
 - **The owner's S7 instruction** is recorded in `plan/slices.md` ("S7: prove it", "Models").
   Executors run on Sonnet; critics, reviewers, graders and the red team on Opus. E2E: haiku smoke,
   Sonnet proving, Opus final pass. New features freeze Sun 6 Dec 23:00 CET (22:00 UTC); the full
   freeze is Tue 8 Dec 23:00 CET.
-- **Landed:** PR #1-#20, all merge commits. S7 so far: #11 e2e-models, #12 secrets-store,
-  #13 secrets-instr, #14 blind-a, #15 blind-b, #16 secrets-backstop, #17 ext-retire (extension 1),
-  #18 docs records, #19 README, #20 cleanup (plain code, central output scrub; four review rounds,
-  the later ones under the regression/secret exception, recorded in `plan/slices.md`).
+- **Landed:** PR #1-#24, all merge commits.
+  - #20 cleanup;
+  - #22 ext-2, the code check behind a rule (extension 2; no third extension, recorded);
+  - #23 hardening-1;
+  - #24 hardening-2, the `find` allow-list after ten review rounds.
 - **In flight:** nothing. No worktree besides main.
-- **Visible results:** `plan/s7/blind-grading.md`, `plan/s7/red-team.md`, `plan/s7/judges-read.md`.
 - **Next:**
-  1. S7d: at most two more extensions before the Sunday freeze; candidate: a real "back an
-     instruction with a check".
-  2. Items left in `plan/hardening.md`.
-  3. Refresh `plan/status.md` when stopping.
-- **Waiting for Paulo** (`plan/waiting-for-paulo.md`): the hash question; a secret in CLAUDE.md
-  blocking every stop; a plain word in a failure signature; Claude declining to remove a secret
-  when told "do nothing else".
+  1. A hardening-3 lane from `plan/hardening.md`. Candidates:
+     - the glob store-name class: a glob in any path part names the store, and only real path
+       arguments are tested (tried and reverted in hardening-2 revision 7);
+     - the applied CLAUDE.md block with a redacted reason never matching the store;
+     - pipes into `xargs`.
+  2. Refresh `plan/status.md` when stopping.
+- **Waiting for Paulo:** nine items in `plan/waiting-for-paulo.md`, the PATH-folder readers newest.
+- **Lesson from hardening-2:** a guard on shell text cannot be completed by deny patterns. Prefer an
+  allow-list or a structural rule from the first round, and tell the reviewer which classes are
+  out of scope.
 
 ## Process reminders
 
