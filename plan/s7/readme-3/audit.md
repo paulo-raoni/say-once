@@ -20,3 +20,40 @@ Model: Claude Sonnet 5.5. Every probe ran through `solution/bin/say-once hook Pr
 
 ## Gates
 `./check` passes. Secret search over the diff: only prose, no secret (the check's no-secrets gate passed).
+
+## Landing review
+
+Reviewer model: Claude Opus 5.5. Read TASK.md, this audit and `git diff main...HEAD` (e42619e).
+Every probe below ran through `solution/bin/say-once hook PreToolUse` with a full payload
+(session_id, hook_event_name, cwd, tool_name, tool_input) in a scratch git project, 68 probes.
+
+Verdict: **rework**.
+
+Findings:
+1. Understated limit (blocking). The new sentence "a disguised command (`bash -c` or `eval` with a
+   built string, ...)" implies a plain `eval` is refused. It is not: `eval rm -rf .say-once`,
+   `eval 'rm -rf .say-once'` and `eval "rm -rf .say-once"` are all allowed (only a redirect into
+   the store, `eval "echo hi > .say-once/x"`, is refused). A plain `bash -c "rm -rf .say-once"` and
+   `sh -c '...'` are refused, so "with a built string" is right for `bash -c` only. Suggested
+   wording: "`eval` with any string, `bash -c` with a built string". The audit missed it because it
+   probed `eval` only with a built string.
+2. New commit-message example confirmed: `git commit -m "$(rm -rf .say-once)"` and
+   `git commit -m 'x $(rm -rf .say-once) y'` refused; the old example `rm -rf $(echo .say-once)` is
+   allowed, so the old sentence was false and the change is right.
+3. Every listed allowed form confirmed allowed: `timeout 5`, `!`, `coproc`, `{ ...; }`,
+   `${ ...; }`, `rm -rf .say-once*`, built-string `eval` and `bash -c`, `source ./x.sh`, a bare
+   planted program, `base64 | sh`.
+4. Opening line "refuses the common ways" is fair: `nohup`, `sudo`, `env`, `time` wrappers,
+   `./.say-once`, quoted `".say-once"`, `rules/*`, `sed -i`, `tee`, `find -delete`/`-exec rm`/
+   `-exec sh -c`, pipes to `sh`/`tee`/`xargs rm` (also after a heredoc and a comment), `$(...)`,
+   backticks, `<(...)`, `( ... )` and the four one-liner languages are all refused.
+5. Untouched guard sentences spot-checked true: instruction-file writes (Write with/without a token,
+   `echo a`, `$HOME`, `cat .env`, `env >>`, token write, token plus a mere name of CLAUDE.md,
+   CLAUDE.local.md, `.claude/rules`); `find -exec cat/grep` and `xargs cat` allowed.
+6. "Nothing undoes a deletion in `.say-once/`" holds for the plugin (the store watcher only rescans
+   and drops; nothing restores). Nit, not blocking: a committed store can still be restored with git.
+7. Nit, not blocking: "does not spell `.say-once` as a plain word: a glob such as `rm -rf .say-once*`"
+   reads oddly, since the glob does spell it; "does not name `.say-once` exactly" would be plainer.
+8. Readability: plain words and the same voice; the limits paragraph grew by five lines, acceptable.
+9. Gates: `./check` passes ("All good."); a secret search over the added lines of the diff found
+   nothing.
