@@ -290,12 +290,35 @@ def _find_words(segment):
     return [form for word in words for form in _brace_forms(word)]
 
 
+_BRACE_GROUP = re.compile(r"\{[^{}]*,[^{}]*\}")
+
+
+def _find_unreadable(segment):
+    """True when a `find` word cannot be read for what it is: a `{a,b}` group left after the
+    expansion (nested deeper than _brace_forms goes), an expansion cut at its 64-form limit, or
+    ANSI-C quoting (`$'-delete'`), which shlex does not remove. Such a word could be an action."""
+    text = segment.replace("\\\n", "")
+    if "$'" in text:
+        return True
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return False
+    for word in words:
+        forms = _brace_forms(word)
+        if len(forms) >= 64 or any(_BRACE_GROUP.search(f) for f in forms):
+            return True
+    return False
+
+
 def _find_writes_store(segment):
     """True for a `find` that names .say-once/, after quote removal and line joining, and has a
     write action (-delete, -exec of a non-reader, ...). A `find` that only reads is not."""
     words = _find_words(segment)
     if not words or not _STORE_IN_TEXT.search(" ".join(words)):
         return False
+    if _find_unreadable(segment):
+        return True
     return any(_FIND_ACTION_WORD.fullmatch(w) for w in words) and not _find_only_reads(segment)
 
 

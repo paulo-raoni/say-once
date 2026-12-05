@@ -177,3 +177,17 @@ Everything else holds.
 - Main checkout: `git status --short -- solution tests` is empty, and no `__pycache__` there.
 - README: no line changed and none made false by this lane, beyond the rework finding, which
   the "disguised command" known limit does not excuse for a form the lane set out to close.
+
+## Fix round
+
+Revision 2, one `fix(guard)` commit. In a `find` that names the store, `_find_unreadable` now counts as a
+write: a word that still holds a `{a,b}` group after expansion (nesting deeper than `_brace_forms` goes), an
+expansion cut at its 64-form limit, and any `$'...'` (ANSI-C) quoting, which `shlex` does not remove.
+- Fails-before tests (added to `Item2StoreThroughFind.test_denied`): the 5-level nested brace, the 70-alternative
+  brace and `find .say-once $'-delete'`. With the new check disabled, exactly these three fail; restored.
+  `find .say-once -exec cat {} \;` and the other controls stay allowed.
+- Gates after the fix: 628 tests OK; no-git run OK; `tests/run-py39` OK; `claude plugin validate` passed;
+  secret search over the diff found no credential shape.
+- **Known limit, not fixed:** `find .say-once -dele${x}te` (an empty variable inside the word) is still allowed,
+  as are the equivalence and collating classes `.[[=e=]]nv`, `.[[.e.]]nv` and `.[!]]nv`; the backstop catches
+  what they write.

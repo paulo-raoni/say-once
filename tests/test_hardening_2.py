@@ -54,7 +54,10 @@ class Item2StoreThroughFind(GuardCase):
                     "find $(echo .say-once) -exec rm {} \\;",
                     "find $(echo .say-once) -delete",
                     "rm -rf `echo .say-once`",
-                    "rm -rf $(echo .say-once)"):
+                    "rm -rf $(echo .say-once)",
+                    "find .say-once -{{{{{delete,true},true},true},true},true}",
+                    "find .say-once -{%s,delete}" % ",".join(["true"] * 70),
+                    "find .say-once $'-delete'"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.bash(cmd))
 
