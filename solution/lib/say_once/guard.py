@@ -1,6 +1,5 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
-import fnmatch
 import os
 import re
 import shlex
@@ -252,21 +251,6 @@ def _command_words(segment):
     return words
 
 
-def _glob_names_store(word):
-    """True when a word with `*`, `?` or `[` is a shell pattern that expands to .say-once: its last
-    path part starts with a literal dot (a shell glob does not match a leading dot otherwise) and
-    matches `.say-once` as a pattern. `.say-once*`, `.say-onc?`, `.say-onc[e]` and `.*` do;
-    `.say-*` does too, but only the store tools and a find on it care; `*.json` does not."""
-    if not any(c in word for c in "*?["):
-        return False
-    last = word.rstrip("/").rsplit("/", 1)[-1]
-    return last.startswith(".") and fnmatch.fnmatchcase(".say-once", last)
-
-
-def _words_name_store(words):
-    return any(_glob_names_store(w) for w in words) or bool(_STORE_IN_TEXT.search(" ".join(words)))
-
-
 def _segment_writes_store(segment, whole):
     """One segment: a tool that writes, moves or deletes, aimed at .say-once/."""
     words = _command_words(segment)
@@ -274,8 +258,7 @@ def _segment_writes_store(segment, whole):
         return False
     first = os.path.basename(words[0])
     names = [os.path.basename(w) for w in words]
-    names_store = bool(_STORE_IN_TEXT.search(segment)) or any(_glob_names_store(w)
-                                                              for w in words[1:])
+    names_store = bool(_STORE_IN_TEXT.search(segment))
     # A path held in a variable: "D=.say-once; rm -rf $D".
     via_variable = (first in _DESTRUCTIVE and _PATH_EXPANSION.search(" ".join(words[1:]))
                     and _STORE_ANYWHERE.search(whole))
@@ -416,6 +399,15 @@ def _find_plain_read(segment, words):
     return True
 
 
+_SETS_PATH = re.compile(
+    r"(?<![\w$/{])PATH\s*\+?=|\b(?:export|declare|typeset|readonly|local)\b[^;&|\n]*(?<![\w$/{])PATH\b")
+
+
+def _find_names_store(segment):
+    words = _find_words(segment)
+    return bool(words) and bool(_STORE_IN_TEXT.search(" ".join(words)))
+
+
 def _find_writes_store(segment):
     """True for a `find` the guard will not let near the store. One that names .say-once (after
     quote removal and line joining) must be plain (_find_plain_read), whatever it does. One that
@@ -424,7 +416,7 @@ def _find_writes_store(segment):
     words = _find_words(segment)
     if not words:
         return False
-    if _words_name_store(words):
+    if _STORE_IN_TEXT.search(" ".join(words)):
         return not _find_plain_read(segment, words)
     found, hide = _find_unresolved(segment)
     return found and (hide or _find_has_write(words))
@@ -438,7 +430,7 @@ def _find_only_reads(segment):
     if "`" in segment or "$(" in segment:
         return False
     words = _find_words(segment)
-    if not words or not (_STORE_IN_TEXT.search(segment) or _words_name_store(words)):
+    if not words or not _STORE_IN_TEXT.search(segment):
         return False
     i = 1
     while i < len(words):
@@ -507,6 +499,10 @@ def bash_writes_store(command):
         return True
     segments = _quote_aware_segments(command)
     if any(_find_writes_store(seg) for seg in segments):
+        return True
+    # PATH set anywhere in the command line (`PATH=.; find .say-once -exec cat {} \;`) can swap
+    # the reader a find on the store runs for a script the agent wrote.
+    if _SETS_PATH.search(command) and any(_find_names_store(seg) for seg in segments):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)

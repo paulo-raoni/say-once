@@ -772,3 +772,27 @@ which main allows and which a judge could plausibly run. Two of the four items a
 - **Secret search over the added lines of 40d153c:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 7
+
+Revision 8.
+1. **Reverted: the glob store names (revision 7, item 3), entirely.** `_glob_names_store`, its use in the store
+   tools and in the `find` checks, and its tests are gone; the claims about it in "Fix round 6" no longer hold
+   (items 1, 2 and 4 of that round stand). Why: the pattern argument of `-name` or `-path` (`.*`, `*/.*`) counted
+   as a glob of the store, so everyday cleanups that skip hidden folders were refused, which main allows; and a
+   glob in a middle path part (`rm -rf ./.say*/rules`) would need a larger design. The glob class goes back to the
+   hardening list for its own lane.
+2. **PATH anywhere.** A `find` on the store is refused when the same command line sets `PATH` in any statement:
+   `PATH=` (also `+=`), or `export`, `declare`, `typeset`, `readonly` or `local` of `PATH` (`_SETS_PATH`), also across
+   lines. Tests (each failing on the previous commit): `PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \;`,
+   `export PATH=.:$PATH; find ...`, the same over two lines, and `declare -x PATH=.; find .say-once -print`. A command
+   that sets PATH and runs a find elsewhere (`export PATH=$PATH:/opt/bin; find . -name '*.pyc' -delete`) stays
+   allowed (control).
+3. **Controls.** The review's six everyday cleanups are allowed again and pinned as controls (all six fail on the
+   previous commit): `-not -path '*/.*' ... -delete`, `-path '*/.*' -prune -o ... -delete`, `-name '.*' -prune -o
+   ... -exec rm`, `-not -path './.*' ... -delete`, `-type f -not -name '.*' -delete`, `-name '.[!.]*' -prune -o ...
+   -delete`.
+- **Mutation.** Prediction, written first: switching off the `_SETS_PATH` check fails exactly the four PATH
+  repros and nothing else. Result: exactly those four. Reverted.
+- Gates: 628 tests OK (one test class less of glob cases, plus the new ones), no-git run OK, `tests/run-py39` OK,
+  plugin validate passed, no credential shape in the diff.

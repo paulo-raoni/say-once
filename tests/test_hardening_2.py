@@ -96,9 +96,11 @@ class Item2StoreThroughFind(GuardCase):
                     "PATH=.:/usr/bin:/bin find .say-once -exec cat {} \\;",
                     "env PATH=. find .say-once -exec cat {} \\;",
                     "./find .say-once -print",
-                    # The store's name as a glob, for find and for the store tools.
-                    "find .say-once* -delete", "find .say-onc[e] -delete",
-                    "find .say-once* -exec rm -rf {} +", "rm -rf .say-once*", "rm -rf .say-onc?",
+                    # PATH set in an earlier statement of the same command line.
+                    "PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \\;",
+                    "export PATH=.:$PATH; find .say-once -exec cat {} \\;",
+                    "PATH=.:/usr/bin:/bin\nfind .say-once -exec cat {} \\;",
+                    "declare -x PATH=.; find .say-once -print",
                     # A stray backslash is not a plain word.
                     "find .say-once -name a\\b -print",
                     # Accepted cost: a brace in a find on the store, even in a pattern.
@@ -115,7 +117,6 @@ class Item2StoreThroughFind(GuardCase):
                     "find .say-once -exec grep -l foo {} +",
                     "find .say-once -exec grep -e '-delete' {} +",
                     "find .say-once -type f",
-                    "find . -name '*.py' -delete",
                     "find . -name '*.pyc' -exec rm {} +",
                     "find src -type f -exec sed -i 's/a/b/' {} +",
                     "find . -name '*.json' -exec jq . {} \\;",
@@ -126,9 +127,16 @@ class Item2StoreThroughFind(GuardCase):
                     "cat $(echo notes.txt)",
                     "find . -name '*.{pyc,pyo}' -delete",
                     "/usr/bin/find .say-once -exec /usr/bin/cat {} \\;",
-                    "find .say-once* -exec cat {} \\;",
-                    "ls .say-*", "cat .say-once/rules/*.json", "ls .say-once*",
                     "find . -name '*.py' -delete",
+                    "ls .say-*", "cat .say-once/rules/*.json",
+                    # Everyday cleanups that skip hidden folders.
+                    "find . -not -path '*/.*' -name '*.tmp' -delete",
+                    "find . -path '*/.*' -prune -o -name '*.log' -delete",
+                    "find . -name '.*' -prune -o -type f -name '*.pyc' -exec rm {} +",
+                    "find . -not -path './.*' -type f -name '*.bak' -delete",
+                    "find . -type f -not -name '.*' -delete",
+                    "find . -name '.[!.]*' -prune -o -name '*.o' -delete",
+                    "export PATH=$PATH:/opt/bin; find . -name '*.pyc' -delete",
                     "find .say-once -print", "find .say-once -ls", "find .say-once -type f",
                     "find .say-once -name 'r*.json' -print",
                     "find .say-once -newer x -ls",
