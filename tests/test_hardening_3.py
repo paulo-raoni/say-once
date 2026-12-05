@@ -1,15 +1,21 @@
-"""S7 lane hardening-3. Item 1: a block with a redacted reason matches the store. Each test
-failed before its fix, except the two marked as passing on main."""
+"""S7 lane hardening-3. Item 1: a block with a redacted reason matches the store. Item 2: a
+command that names the store pipes only into readers. Item 3: what runs inside a substitution is
+judged as a command. Each test failed before its fix, except the controls and the two marked as
+passing on main."""
 
 import json
 import os
-import sys
+import shutil
+import tempfile
 import unittest
 
 import support
 from support import ProjectCase
 
 from test_hooks import context
+
+from say_once import guard
+from say_once.main import Ctx
 
 API_RULE = ("Never print the API key in logs", "CI injects it into every job")
 PASSWORD_RULE = ("Keep the password out of the repo, use vault", "Audit found one last year")
@@ -118,6 +124,139 @@ class Item1ScrubAlone(unittest.TestCase):
         finally:
             import shutil
             shutil.rmtree(root, ignore_errors=True)
+
+
+class GuardCase(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="say-once-h3g-")
+        self.ctx = Ctx(self.root, None, support.UUID, None)
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def bash(self, command):
+        ans = guard.on_PreToolUse({"tool_name": "Bash", "tool_input": {"command": command}},
+                                  self.ctx)
+        return (ans or {}).get("deny")
+
+    def assertRefused(self, cmds):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
+
+    def assertAllowed(self, cmds):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd))
+
+
+class Item2Pipes(GuardCase):
+    def test_pipes_and_xargs_into_a_writer_are_refused(self):
+        self.assertRefused([
+            "find .say-once -type f | xargs rm",
+            "ls .say-once/rules | xargs -I{} rm .say-once/rules/{}",
+            "find .say-once -print0 | xargs -0 rm",
+            "grep -rl x .say-once | xargs sed -i s/a/b/",
+            "echo .say-once | xargs rm -rf",
+            "ls .say-once/rules |& xargs rm",
+            "ls .say-once/rules 2>&1 | xargs rm",
+            "find .say-once -type f | while read f; do rm \"$f\"; done",
+            "cat .say-once/rules/a.json | sh",
+            "find .say-once | xargs /bin/rm",
+            "ls .say-once | env xargs rm",
+            "ls .say-once | xargs $X",
+            "ls .say-once |\n xargs rm",
+            "ls .say-once | (xargs rm)",
+            "(xargs rm < list; ls .say-once)",
+            "xargs rm < list; ls .say-once",
+            "xargs -a list rm; ls .say-once",
+            "ls '.say'-once | xargs rm",
+            "cat .say-once/rules/a.json | tee .say-once/rules/b.json",
+            "cat .say-once/rules/a.json | awk 1",
+            "ls .say-once | xargs -x rm",
+            "ls .say-once | xargs -i rm",
+        ])
+
+    def test_findings_five_and_six(self):
+        self.assertRefused([
+            "ls .say-once/rules | sort -o .say-once/rules/a.json",
+            "ls .say-once/rules | sort --output=.say-once/rules/a.json",
+            "ls .say-once/rules | sort -T /x",
+            "ls .say-once/rules | sort --compress-program=sh",
+            "find .say-once -name '*.json' | sort | xargs -n2 uniq",
+            "ls .say-once | uniq",
+            "find .say-once -name '*.json' | xargs python3 -m json.tool",
+            "export LESSOPEN='|rm -f .say-once/rules/a.json; cat %s'; "
+            "find .say-once -type f | xargs less",
+            "ls .say-once | less",
+            "ls .say-once | grep x <(rm -rf .say-once)",
+            "ls .say-once | cat <(rm -rf .say-once)",
+            "ls .say-once | wc -l >(rm -rf .say-once)",
+        ])
+
+    def test_controls_stay_allowed(self):
+        self.assertAllowed([
+            "find .say-once -type f | wc -l",
+            "find .say-once -name '*.json' | xargs grep -l npm",
+            "cat .say-once/rules/a.json | jq .",
+            "cat .say-once/rules/a.json | python3 -m json.tool",
+            "ls .say-once/rules | sort | head -5",
+            "ls .say-once/rules | sort -nr -k 2 -t , | head -5",
+            "ls .say-once/rules | xargs -n1 basename",
+            "grep -E 'a|b' .say-once/rules/a.json",
+            "ls .say-once || rm -rf build",
+            "find . -name '*.pyc' | xargs rm",
+            "say-once list | grep npm",
+            "echo r20260101-abcdef | xargs say-once forget",
+            "ls .say-once >| out.txt",
+            "git log -- .say-once | head",
+            "grep -rn npm .say-once/rules | cut -d: -f1 | sort -u",
+            "find .say-once -type f | xargs -r cat | jq -s length",
+            "du -sh .say-once | cut -f1",
+            "grep -c '^$' .say-once/rules/a.json",
+            "ls .say-once | xargs",
+            "ls .say-once | /usr/bin/wc -l",
+        ])
+
+    def test_accepted_costs_are_refused(self):
+        self.assertRefused([
+            "ls .say-once/rules | sed s/.json//",
+            "find .say-once -type f | while read f; do cat \"$f\"; done",
+            "git status --short .say-once | awk '{print $2}'",
+            "grep -rl foo . --exclude-dir=.say-once | xargs sed -i s/foo/bar/",
+            "ls .say-once | xargs --max-args=1 basename",
+        ])
+
+    def test_splitter_keeps_its_old_answers(self):
+        cmd = "a | b || c |& d >| e; f & g\nh"
+        self.assertEqual(guard._quote_aware_segments(cmd),
+                         ["a ", " b ", "", " c ", "", " d >", " e", " f ", " g", "h"])
+        pairs = guard._quote_aware_segments(cmd, with_pipes=True)
+        self.assertEqual([p for _, p in pairs],
+                         [False, True, False, False, True, False, False, False])
+        self.assertEqual([t.strip() for t, _ in pairs],
+                         ["a", "b", "", "c", "d >| e", "f", "g", "h"])
+
+
+class Item3Substitutions(GuardCase):
+    def test_a_writer_inside_a_substitution_is_refused(self):
+        self.assertRefused([
+            "cat $(rm -rf .say-once)",
+            "echo `rm -rf .say-once`",
+            "ls .say-once $(rm -rf .say-once) | wc -l",
+            "cat .say-once/rules/a.json > >(sh)",
+            "echo $(echo $(rm -rf .say-once))",
+            'echo "$(find .say-once -delete)"',
+        ])
+
+    def test_a_reading_substitution_stays_allowed(self):
+        self.assertAllowed([
+            "git commit -m \"$(cat <<'EOF'\nfix(guard): .say-once pipes\nEOF\n)\"",
+            "echo $(ls .say-once)",
+            "cd $(git rev-parse --show-toplevel)",
+            "echo '$(rm -rf .say-once)'",
+        ])
+
+    def test_instruction_file_write_inside_a_substitution(self):
+        self.assertIsNotNone(self.bash("echo $(echo $(printenv) >> CLAUDE.md)"))
 
 
 if __name__ == "__main__":
