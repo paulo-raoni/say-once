@@ -1,4 +1,4 @@
-"""Job 1: remember what was agreed, and why.
+"""Remember what was agreed, and why.
 
 CLI (from Claude's Bash): add, why, list, forget, block.
 Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
@@ -10,10 +10,9 @@ import hashlib
 import os
 import re
 import shlex
-import subprocess
 import sys
 
-from say_once import secrets, state
+from say_once import gitrun, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -81,7 +80,7 @@ PROTOCOL = (
     "decision, preference, constraint or correction, save it with `say-once add --text ... "
     "--why ... --quote ... --by person` (see the say-once skill); if the rule is about specific folders, "
     "commands or words, pass `--path`, `--command` or `--keyword`. " + NO_REASON
-    + " Never save a credential: save where it lives instead. Change rules only with say-once.")
+    + " Never save a credential; save where it lives instead. Change rules only with say-once.")
 
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")
@@ -90,7 +89,7 @@ STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: sav
               "`say-once add` (leave --why out if no reason was given), then ask why; or say in "
               "one line why it is not a rule.")
 
-SAVE_WORDS = ("add", "learn", "strike", "forget", "why")
+SAVE_WORDS = ("add", "strike", "forget", "why")
 
 # What "already shown or refused this session" means is lost with the context on compaction.
 COMPACT_RESETS = ("shown", "refused", "fails_refused")
@@ -102,15 +101,15 @@ def _store(ctx):
     return store_mod.Store(ctx.root, now=ctx.now)
 
 
+GIT_TIMEOUT = 5  # seconds for one git call here (the branch tip, the person's name)
+
+
 def _git(root, *args):
-    try:
-        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
+    """The stripped output of a git call, or None when it fails."""
+    result = gitrun.run(root, args, GIT_TIMEOUT)
+    if result is None or result[0] != 0:
         return None
-    if out.returncode != 0:
-        return None
-    return out.stdout.decode("utf-8", "replace").strip()
+    return result[1].strip()
 
 
 def _who(rule):
@@ -122,6 +121,15 @@ def _who(rule):
 def _describe(rule):
     return "%s [%s] %s (why: %s; %s, %s)" % (
         rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
+
+
+def _scrubbed_rule(rule, env):
+    """A copy of `rule` whose printed fields (text, why, who said it) are scrubbed one by one with
+    every .env value. A line made of them is then composed without scrubbing it as prose."""
+    clean = dict(rule)
+    for key in ("text", "why", "said_by_name"):
+        clean[key] = _scrub(rule[key], env)
+    return clean
 
 
 def _scrub(text, env):
@@ -159,11 +167,17 @@ def _block_report(store, root, rules=None, env=None):
     return _scrub("\n".join(lines), env)
 
 
-def _say(text):
-    sys.stdout.write(text.rstrip("\n") + "\n")
+def say(ctx, text, fields_scrubbed=False):
+    """Print one command-line answer, scrubbed with the project's .env values. Every command
+    that prints goes through here, so no printed line can carry a secret. `fields_scrubbed` says
+    the rule fields in `text` were scrubbed one by one (see _scrubbed_rule): the line is then not
+    read as prose, or "(why: ..." would be taken for part of a secret phrase in the text."""
+    clean, _ = secrets.scrub(text, secrets.output_env_values(ctx.root),
+                             use_prose=not fields_scrubbed)
+    sys.stdout.write(clean.rstrip("\n") + "\n")
 
 
-def _fail(message):
+def fail(message):
     sys.stderr.write("say-once: %s\n" % message)
     return 1
 
@@ -194,7 +208,7 @@ def cmd_add(argv, ctx):
 
     for rid in a.supersedes:
         if not store_mod.ID_RE.match(rid):
-            return _fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
+            return fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
 
     until_value = None
     if a.until_date is not None:
@@ -203,7 +217,7 @@ def cmd_add(argv, ctx):
                 raise ValueError
             datetime.date.fromisoformat(a.until_date)
         except ValueError:
-            return _fail("--until-date takes an absolute date, YYYY-MM-DD: run `date` and pass "
+            return fail("--until-date takes an absolute date, YYYY-MM-DD: run `date` and pass "
                          "a date")
         until_value = {"date": a.until_date}
     elif a.until_path_exists is not None:
@@ -223,7 +237,7 @@ def cmd_add(argv, ctx):
     store = _store(ctx)
     for rid in a.supersedes:
         if store.get(rid) is None:
-            return _fail("--supersedes names no rule in this project")
+            return fail("--supersedes names no rule in this project")
 
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
@@ -236,7 +250,7 @@ def cmd_add(argv, ctx):
     try:
         rule = store.add(fields)
     except store_mod.RuleError as e:
-        return _fail(str(e))
+        return fail(str(e))
     for rid in a.supersedes:
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
@@ -250,23 +264,23 @@ def cmd_add(argv, ctx):
         except store_mod.RuleError:
             pass
 
-    _say("saved %s" % rule["id"])
+    say(ctx, "saved %s" % rule["id"])
     if store.last_hits:
-        _say("secrets removed before saving (%s): stored as [secret]."
+        say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     overlaps = store.overlapping(rule)
     env = secrets.load_env_values(ctx.root)
     if overlaps:
-        _say("Active rules with an overlapping scope. If the new rule replaces one, run "
+        say(ctx, "Active rules with an overlapping scope. If the new rule replaces one, run "
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
              "`say-once forget <id>`:")
         for other in overlaps:
-            _say("  " + _scrub(_describe(other), env))
+            say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
-        _say("This rule is global, so it belongs in CLAUDE.md.")
-        _say(_block_report(store, ctx.root, env=env))
+        say(ctx, "This rule is global, so it belongs in CLAUDE.md.")
+        say(ctx, _block_report(store, ctx.root, env=env))
     else:
-        _say("This rule is scoped; it is not written into CLAUDE.md.")
+        say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
     return 0
 
 
@@ -277,23 +291,23 @@ def cmd_why(argv, ctx):
     p.add_argument("reason", help="the reason the person gave")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
     if not a.reason.strip():
-        return _fail("why takes the reason as its second word")
+        return fail("why takes the reason as its second word")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
-        return _fail("no active rule with that id in this project")
+        return fail("no active rule with that id in this project")
     try:
         rule = store.update(a.id, {"why": a.reason})
     except store_mod.RuleError as e:
-        return _fail(str(e))
-    _say("updated %s: the reason is saved" % a.id)
+        return fail(str(e))
+    say(ctx, "updated %s: the reason is saved" % a.id)
     if store.last_hits:
-        _say("secrets removed before saving (%s): stored as [secret]."
+        say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     if store_mod.is_global(rule):
-        _say(_block_report(store, ctx.root))
+        say(ctx, _block_report(store, ctx.root))
     return 0
 
 
@@ -304,19 +318,19 @@ def cmd_list(argv, ctx):
     store = _store(ctx)
     rules = store.list(None if a.all else "active")
     if not rules:
-        _say("No rules yet." if a.all else "No active rules.")
+        say(ctx, "No rules yet." if a.all else "No active rules.")
         return 0
     env = secrets.load_env_values(ctx.root)
     for rule in rules:
-        _say(_scrub(_describe(rule), env))
+        say(ctx, _describe(_scrubbed_rule(rule, env)), fields_scrubbed=True)
         scope = rule["scope"]
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
         if bits:
-            _say(_scrub("    scope " + "; ".join(bits), env))
+            say(ctx, _scrub("    scope " + "; ".join(bits), env))
     _, left_out = store_mod.block_rules(rules)
     if left_out:
-        _say("Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
+        say(ctx, "Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))
     return 0
 
 
@@ -326,20 +340,20 @@ def cmd_forget(argv, ctx):
     p.add_argument("--why", default="", help="why it no longer holds")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None:
-        return _fail("no rule with that id in this project")
+        return fail("no rule with that id in this project")
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
         store.update(a.id, {"status": "retired",
                             "status_reason": a.why or "retired by the person"})
     except store_mod.RuleError as e:
-        return _fail(str(e))
-    _say("retired %s" % a.id)
+        return fail(str(e))
+    say(ctx, "retired %s" % a.id)
     if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        _say(_block_report(store, ctx.root))
+        say(ctx, _block_report(store, ctx.root))
     return 0
 
 
@@ -348,7 +362,7 @@ def cmd_block(argv, ctx):
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
     store = _store(ctx)
-    _say(_block_report(store, ctx.root))
+    say(ctx, _block_report(store, ctx.root))
     return 0
 
 
@@ -372,8 +386,10 @@ def on_SessionStart(payload, ctx):
         if unknown:
             parts.append("say-once removed %d unknown field(s) from its rule files." % unknown)
         if skipped:
-            parts.append("say-once skipped rule files it could not read: %s."
-                         % ", ".join(skipped))
+            # File names are not rule fields: scrub them here with every .env value and the
+            # prose rule, because the answer is marked as "fields scrubbed" below.
+            names = _scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
+            parts.append("say-once skipped rule files it could not read: %s." % names)
     parts.append(PROTOCOL)
 
     rules = store.list()
@@ -381,7 +397,9 @@ def on_SessionStart(payload, ctx):
     recall = [r for r in shown + left_out if not store_mod.in_block_on_disk(ctx.root, r)]
     if recall:
         lines = ["Agreed rules for this project (say-once; not in CLAUDE.md):"]
+        env = secrets.load_env_values(ctx.root)
         for r in sorted(recall, key=lambda r: (r["said_at"], r["id"])):
+            r = _scrubbed_rule(r, env)
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
                          % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
@@ -390,7 +408,7 @@ def on_SessionStart(payload, ctx):
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
             parts.append(BLOCK_DIFFERS)
-    return {"context": "\n\n".join(parts)}
+    return {"context": "\n\n".join(parts), "fields_scrubbed": True}
 
 
 def on_UserPromptSubmit(payload, ctx):
@@ -406,11 +424,16 @@ def on_UserPromptSubmit(payload, ctx):
 
 
 def _split_segments(command):
+    """Shell splitter 3 of 5: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
+
+    A lone `&` does not cut and a quoted separator does. That is enough for finding a
+    `say-once` call (here and in enforce.cli_calls), where the words are read afterwards with
+    shlex; it must not be used to decide what a command writes."""
     return [s for s in re.split(r"&&|\|\||[;|\n]", command) if s.strip()]
 
 
 def is_save_command(command):
-    """True when any segment of a Bash command runs `say-once <add|learn|strike|forget>`."""
+    """True when any segment of a Bash command runs `say-once <add|why|strike|forget>`."""
     if not isinstance(command, str):
         return False
     for segment in _split_segments(command):

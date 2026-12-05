@@ -1,4 +1,4 @@
-"""Job 6: a rule that keeps being broken becomes a block, and only the person lifts it.
+"""A rule that keeps being broken becomes a block, and only the person lifts it.
 
 CLI (from Claude's Bash): strike, unblock.
 Hooks:
@@ -19,10 +19,8 @@ counts nothing.
 import os
 import re
 import shlex
-import subprocess
-import sys
 
-from say_once import remember, scope, secrets, state
+from say_once import gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -39,6 +37,9 @@ _ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
 _CLI_NAMES = ("say-once", "say_once_run.py")
 _SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
+# What a person says when a rule keeps being broken: "you did it again", "I told you",
+# "how many times", "every time". A prompt that matches gets a line telling Claude to strike
+# the rule it seems to be about.
 _CUES = re.compile(
     r"\b(?:did|doing|done) (?:it|that|this) again\b|\byou\b(?:\W+\w+){0,6}?\W+again\b"
     r"|\bi told you\b|\bi already (?:said|told)\b|\bhow many times\b|\bnot again\b"
@@ -265,7 +266,11 @@ def derive_check(rule):
 # ---------------------------------------------------------------- what breaks a rule
 
 def _segments(command, root, cwd):
-    """[(words, redirect targets, cwd)] per Bash segment, following `cd`."""
+    """[(words, redirect targets, cwd)] per Bash segment, following `cd`.
+
+    Segments come from scope.split_segments (splitter 4 of 5), so enforce and scope agree on
+    what a command writes. cli_calls below uses remember's splitter (3 of 5) instead, because
+    it only looks for the `say-once` word."""
     out = []
     for tokens in scope.split_segments(command):
         words, targets = scope._split_redirects(scope.strip_assignments(tokens))
@@ -307,13 +312,13 @@ def _written_paths(words, targets):
     return paths
 
 
+GIT_TIMEOUT = 3  # seconds for one git call here (is a file untracked?)
+
+
 def _git_out(root, *args):
-    try:
-        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=3, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+    """The output of a git call, or None when it fails."""
+    result = gitrun.run(root, args, GIT_TIMEOUT)
+    return result[1] if result is not None and result[0] == 0 else None
 
 
 def _untracked(root, rel):
@@ -534,15 +539,6 @@ def on_PostToolUseFailure(payload, ctx):
 
 # ---------------------------------------------------------------- CLI
 
-def _say(text):
-    sys.stdout.write(text.rstrip("\n") + "\n")
-
-
-def _fail(message):
-    sys.stderr.write("say-once: %s\n" % message)
-    return 1
-
-
 def _holds_secret(value, env):
     clean, _ = secrets.scrub(value, env)
     return clean != value
@@ -559,19 +555,19 @@ def cmd_strike(argv, ctx):
     p.add_argument("--why", default="", help="what happened")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return remember.fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
-        return _fail("no active rule with that id in this project")
+        return remember.fail("no active rule with that id in this project")
     value = a.command if a.command is not None else a.path
     if value is None or not value.strip():
-        return _fail("this rule names no command or path to block: pass --command or --path")
+        return remember.fail("this rule names no command or path to block: pass --command or --path")
     env = store.env_values
     if _holds_secret(value, env):
-        return _fail("a check cannot hold a secret")
+        return remember.fail("a check cannot hold a secret")
     if a.why and _holds_secret(a.why, env):
-        return _fail("the why of a strike cannot hold a secret")
+        return remember.fail("the why of a strike cannot hold a secret")
     if a.command is not None:
         check = {"tool": "Bash", "prefix": value.strip()}
     else:
@@ -585,16 +581,16 @@ def cmd_strike(argv, ctx):
     try:
         store.update(a.id, changes)
     except store_mod.RuleError as e:
-        return _fail(str(e))
+        return remember.fail(str(e))
     shown = min(strikes, STRIKES_TO_BLOCK)
-    _say("struck %s: strike %d of %d." % (a.id, shown, STRIKES_TO_BLOCK))
+    remember.say(ctx, "struck %s: strike %d of %d." % (a.id, shown, STRIKES_TO_BLOCK))
     if was_block:
-        _say("Rule %s was already blocked; it stays blocked." % a.id)
+        remember.say(ctx, "Rule %s was already blocked; it stays blocked." % a.id)
     elif strikes >= STRIKES_TO_BLOCK:
-        _say("Rule %s is now a block: a call that breaks it is refused, every time. Only the "
+        remember.say(ctx, "Rule %s is now a block: a call that breaks it is refused, every time. Only the "
              "person can lift it, by typing `/say-once:unblock %s`." % (a.id, a.id))
     else:
-        _say("One more strike and a call that breaks it is refused.")
+        remember.say(ctx, "One more strike and a call that breaks it is refused.")
     return 0
 
 
@@ -606,20 +602,20 @@ def cmd_unblock(argv, ctx):
     p.add_argument("--why", default="", help="the person's reason")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
-        return _fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
+        return remember.fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
-        return _fail("no active rule with that id in this project")
+        return remember.fail("no active rule with that id in this project")
     reason = "unblocked by the person" + (": " + " ".join(a.why.split()) if a.why.strip() else "")
     try:
         store.update(a.id, {"mode": "remind", "strikes": 0, "status_reason": reason})
     except store_mod.RuleError as e:
-        return _fail(str(e))
+        return remember.fail(str(e))
     if rule["mode"] == "block":
-        _say("unblocked %s: it is a reminder again, with 0 strikes." % a.id)
+        remember.say(ctx, "unblocked %s: it is a reminder again, with 0 strikes." % a.id)
     else:
-        _say("%s was not blocked; its strikes are back to 0." % a.id)
+        remember.say(ctx, "%s was not blocked; its strikes are back to 0." % a.id)
     return 0
 
 

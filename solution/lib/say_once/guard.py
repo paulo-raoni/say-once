@@ -7,7 +7,6 @@ from say_once import secrets
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-TEXT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md")
 
 STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), never by editing "
@@ -16,6 +15,11 @@ STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), 
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
+# Shell splitter 1 of 5 (the others: guard._quote_aware_segments, remember._split_segments,
+# scope.split_segments, failures.segments). This one splits on every `&`, `|`, `;` and newline,
+# quotes or not, so a separator inside a quoted argument also splits. That is deliberate: it only
+# feeds the "could this write the store?" search, where a wrong split can only refuse more.
+# It should not be merged with the others: they must not over-split.
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 _STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
@@ -31,6 +35,9 @@ _STORE_ANYWHERE = re.compile(r"\.say-once(?![A-Za-z0-9_-])")
 _PATH_EXPANSION = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
+# A python, node, perl or ruby one-liner (-c or -e), judged for a mention of .say-once. Accepts a
+# path prefix and a backtick before the interpreter, and no shells; _ONE_LINER (below) differs
+# on all three. Matches: "python3 -c", "/usr/bin/python3 -c", "x && node -e".
 _STORE_ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
@@ -44,10 +51,14 @@ _WRITE_INSTRUCTION = re.compile(
 # A secret source in a command that writes an instruction file (a coarse rule, accepted: CLAUDE.md
 # is better edited with the Edit tool, whose new text the scrubber sees).
 # An env file, after quotes and backslashes are removed: .env, .env*, ?env, *env, .e?v, [.]env.
+# It also matches the glob forms that expand to ".env", so a shell cannot hide the name.
 _ENV_REF = re.compile(r"(?:\.|\?|\*|\[\.\])[e?*\[][n?*\]][v?*]|\.e[?*]|\.en[?*]")
 _ENV_READERS = re.compile(r"\bprintenv\b|(?:^|[\s;|&(`])env(?=$|[\s;|&)>`])|os\.environ|"
                           r"process\.env|\bENV\[")
 _SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
+# A script one-liner (-c or -e) that is judged for a mention of CLAUDE.md. Unlike
+# _STORE_ONE_LINER it takes shells (bash -c, sh -c) and no path prefix or backtick: it matches
+# "bash -c" and "python3 -c", but not "/usr/bin/python3 -c".
 _ONE_LINER = re.compile(
     r"(?:^|[\s;|&(])(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
@@ -250,7 +261,10 @@ def _segment_writes_store(segment, whole):
 
 def _quote_aware_segments(command):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
-    quoted argument stays in its command."""
+    quoted argument stays in its command.
+
+    Shell splitter 2 of 5. Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
+    script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens."""
     segments, current, quote, i = [], [], None, 0
     while i < len(command):
         ch = command[i]
@@ -347,7 +361,7 @@ def on_PreToolUse(payload, ctx):
             return None
         if _in_store(path, ctx.root):
             return {"deny": STORE_REFUSAL}
-        if tool in TEXT_TOOLS and _is_instructions(path, ctx.root):
+        if _is_instructions(path, ctx.root):
             kinds = _secret_kinds(_new_texts(tool_input), ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, os.path.basename(path))}

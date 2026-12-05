@@ -12,9 +12,8 @@ import os
 import re
 import shutil
 import stat
-import tempfile
 
-from say_once import secrets
+from say_once import secrets, state
 
 ID_RE = re.compile(r"^r\d{8}-[0-9a-f]{6}$")
 SESSION_RE = re.compile(
@@ -375,17 +374,8 @@ class Store(object):
     def _write(self, rec):
         rec, hits = scrub_record(validate(rec), self.env_values)
         os.makedirs(self.dir, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
-            os.replace(tmp, self._file(rec["id"]))
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        state.atomic_write(self._file(rec["id"]),
+                           json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
         return rec, hits
 
     def add(self, fields):
@@ -476,17 +466,7 @@ class Store(object):
 
     def _write_raw(self, path, text):
         """Atomically replace a file the re-scan skipped with its scrubbed text."""
-        fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(text)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        state.atomic_write(path, text)
 
     @staticmethod
     def _take_system(rec, env_values=(), hits=None):
@@ -653,7 +633,7 @@ class Store(object):
 # ---------------------------------------------------------------- the watcher
 
 # The plugin writes exactly two kinds of file under .say-once/: rules/<id>.json and the
-# temporary file a write is replaced from (tempfile.mkstemp, prefix ".tmp-", suffix ".json").
+# temporary file a write is replaced from (state.atomic_write, prefix ".tmp-", suffix ".json").
 TMP_RE = re.compile(r"^\.tmp-.*\.json$")
 TMP_GRACE = 60            # seconds: a younger temp file may belong to a parallel `add`
 WATCH_MAX_ENTRIES = 500   # rule files re-scanned per pass
@@ -747,17 +727,7 @@ def _save_fingerprint(data_dir, rules):
         return
     try:
         os.makedirs(data_dir, mode=0o700, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=".tmp-", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"rules": rules}, f, sort_keys=True)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        state.atomic_write(path, json.dumps({"rules": rules}, sort_keys=True))
     except OSError:
         pass
 
@@ -772,7 +742,7 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
     Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay.
     Everything else is deleted without being read: files, folders, and links (the link, never
     its target). If .say-once or rules is itself a link, the link is removed and the walk stops
-    there. Rule files go through the store's re-scan, but only those whose size, mtime or inode
+    there. Rule files go through the store's re-scan, but only those whose size, mtime, ctime or inode
     changed since the last pass, within 500 files and 2 MiB; a clean rule is never rewritten.
     """
     res = Watch()

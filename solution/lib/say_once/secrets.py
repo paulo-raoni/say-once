@@ -10,6 +10,7 @@ import functools
 import math
 import os
 import re
+import sys
 from urllib.parse import quote, quote_plus
 
 SECRET = "[secret]"
@@ -51,6 +52,14 @@ _EXTRA_PREFIXES = {"pass": ("mail",)}
 _NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
+def _name_parts(name):
+    """The parts of a name, split on "_", "-", "." and camelCase: dbPassword_2 -> db Password 2."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    return parts
+
+
 def _secret_part(part):
     part = part.lower()
     if part in _SECRET_WORDS or (part.endswith("s") and part[:-1] in _SECRET_WORDS):
@@ -68,9 +77,7 @@ def _secret_part(part):
 
 def is_secret_name(name):
     """True when a part of `name` is a secret word: api_key, authToken, DB_PASSWORD."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     if any(_secret_part(p) for p in parts):
         return True
     return bool(parts) and _suffix_secret(parts[-1])
@@ -84,17 +91,13 @@ def _suffix_secret(part):
 
 def _suffix_only_name(name):
     """True when `name` is secret only through a suffix word (PW, PIN, PAT, SEED...), not through
-    a word the owner's earlier rule already covered."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    a secret word of the main list."""
+    parts = _name_parts(name)
     return not any(_secret_part(p) for p in parts)
 
 
 def _last_word(name):
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     word = parts[-1].lower() if parts else ""
     for w in _WEAK_WORDS:
         if word.rstrip("s") == w or word.endswith(w):
@@ -104,19 +107,19 @@ def _last_word(name):
 
 def _only_weak_name(name):
     """True when `name` is secret only through a weak word (seed, signature, pin, passcode)."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     if any(_secret_part(p) for p in parts):
         return False
-    return bool(parts) and parts[-1].lower().rstrip("s") in _WEAK_WORDS or (
-        bool(parts) and parts[-1].lower().endswith(("signature", "passcode")))
+    if not parts:
+        return False
+    last = parts[-1].lower()
+    return last.rstrip("s") in _WEAK_WORDS or last.endswith(("signature", "passcode"))
 
 
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
 # number (ports included), or a short word of letters only.
 _HARMLESS_VALUE = re.compile(r"^(?:true|false|[+-]?\d+(?:\.\d+)?|[A-Za-z]{1,16})$", re.I)
-# Harmless under any key, secret-looking or not (owner's decision): flags and 1-3 digit numbers.
+# Harmless under any key, secret-looking or not (a deliberate choice): flags and 1-3 digit numbers.
 _ALWAYS_HARMLESS = re.compile(r"^(?:true|false|\d{1,3})$", re.I)
 _URL_WITH_USER = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+@")
 # Values shorter than this are matched as whole tokens, not inside longer words or numbers.
@@ -144,10 +147,15 @@ _STATE_WORDS = {
     "not", "never", "required", "needed", "missing", "empty", "same", "optional", "unset",
     "blank", "always", "rotated", "available", "valid", "invalid", "expired",
 }
+# Groups: `long` or `short` is the keyword; `between` is the words after a long keyword; `sep` is
+# ":" or "=" or "is"/"was"; `connect` is the connecting words; `value` is what is redacted.
+# Example: in "the password for staging is Xk3", `long` is "password", `between` is " for
+# staging", `sep` is " is " and `value` is "Xk3".
 _PROSE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("
-    + _PROSE_SHORT + r")())(\s*[:=]\s*|\s+(?:is|was)\s+)((?:" + _CONNECTORS + r"\s+)*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
+    r"(?i)(?<![A-Za-z0-9_\[])(?:(?P<long>" + _PROSE_LONG + r")s?\b(?P<between>[^.!?\n:=\"']{0,40}?)"
+    r"|(?P<short>" + _PROSE_SHORT + r")(?P<none>))(?P<sep>\s*[:=]\s*|\s+(?:is|was)\s+)"
+    r"(?P<connect>(?:" + _CONNECTORS + r"\s+)*)"
+    r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -165,11 +173,12 @@ _PLAIN_WORD = re.compile(r"^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+|\d+)$")
 _TOKEN = re.compile(r"\S{12,}")
 _WRAP_OPEN = "`*\"'([<{"
 _WRAP_CLOSE = "`*\"')]>}.,;:!?"
-# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [ (the critique's
-# rule): = @ < > , { and % alone never make a token a password.
+# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [. The characters
+# = @ < > , { and % alone never make a token a password.
 _PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
 _NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
 _FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
+# A version or a version range, never a secret: "1.2.3", "^4.0.1-beta", ">=2,<3", "pkg@1.4.0".
 _VERSION = re.compile(
     r"^(?:[A-Za-z0-9_@./-]*@)?[\^~<>=v]*\d+(?:\.[0-9A-Za-z*]+)*(?:[-+][0-9A-Za-z.-]+)?"
     r"(?:,[\^~<>=]*\d[0-9A-Za-z.*-]*)*%?$")
@@ -243,7 +252,8 @@ def _is_password_token(core):
     assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
     if assignment:
         core = assignment.group(1)
-    if _plain_value(core) or _VERSION.match(core.split("@")[-1]) and "@" in core:
+    after_at = core.split("@")[-1]
+    if _plain_value(core) or ("@" in core and _VERSION.match(after_at)):
         return False
     if len(core) < _TOKEN_MIN_LEN or SECRET in core:
         return False
@@ -253,7 +263,7 @@ def _is_password_token(core):
         return False
     if re.match(r"^[-|:=#>~_*+.\s]+$", core):
         return False
-    # Plain words joined by punctuation (try-plugin's, add|learn|strike, ValueError(f): prose or
+    # Plain words joined by punctuation (try-plugin's, add|why|strike, ValueError(f): prose or
     # code. A random password has runs that are no plain word.
     runs = [r for r in re.split(r"[^A-Za-z0-9]+", core) if r]
     if all(r.isalpha() for r in runs) and not any(c.isdigit() for c in core):
@@ -302,7 +312,97 @@ def _parse_env_value(raw):
     return raw.strip()
 
 
+# Values already read this run, by project root. A hook or a command runs once and exits, so the
+# project's .env files are read once, not once per module. main.dispatch and main.run_cli call
+# clear_env_cache() first, because a long-lived caller (the tests) edits .env between runs.
+_ENV_CACHE = {}
+
+
+_OWN_TEXT = {"count": -1, "text": ""}
+_OWN_WORD_MAX = 24  # a longer .env value is never one of the plugin's words
+
+
+# A string that reads as a regular expression, not as a sentence: a backslash, "(?", "[^", a
+# character range such as "[A-z]", a leading "^" or a trailing "$".
+_REGEX_LIKE = re.compile(r"\\|\(\?|\[\^|\[[A-Za-z0-9]-|^\^|\$$")
+
+
+def _code_strings(code, doc, out, depth=0):
+    """Add the string constants of a code object, and of the functions inside it."""
+    for const in code.co_consts:
+        if isinstance(const, str):
+            if const != doc and not _REGEX_LIKE.search(const):
+                out.append(const)
+        elif hasattr(const, "co_consts") and depth < 4:
+            _code_strings(const, None, out, depth + 1)
+
+
+def _module_strings(mod):
+    """What a module can print: its string constants and the templates inside its functions and
+    classes. Left out: docstrings, regex sources (a string that a compiled pattern of the module
+    holds, or that reads like a regular expression), and the tuples and dicts of words the code
+    checks against."""
+    values = [v for k, v in list(vars(mod).items()) if k not in ("_ENV_CACHE", "_OWN_TEXT")]
+    patterns = [v for v in values if isinstance(v, re.Pattern)]
+    sources = [p.pattern for p in patterns if isinstance(p.pattern, str)]
+    out, seen = [], set()
+
+    def add_function(fn):
+        code = getattr(fn, "__code__", None)
+        if code is not None and id(code) not in seen:
+            seen.add(id(code))
+            _code_strings(code, fn.__doc__, out)
+
+    for value in values:
+        if isinstance(value, str):
+            if (value != mod.__doc__ and not _REGEX_LIKE.search(value)
+                    and not any(value in src for src in sources)):
+                out.append(value)
+        elif isinstance(value, type) and value.__module__ == mod.__name__:
+            for item in vars(value).values():
+                add_function(item)
+        elif getattr(value, "__module__", None) == mod.__name__:
+            add_function(value)
+    return out
+
+
+def own_text():
+    """The plugin's own printable words, lower-cased, as one string, from the loaded say_once
+    modules. Built once per process (again if more modules were loaded since)."""
+    names = sorted(n for n in sys.modules if n.startswith("say_once."))
+    if _OWN_TEXT["count"] != len(names):
+        out = []
+        for name in names:
+            out += _module_strings(sys.modules[name])
+        _OWN_TEXT["text"] = "\n".join(out).lower()
+        _OWN_TEXT["count"] = len(names)
+    return _OWN_TEXT["text"]
+
+
+def output_env_values(root):
+    """The .env values for the pass over what the plugin prints. A value that is one of the
+    plugin's own printable words ("secret", "once", "rule", "pass") is left out: matching it
+    would redact the plugin's fixed sentences and commands. Rule fields are scrubbed with every
+    value where they are printed (see remember) and when they are saved."""
+    values = load_env_values(root)
+    if all(len(v) > _OWN_WORD_MAX for v in values):
+        return values  # no value is short enough to be one of the plugin's words: skip the read
+    text = own_text()
+    return [v for v in values if len(v) > _OWN_WORD_MAX or v.lower() not in text]
+
+
+def clear_env_cache():
+    _ENV_CACHE.clear()
+
+
 def load_env_values(root):
+    """The .env values for `root`, read once per run (see _ENV_CACHE). Returns a fresh list."""
+    if root not in _ENV_CACHE:
+        _ENV_CACHE[root] = tuple(_read_env_values(root))
+    return list(_ENV_CACHE[root])
+
+
+def _read_env_values(root):
     """Values from the project's .env files that must never be stored: in memory only.
 
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
@@ -434,7 +534,7 @@ def _weak_value_ok(word, value):
     return False
 
 
-def _scrub_once(text, env_values, use_entropy, hits):
+def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     text = _scrub_env(text, env_values, hits)
 
     for kind, pattern, repl in _TOKENS:
@@ -457,21 +557,22 @@ def _scrub_once(text, env_values, use_entropy, hits):
     text = _ASSIGN.sub(assign, text)
 
     def prose(m):
-        value = m.group(7)
+        value = m.group("value")
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        after_separator = m.string[m.end(5):]
+        after_separator = m.string[m.end("sep"):]
         if bare.startswith(SECRET) or _LOCATION.match(after_separator):
             return m.group(0)
-        if m.group(5).strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
+        if m.group("sep").strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
             return m.group(0)
-        keyword = (m.group(1) or m.group(3) or "").lower()
+        keyword = (m.group("long") or m.group("short") or "").lower()
         if keyword in ("pin", "passcode") and _weak_value_ok(keyword, bare):
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(0)[:m.start(7) - m.start(0)] + quote + SECRET + quote
-    text = _PROSE.sub(prose, text)
+        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+    if use_prose:
+        text = _PROSE.sub(prose, text)
 
     if use_entropy:
         def ent(m):
@@ -487,15 +588,15 @@ def _scrub_once(text, env_values, use_entropy, hits):
     return text
 
 
-def scrub(text, env_values=(), max_len=None, use_entropy=True):
+def scrub(text, env_values=(), max_len=None, use_entropy=True, use_prose=True):
     """Return (clean_text, hits). Scrub, then truncate, then scrub again."""
     if text is None:
         return text, []
     if not isinstance(text, str):
         text = str(text)
     hits = set()
-    text = _scrub_once(text, env_values, use_entropy, hits)
+    text = _scrub_once(text, env_values, use_entropy, hits, use_prose)
     if max_len is not None and len(text) > max_len:
         text = text[:max_len]
-        text = _scrub_once(text, env_values, use_entropy, hits)
+        text = _scrub_once(text, env_values, use_entropy, hits, use_prose)
     return text, sorted(hits)

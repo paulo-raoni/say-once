@@ -1,4 +1,4 @@
-"""Job 5: keep the instructions clean.
+"""Keep the instructions clean.
 
 CLI: `say-once tidy` (a read-only report for Claude) and `say-once supersede <old> --by <new>`.
 Hooks: PostToolUse after a `say-once add` checks the new rule against the others and against
@@ -196,16 +196,17 @@ def compare_line(rule, text):
 # ---------------------------------------------------------------- findings
 
 class Quoter(object):
-    """Shortens and scrubs a text before it is quoted."""
+    """Scrubs a text, then shortens it, before it is quoted."""
 
     def __init__(self, root):
         self.env = secrets.load_env_values(root)
 
     def __call__(self, text):
         text = " ".join(text.split())
-        if len(text) > QUOTE_LEN:
-            text = text[:QUOTE_LEN - 3].rstrip() + "..."
+        # Scrub the whole line first: a cut taken first could leave the start of a token.
         clean, _ = secrets.scrub(text, self.env)
+        if len(clean) > QUOTE_LEN:
+            clean = clean[:QUOTE_LEN - 3].rstrip() + "..."
         return '"%s"' % clean
 
 
@@ -338,17 +339,13 @@ def new_rule_hits(root, store, rule_id):
 
 # ---------------------------------------------------------------- CLI
 
-def _say(text):
-    remember._say(text)
-
-
 def cmd_tidy(argv, ctx):
     p = Parser(prog="say-once tidy", allow_abbrev=False,
                description="Duplicates, contradictions and repeated CLAUDE.md lines to merge.")
     p.parse_args(argv)
     store = store_mod.Store(ctx.root, now=ctx.now)
     for line in report(ctx.root, store.list()):
-        _say(line)
+        remember.say(ctx, line)
     return 0
 
 
@@ -359,28 +356,28 @@ def cmd_supersede(argv, ctx):
     p.add_argument("--by", required=True, help="id of the rule that replaces it")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.old) or not store_mod.ID_RE.match(a.by):
-        return remember._fail("supersede takes rule ids, r<YYYYMMDD>-<6 hex>")
+        return remember.fail("supersede takes rule ids, r<YYYYMMDD>-<6 hex>")
     if a.old == a.by:
-        return remember._fail("a rule cannot supersede itself")
+        return remember.fail("a rule cannot supersede itself")
     store = store_mod.Store(ctx.root, now=ctx.now)
     old, new = store.get(a.old), store.get(a.by)
     if old is None or new is None:
-        return remember._fail("no rule with that id in this project")
+        return remember.fail("no rule with that id in this project")
     if old["status"] != "active" or new["status"] != "active":
-        return remember._fail("both rules must be active (see `say-once list --all`)")
+        return remember.fail("both rules must be active (see `say-once list --all`)")
     try:
         store.update(a.old, {"status": "superseded", "superseded_by": a.by,
                              "status_reason": "superseded by " + a.by})
         if a.old not in new["supersedes"]:
             store.update(a.by, {"supersedes": new["supersedes"] + [a.old]})
     except store_mod.RuleError as e:
-        return remember._fail(str(e))
-    _say("superseded %s by %s" % (a.old, a.by))
+        return remember.fail(str(e))
+    remember.say(ctx, "superseded %s by %s" % (a.old, a.by))
     if store_mod.is_global(old) or store_mod.is_global(new) \
             or store_mod.in_block_on_disk(ctx.root, old):
-        _say(remember._block_report(store, ctx.root))
+        remember.say(ctx, remember._block_report(store, ctx.root))
     else:
-        _say("Both rules are scoped; CLAUDE.md does not change.")
+        remember.say(ctx, "Both rules are scoped; CLAUDE.md does not change.")
     return 0
 
 

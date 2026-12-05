@@ -20,6 +20,7 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
                  "awk", "nl", "diff", "stat", "file"}
+# The git subcommands that only read. failures uses the same set.
 GIT_READS = {"log", "show", "diff", "status", "grep", "blame"}
 _FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0",
                  "-fprintf", "-fls"}
@@ -29,8 +30,8 @@ _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _WILD = re.compile(r"[*?\[{]")
 
-# `shown` is the only key S2 reads. `refused` is written only as a count of refusals, for the
-# audit and the S4 lane; nothing here decides anything from it.
+# `shown` decides whether a rule is shown again. `refused` is only a count of refusals this
+# session: scope never reads it back; remember clears it when the context is compacted.
 SHOWN = "shown"
 REFUSED = "refused"
 
@@ -202,7 +203,13 @@ def _tokens(line):
 
 
 def split_segments(command):
-    """Token lists, one per segment, split on `&&`, `||`, `;`, `|` and newlines."""
+    """Token lists, one per segment, split on `&&`, `||`, `;`, `|`, `&`, `|&`, `;;` and
+    parentheses, outside quotes. Heredoc bodies and `#` comments are dropped first.
+
+    Shell splitter 4 of 5. It feeds the scope check and enforce's write check, so
+    it follows the shell's own quoting. It differs from failures.segments, which also drops
+    redirects and stops at a heredoc, and the two should not be merged without a test for each
+    of their callers."""
     segments = []
     for line in _lines_without_heredocs(command):
         current = []
@@ -314,7 +321,8 @@ def keyword_in(keyword, text):
 # ---------------------------------------------------------------- rules
 
 def _applies(rule, ctx):
-    """S5's expire.applies, loaded as main._load loads modules; any failure means applies."""
+    """`expire.applies(rule, ctx)`, loaded at call time. Any failure, a missing module included,
+    means the rule applies: a broken expiry check must never hide a rule."""
     try:
         mod = importlib.import_module("say_once.expire")
         fn = getattr(mod, "applies", None)

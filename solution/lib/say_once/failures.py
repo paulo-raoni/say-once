@@ -1,4 +1,4 @@
-"""Job 4: learn from what went wrong.
+"""Learn from what went wrong.
 
 When a Bash command fails in a way that says "this does not work here" (not found, missing
 script, no such target), Claude is asked to save what works with `say-once add --fails`. In a
@@ -15,8 +15,7 @@ import os
 import re
 import shlex
 
-from say_once import secrets
-from say_once import state, usage
+from say_once import scope, secrets, state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -47,11 +46,12 @@ _ENV_FLAGS_WITH_VALUE = ("-u", "--unset", "-C", "--chdir", "-S", "--split-string
 _WRAPPER_FLAGS_WITH_VALUE = ("-s", "--signal", "-k", "--kill-after", "-n", "--adjustment")
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 
-# Read-only commands (S2's list) and probes: a failure here is an answer, not a broken workflow.
+# Read-only commands and probes: a failure here is an answer, not a broken workflow. This list
+# is wider than scope.READ_COMMANDS on purpose: that one means "cannot write", this one means
+# "its failure is an answer".
 _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
               "which", "type", "command", "echo", "printf", "true", "false")
-_READ_ONLY_GIT = ("log", "show", "diff", "status", "grep", "blame")
 # A version or help probe asks what a tool is, so its failure says nothing about the project.
 _PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
@@ -110,6 +110,11 @@ def segments(command):
 
     Separators are `;`, `&`, `|` and newlines outside quotes. Redirections and what follows them
     are dropped from a segment. Nothing after a heredoc marker is looked at.
+
+    Shell splitter 5 of 5. It reads a failed command to learn what ran, so it gives up (None) on
+    a command it cannot split, where scope.split_segments falls back to splitting on whitespace.
+    Parentheses do not separate here. It should stay apart from scope's splitter: the two answer
+    different questions (what ran, and what could write).
     """
     if not isinstance(command, str):
         return None
@@ -345,7 +350,7 @@ def is_read_only(words):
     first = os.path.basename(words[0])
     if first in _READ_ONLY or any(w in _PROBE_FLAGS for w in words[1:]):
         return True
-    return first == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT
+    return first == "git" and len(words) > 1 and words[1] in scope.GIT_READS
 
 
 def looks_unusable(error):
@@ -524,7 +529,8 @@ def _lessons(ctx):
 
 
 def _applies(rule, ctx):
-    """S4's `expire.applies` when that module exists; True otherwise."""
+    """`expire.applies(rule, ctx)`, or True when the expire module is missing. Only a missing
+    module is tolerated here: any other error propagates, and the dispatcher skips failures."""
     try:
         mod = importlib.import_module("say_once.expire")
     except ModuleNotFoundError as e:

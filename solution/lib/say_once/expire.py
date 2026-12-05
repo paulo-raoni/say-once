@@ -1,7 +1,7 @@
-"""Job 2: know when a rule stops applying.
+"""Know when a rule stops applying.
 
-`applies(rule, ctx)` answers whether a rule's `until` condition still holds; S2 and S3 call it on
-tool calls, so it only reads (git checks cached on `ctx`, no search, no write).
+`applies(rule, ctx)` answers whether a rule's `until` condition still holds; scope and failures
+call it on tool calls, so it only reads (git checks cached on `ctx`, no search, no write).
 
 Hooks:
 - SessionStart: end rules whose condition is met (arming or disarming branch conditions on the
@@ -21,13 +21,15 @@ import datetime
 import hashlib
 import os
 import re
-import subprocess
+import subprocess  # noqa: F401  (tests patch expire.subprocess.run; the calls are in gitrun)
 import time
 
-from say_once import secrets
-from say_once import state
+from say_once import gitrun, secrets, state
 from say_once import store as store_mod
 
+# One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
+# GIT_BUDGET, so in practice a call is cut by the budget left. The history read has its own
+# timeout (HISTORY_TIMEOUT).
 GIT_TIMEOUT = 3.0
 GIT_BUDGET = 2.0
 TEXT_ASK_MAX = 3
@@ -43,7 +45,7 @@ SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "buil
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
-# Revision 3: a branch condition saved as text. Each pattern captures the candidate name; it is
+# A branch condition saved as text. Each pattern captures the candidate name; it is
 # used only when a local branch of that name exists.
 _NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
 TEXT_BRANCH = [
@@ -61,7 +63,7 @@ STOP_WORDS = {"this", "that", "with", "from", "have", "been", "when", "will", "t
               "done", "finished", "shipped", "landed", "over", "longer", "branch", "is",
               "were", "once", "about"}
 
-# CLAUDE.md path heuristic (critique finding 8).
+# File extensions that make a word in CLAUDE.md look like a path.
 EXTENSIONS = (".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".json", ".toml", ".yaml",
               ".yml", ".md", ".sh", ".go", ".rs", ".rb", ".java", ".kt", ".php", ".cs", ".html",
               ".css", ".scss", ".sql", ".ini", ".cfg", ".lock")
@@ -99,16 +101,6 @@ def _cache(ctx, fresh=False):
     return c
 
 
-def _git_env(root):
-    env = dict(os.environ)
-    env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(root))
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-        env.pop(k, None)
-    return env
-
-
 def _git_run(ctx, args, input_text=None):
     """Run git in ctx.root: (returncode, stdout) or None on timeout, missing git or budget out."""
     c = _cache(ctx)
@@ -117,29 +109,15 @@ def _git_run(ctx, args, input_text=None):
         return None
     start = time.monotonic()
     try:
-        out = subprocess.run(
-            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
-            stdin=subprocess.DEVNULL if input_text is None else None,
-            input=None if input_text is None else input_text.encode("utf-8", "surrogateescape"),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=min(GIT_TIMEOUT, remaining), check=False)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+        return gitrun.run(ctx.root, args, min(GIT_TIMEOUT, remaining), input_text,
+                          confined=True)
     finally:
         c.spent += time.monotonic() - start
-    return out.returncode, out.stdout.decode("utf-8", "replace")
 
 
 def _git_alone(ctx, args, timeout):
     """Run git with its own timeout, outside the shared budget: (returncode, stdout) or None."""
-    try:
-        out = subprocess.run(
-            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return out.returncode, out.stdout.decode("utf-8", "replace")
+    return gitrun.run(ctx.root, args, timeout, confined=True)
 
 
 def _git(ctx, *args):
@@ -331,7 +309,7 @@ def _clause(text, pattern):
 
 def _condition_text(rule):
     """The text condition to read: `until.text`, or, with no `until` saved, the words after
-    "until" in the rule's own text (revision 4; read only for a branch phrasing)."""
+    "until" in the rule's own text (read only for a branch phrasing)."""
     until = rule.get("until")
     if until is None:
         return _clause(rule.get("text"), _UNTIL_IN_TEXT)
@@ -567,7 +545,7 @@ def _ask_text(ctx, rules):
         if cond is None or state.has_item(ctx, "asked", rule["id"]):
             continue
         if _text_branch(rule, ctx):
-            continue  # read as a branch condition (revision 3)
+            continue  # read as a branch condition
         if len(lines) >= TEXT_ASK_MAX:
             more += 1
             continue

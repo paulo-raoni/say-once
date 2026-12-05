@@ -15,6 +15,8 @@ import re
 import shlex
 import sys
 
+from say_once import secrets
+
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
           "PostToolUseFailure", "Stop")
@@ -117,18 +119,44 @@ def _cap(text, limit):
     return text[:limit - 20].rstrip() + "\n[say-once: cut]"
 
 
-def build_output(event, answers):
-    """Merge module answers into the event's hook JSON, or return None for no output."""
+def build_output(event, answers, root=None):
+    """Merge module answers into the event's hook JSON, or return None for no output.
+
+    Every answer string is scrubbed here, with the .env values of `root` (when given), before
+    the strings are joined and cut. So every line a hook outputs passes the scrubber, whatever
+    module wrote it.
+    """
+    env_values = []
+    if root:
+        has_text = any(isinstance(a, dict) and any(isinstance(a.get(k), str) and a[k].strip()
+                                                   for k in ("context", "deny", "block"))
+                       for a in answers)
+        if has_text:
+            env_values = secrets.output_env_values(root)
+
+    def text_of(ans, key):
+        value = ans.get(key)
+        if not isinstance(value, str) or not value.strip():
+            return None
+        # An answer with "fields_scrubbed" holds rule fields the module already scrubbed one by
+        # one. Reading the composed line as prose would take "(why: ..." as part of a secret
+        # phrase in the rule's text, so only that rule is skipped; every other check applies.
+        prose = not ans.get("fields_scrubbed")
+        return secrets.scrub(value.strip(), env_values, use_prose=prose)[0]
+
     contexts, denies, blocks = [], [], []
     for ans in answers:
         if not isinstance(ans, dict):
             continue
-        if isinstance(ans.get("context"), str) and ans["context"].strip():
-            contexts.append(ans["context"].strip())
-        if event == "PreToolUse" and isinstance(ans.get("deny"), str) and ans["deny"].strip():
-            denies.append(ans["deny"].strip())
-        if event == "Stop" and isinstance(ans.get("block"), str) and ans["block"].strip():
-            blocks.append(ans["block"].strip())
+        context = text_of(ans, "context")
+        if context:
+            contexts.append(context)
+        deny = text_of(ans, "deny") if event == "PreToolUse" else None
+        if deny:
+            denies.append(deny)
+        block = text_of(ans, "block") if event == "Stop" else None
+        if block:
+            blocks.append(block)
     if event == "Stop":
         if not blocks:
             return None
@@ -159,6 +187,7 @@ def dispatch(event, raw):
     payload = json.loads(raw) if raw.strip() else {}
     if not isinstance(payload, dict):
         return ""
+    secrets.clear_env_cache()
     ctx = build_ctx(True, payload)
     if event == "SessionStart":
         try:
@@ -174,7 +203,7 @@ def dispatch(event, raw):
             answers.append(handler(payload, ctx))
         except Exception as e:
             err(name, e)
-    out = build_output(event, answers)
+    out = build_output(event, answers, ctx.root)
     return json.dumps(out, ensure_ascii=True) if out else ""
 
 
@@ -206,6 +235,7 @@ def run_cli(argv):
     for name, mod in _modules():
         commands = getattr(mod, "COMMANDS", None) or {}
         if sub in commands:
+            secrets.clear_env_cache()
             ctx = build_ctx(False)
             try:
                 return commands[sub](argv[1:], ctx) or 0

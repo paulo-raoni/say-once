@@ -17,7 +17,6 @@ import hmac
 import json
 import os
 import re
-import tempfile
 
 from say_once import guard, secrets, state
 
@@ -234,17 +233,7 @@ def _read_json(path):
 def _write_json(path, data):
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-", suffix=".json")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, sort_keys=True)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    state.atomic_write(path, json.dumps(data, sort_keys=True))
 
 
 def _key(data_dir):
@@ -359,12 +348,12 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
         # A walk of the project does not look above it: what was seen there stays as it was.
         for pk, entry in book.files.items():
             path = entry.get("path", "")
-            if pk not in files and not (path == root or path.startswith(root + os.sep)):
+            if pk not in files and not _inside(path, root):
                 files[pk] = entry
     book.files = files
     for pk, entry in files.items():
         path = entry.get("path", "")
-        inside = path == root or path.startswith(root + os.sep)
+        inside = _inside(path, root)
         for hit in entry.get("hits", []):
             kind = hit[3] if len(hit) > 3 else "secret"
             scan.hits.append(Hit(path, hit[1], hit[2], hit[0], inside, kind))
@@ -381,6 +370,18 @@ def _gather(ctx, mode, payload):
     if mode == "tree-above":
         _above_project(root, found)
     return found
+
+
+def _inside(path, root):
+    """True when `path` is the project root or under it (`root` already resolved)."""
+    return path == root or path.startswith(root + os.sep)
+
+
+def _has_baseline(ctx):
+    """True when SessionStart ran in this session. Without it (the plugin was turned on
+    mid-session) nothing above the project is recorded as known, so the next SessionStart
+    reports it once."""
+    return isinstance(state.get(ctx, "bs_base"), list)
 
 
 # ---------------------------------------------------------------- what is said
@@ -495,6 +496,10 @@ def _after_tool(payload, ctx):
             return None
     book = Book(_data_dir(ctx))
     scan = Scan()
+    has_baseline = _has_baseline(ctx)
+    if mode == "file" and not has_baseline and not _inside(real, os.path.realpath(ctx.root)):
+        book.save()  # the book is still marked as seen: the next SessionStart reports what is above
+        return None
     if mode == "file":
         found = Found()
         found.add(real)
@@ -502,9 +507,9 @@ def _after_tool(payload, ctx):
         _scan(ctx, book, found.paths, True, [MAX_HOOK_BYTES], scan, False)
         scan.hits = [h for h in scan.hits if h.path == real]
     else:
-        found = _gather(ctx, "tree-above", payload)
+        found = _gather(ctx, "tree-above" if has_baseline else "tree", payload)
         _scan(ctx, book, found.paths, book.set_env(found), [MAX_HOOK_BYTES], scan, True,
-              above=True)
+              above=has_baseline)
         scan.capped = scan.capped or found.capped
     book.save()
     return scan
@@ -592,8 +597,11 @@ def on_Stop(payload, ctx):
     scan = Scan()
     found = Found()
     _walk_project(ctx.root, found)
-    _above_project(ctx.root, found)
-    _scan(ctx, book, found.paths, book.set_env(found), [MAX_HOOK_BYTES], scan, True, above=True)
+    has_baseline = _has_baseline(ctx)
+    if has_baseline:
+        _above_project(ctx.root, found)
+    _scan(ctx, book, found.paths, book.set_env(found), [MAX_HOOK_BYTES], scan, True,
+          above=has_baseline)
     book.save()
     blocked = _session_set(ctx, "bs_blocked")
     fresh = [h for h in _new_hits(scan, ctx, book.known()) if h.strong and h.key not in blocked]
