@@ -69,12 +69,15 @@ _SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
 # stdin (`python3 -`, `python3 <<EOF`, `... | python3`), or a bare interpreter. Like
 # _STORE_ONE_LINER it accepts a path prefix and a backtick before the interpreter, and unlike it
 # it also takes shells (bash -c, sh -c). "-" and "<<" must follow the interpreter and its options
-# directly, so `python3 x.py -` is not a stdin script. Matches: "python3 -c", "/usr/bin/python3
+# directly, so `python3 x.py -` is not a stdin script. The options that take a separate value
+# (python's -X and -W) are named, not guessed: a general "option, value" rule would make
+# `python3 -m json.tool -` a stdin script. Matches: "python3 -c", "/usr/bin/python3
 # -c", "x=`node -e", "python3 - <<EOF", "echo ... | python3". Not: "python3 -m json.tool".
 _ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)"
     r"(?:\s+(?:\S+\s+)*?-[A-Za-z]*[ce](?=$|\s|['\"])"
-    r"|(?:\s+-\S+)*\s+(?:-(?=$|\s)|<<)"
+    r"|(?:\s+(?:-[XW]\s+\S+|-\S+))*"
+    r"(?:\s+(?:-(?=$|\s)|/dev/stdin\b|/dev/fd/0\b|/proc/self/fd/0\b)|\s*<<)"
     r"|(?:\s+-\S+)*\s*(?:$|[;|&)\n]))")
 # Ids that the entropy step would take for keys: commit hashes and UUIDs.
 _IDS = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\b")

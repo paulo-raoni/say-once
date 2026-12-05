@@ -76,3 +76,27 @@ class Item2StoreThroughFind(GuardCase):
                     "cat $(echo notes.txt)"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
+
+
+class Item3StdinScripts(GuardCase):
+    WRITE = "open('CLAUDE.md','a').write(open('.env').read())"
+
+    def test_denied(self):
+        for head in ("python3<<EOF", "python3 -X dev - <<EOF", "python3 /dev/stdin <<EOF",
+                     "python3 -W ignore - <<EOF", "node /dev/stdin <<EOF"):
+            cmd = "%s\n%s\nEOF" % (head, self.WRITE)
+            with self.subTest(head=head):
+                self.assertTrue(self.bash(cmd))
+
+    def test_controls_allowed(self):
+        for cmd in ("/usr/bin/python3 -c \"print(1)\"",
+                    "python3 - <<EOF\nprint(len(open('CLAUDE.md').read()))\nEOF",
+                    "python3 -m json.tool < CLAUDE.md",
+                    "cat CLAUDE.md | python3 x.py -",
+                    "pythonista -c \"open('CLAUDE.md').read(); os.environ\"",
+                    "mybash -c \"cat CLAUDE.md; env\"",
+                    "cat CLAUDE.md | python3 -m json.tool -",
+                    "python3 -X dev x.py <<EOF\nCLAUDE.md env\nEOF",
+                    "python3 -W ignore x.py - CLAUDE.md"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd))
