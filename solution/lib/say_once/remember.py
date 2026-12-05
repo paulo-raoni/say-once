@@ -142,7 +142,9 @@ def _block_report(store, root, rules=None, env=None):
     """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
     project's .env values when the caller already loaded them."""
     rules = store.list() if rules is None else rules
-    block = store_mod.render_block(rules)
+    if env is None:
+        env = secrets.load_env_values(root)
+    block = store_mod.printed_block(root, rules, env)
     _, left_out = store_mod.block_rules(rules)
     lines = []
     claude_md = os.path.join(root, "CLAUDE.md")
@@ -162,8 +164,6 @@ def _block_report(store, root, rules=None, env=None):
     if left_out:
         lines.append("Not in CLAUDE.md, injected at start: "
                      + ", ".join(r["id"] for r in left_out))
-    if env is None:
-        env = secrets.load_env_values(root)
     return _scrub("\n".join(lines), env)
 
 

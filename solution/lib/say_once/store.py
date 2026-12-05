@@ -357,17 +357,39 @@ def _norm(block):
     return "\n".join(line.rstrip() for line in block.strip().splitlines())
 
 
+def printed(text, root, env=None):
+    """`text` as the plugin prints it: scrubbed with the project's .env values, then with the
+    values the output pass uses (what `say` applies). Claude applies the printed form, so a line
+    whose reason the scrubber redacted ("(why: [secret] ...") is on disk in this form. `env` is
+    the .env values when the caller already loaded them."""
+    if env is None:
+        env = secrets.load_env_values(root)
+    clean, _ = secrets.scrub(text, env)
+    clean, _ = secrets.scrub(clean, secrets.output_env_values(root))
+    return clean
+
+
+def printed_block(root, rules, env=None):
+    """The block as `say-once block` prints it (see printed)."""
+    return printed(render_block(rules), root, env)
+
+
 def block_matches(root, rules):
     disk = block_on_disk(root)
     shown, _ = block_rules(rules)
     if disk is None:
         return not shown
-    return _norm(disk) == _norm(render_block(rules))
+    have = _norm(disk)
+    return have == _norm(render_block(rules)) or have == _norm(printed_block(root, rules))
 
 
 def in_block_on_disk(root, rule):
     disk = block_on_disk(root)
-    return disk is not None and rule_line(rule) in disk.splitlines()
+    if disk is None:
+        return False
+    lines = disk.splitlines()
+    raw = rule_line(rule)
+    return raw in lines or printed(raw, root) in lines
 
 
 # ---------------------------------------------------------------- the store
