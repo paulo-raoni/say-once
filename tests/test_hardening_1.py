@@ -108,5 +108,43 @@ class H4EnvKeyNames(ProjectCase):
                 self.assertEqual(secrets.scrub(text, ())[0], text)
 
 
+class H5FlagValues(GuardCase):
+    def test_values_are_redacted(self):
+        for text, needle in (("run it with --password Zq7hunterXy", "Zq7hunterXy"),
+                             ("mysql -u root -pZq7hunterXy db", "Zq7hunterXy"),
+                             ("Connect with `mysql -uroot -pZq7hunterXy db` first", "Zq7hunterXy"),
+                             ("then mysqldump -h db -pZq7hunterXy app", "Zq7hunterXy"),
+                             ("--token 'Zq7 hunter Xy'", "hunter"),
+                             ("call it with -token Zq7hunterXy", "Zq7hunterXy")):
+            with self.subTest(text=text):
+                clean, hits = secrets.scrub(text, ())
+                self.assertNotIn(needle, clean)
+                self.assertIn("secret in a flag", hits)
+
+    def test_other_text_is_unchanged(self):
+        for text in ("--password $DB_PASS", "--password <your password>",
+                     "pass the `--token` flag", "mysql -u root -p db", "mysql -h db -P3306 -p",
+                     "--token TOKEN", "--token YOUR_TOKEN", "--password PASSWORD", "--pass 3",
+                     "--token Bearer", "ng build --secret Development",
+                     "openssl enc -pass env:ENC_PASS", "az login --password @secrets.txt",
+                     "tool --password /run/secrets/pw", "tool --password ~/pw.txt",
+                     "tool --password (see the vault)", "tool --token\nZq7hunterXy"):
+            with self.subTest(text=text):
+                hits = secrets.scrub(text, ())[1]
+                self.assertNotIn("secret in a flag", hits)
+
+    def test_plugin_words_survive(self):
+        text = "Never call deploy with --token (why: CI injects it; see the runbook)"
+        self.assertNotIn("secret in a flag", secrets.scrub(text, ())[1])
+        self.assertEqual(secrets.scrub(text, (), use_prose=False)[0], text)
+
+    def test_guard_denies_edit_of_claude_md(self):
+        ans = guard.on_PreToolUse(
+            {"tool_name": "Edit", "tool_input": {
+                "file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": "a",
+                "new_string": "Connect with mysql -uroot -pZq7hunterXy db"}}, self.ctx)
+        self.assertIn("secret in a flag", (ans or {}).get("deny", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

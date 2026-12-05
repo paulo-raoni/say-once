@@ -169,6 +169,21 @@ _PROSE = re.compile(
     r"|(?P<short>" + _PROSE_SHORT + r")(?P<none>))(?P<sep>\s*[:=]\s*|\s+(?:is|was)\s+)"
     r"(?P<connect>(?:" + _CONNECTORS + r"\s+)*)"
     r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
+# A secret given as a command flag: "--password X", "-token X" (a), and mysql's "-pX", the value
+# glued to -p (b). The value is taken from the same line only. Run with the prose pass, since a
+# rule's own words follow the same shapes: "--token (why: CI injects it)".
+_FLAG_VALUE = (r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'`;|&]+)")
+_FLAG_SECRET = re.compile(
+    r"(?<![\w-])-{1,2}(?:password|passwd|pass|pwd|token|secret|api-key|apikey|auth-token|"
+    r"access-token)[ \t]+" + _FLAG_VALUE)
+_MYSQL_P = re.compile(
+    r"(?<![\w/-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)(?=\s)[^;|&\n`]*?(?<=\s)-p"
+    + _FLAG_VALUE)
+# Not a value: a variable, a placeholder, a reference to where the value lives, a path, a plain
+# word ("the --password flag"), an all-caps word (--token TOKEN) or a number of 1-3 digits.
+_FLAG_NOT_VALUE = re.compile(
+    r"^(?:[-$<{%(@/~]|\./|(?:env|file|fd):|stdin$|\[secret\]|[a-z]+$|[A-Z][a-z]+$|[A-Z_]+$|"
+    r"\d{1,3}$)")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -595,6 +610,18 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
     if use_prose:
         text = _PROSE.sub(prose, text)
+
+    if use_prose:
+        def flag(m):
+            value = m.group("value")
+            bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
+            if not bare or _FLAG_NOT_VALUE.match(bare):
+                return m.group(0)
+            hits.add("secret in a flag")
+            quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
+            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+        text = _FLAG_SECRET.sub(flag, text)
+        text = _MYSQL_P.sub(flag, text)
 
     if use_entropy:
         def ent(m):

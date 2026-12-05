@@ -180,7 +180,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **The scrubber** (`secrets.py`) redacts values read from your `.env` files, known token shapes
   (private keys, `sk-`, GitHub, npm, AWS, Slack, `Bearer`, URL credentials) and random-looking
   strings, `NAME=value` with a secret-looking name, values under secret-looking JSON and YAML
-  keys, and prose such as "the password is X". It replaces them with `[secret]`. Rule text is
+  keys, prose such as "the password is X", and the value after `--password`-style flags
+  or glued to `mysql -p`. It replaces them with `[secret]`. Rule text is
   scrubbed before it is stored, and again before most output.
 - **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. For
@@ -197,9 +198,10 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   project it tells Claude not to edit it and to tell you. At Stop it blocks Claude at most once
   per session for each such line, and only for a strong hit (a `.env` value, a known token shape
   or a high-entropy string). It never writes an instruction file itself.
-- **Known limits.** Plain-language phrasings are best effort: `--password X`, `mysql -pX`,
-  `user:X@host` without a scheme, a `Bearer` token under 20 characters, and "api key (X)" are not
-  caught. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
+- **Known limits.** Plain-language phrasings are best effort: `user:X@host` without a scheme, a
+  `Bearer` token under 20 characters, and "api key (X)" are not caught. A value after a
+  `--password`-style flag that is a plain word, a number of 1 to 3 digits or a placeholder is not
+  redacted either. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
   name that does not look secret, a `.env` value that is a plain word of up to 16 letters or a
   number is let through, and `true`, `false` and 1 to 3 digit numbers always are. A plain-word
   password (`sshpass hunter2`) cannot be detected. The guard reads command text; it does not run
