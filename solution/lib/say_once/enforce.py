@@ -38,6 +38,9 @@ _ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
 _CLI_NAMES = ("say-once", "say_once_run.py")
 _SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
+# What a person says when a rule keeps being broken: "you did it again", "I told you",
+# "how many times", "every time". A prompt that matches gets a line telling Claude to strike
+# the rule it seems to be about.
 _CUES = re.compile(
     r"\b(?:did|doing|done) (?:it|that|this) again\b|\byou\b(?:\W+\w+){0,6}?\W+again\b"
     r"|\bi told you\b|\bi already (?:said|told)\b|\bhow many times\b|\bnot again\b"

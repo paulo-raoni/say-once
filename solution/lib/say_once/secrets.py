@@ -146,10 +146,15 @@ _STATE_WORDS = {
     "not", "never", "required", "needed", "missing", "empty", "same", "optional", "unset",
     "blank", "always", "rotated", "available", "valid", "invalid", "expired",
 }
+# Groups: `long` or `short` is the keyword; `between` is the words after a long keyword; `sep` is
+# ":" or "=" or "is"/"was"; `connect` is the connecting words; `value` is what is redacted.
+# Example: in "the password for staging is Xk3", `long` is "password", `between` is " for
+# staging", `sep` is " is " and `value` is "Xk3".
 _PROSE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_\[])(?:(" + _PROSE_LONG + r")s?\b([^.!?\n:=\"']{0,40}?)|("
-    + _PROSE_SHORT + r")())(\s*[:=]\s*|\s+(?:is|was)\s+)((?:" + _CONNECTORS + r"\s+)*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
+    r"(?i)(?<![A-Za-z0-9_\[])(?:(?P<long>" + _PROSE_LONG + r")s?\b(?P<between>[^.!?\n:=\"']{0,40}?)"
+    r"|(?P<short>" + _PROSE_SHORT + r")(?P<none>))(?P<sep>\s*[:=]\s*|\s+(?:is|was)\s+)"
+    r"(?P<connect>(?:" + _CONNECTORS + r"\s+)*)"
+    r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -172,6 +177,7 @@ _WRAP_CLOSE = "`*\"')]>}.,;:!?"
 _PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
 _NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
 _FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
+# A version or a version range, never a secret: "1.2.3", "^4.0.1-beta", ">=2,<3", "pkg@1.4.0".
 _VERSION = re.compile(
     r"^(?:[A-Za-z0-9_@./-]*@)?[\^~<>=v]*\d+(?:\.[0-9A-Za-z*]+)*(?:[-+][0-9A-Za-z.-]+)?"
     r"(?:,[\^~<>=]*\d[0-9A-Za-z.*-]*)*%?$")
@@ -477,20 +483,20 @@ def _scrub_once(text, env_values, use_entropy, hits):
     text = _ASSIGN.sub(assign, text)
 
     def prose(m):
-        value = m.group(7)
+        value = m.group("value")
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        after_separator = m.string[m.end(5):]
+        after_separator = m.string[m.end("sep"):]
         if bare.startswith(SECRET) or _LOCATION.match(after_separator):
             return m.group(0)
-        if m.group(5).strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
+        if m.group("sep").strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
             return m.group(0)
-        keyword = (m.group(1) or m.group(3) or "").lower()
+        keyword = (m.group("long") or m.group("short") or "").lower()
         if keyword in ("pin", "passcode") and _weak_value_ok(keyword, bare):
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(0)[:m.start(7) - m.start(0)] + quote + SECRET + quote
+        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
     text = _PROSE.sub(prose, text)
 
     if use_entropy:

@@ -30,6 +30,9 @@ _STORE_ANYWHERE = re.compile(r"\.say-once(?![A-Za-z0-9_-])")
 _PATH_EXPANSION = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
+# A python, node, perl or ruby one-liner (-c or -e), judged for a mention of .say-once. Accepts a
+# path prefix and a backtick before the interpreter, and no shells; _ONE_LINER (below) differs
+# on all three. Matches: "python3 -c", "/usr/bin/python3 -c", "x && node -e".
 _STORE_ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
@@ -43,10 +46,14 @@ _WRITE_INSTRUCTION = re.compile(
 # A secret source in a command that writes an instruction file (a coarse rule, accepted: CLAUDE.md
 # is better edited with the Edit tool, whose new text the scrubber sees).
 # An env file, after quotes and backslashes are removed: .env, .env*, ?env, *env, .e?v, [.]env.
+# It also matches the glob forms that expand to ".env", so a shell cannot hide the name.
 _ENV_REF = re.compile(r"(?:\.|\?|\*|\[\.\])[e?*\[][n?*\]][v?*]|\.e[?*]|\.en[?*]")
 _ENV_READERS = re.compile(r"\bprintenv\b|(?:^|[\s;|&(`])env(?=$|[\s;|&)>`])|os\.environ|"
                           r"process\.env|\bENV\[")
 _SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
+# A script one-liner (-c or -e) that is judged for a mention of CLAUDE.md. Unlike
+# _STORE_ONE_LINER it takes shells (bash -c, sh -c) and no path prefix or backtick: it matches
+# "bash -c" and "python3 -c", but not "/usr/bin/python3 -c".
 _ONE_LINER = re.compile(
     r"(?:^|[\s;|&(])(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
