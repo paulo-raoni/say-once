@@ -456,3 +456,87 @@ hid the `-`). The brace and limit rules are unchanged.
 - **Accepted cost:** `find . -name $'*.py' -print` (a read, with no write action) is refused too; its control moved
   to the denied list.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 4
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against 9dac511. I ran every
+probe through the real PreToolUse hook binary. I confirmed each `find` the hook allowed in real
+bash, each in a fresh scratch folder holding its own store. The mutation ran on a scratch
+`git archive` of HEAD.
+
+**Verdict: rework.** All 33 repros from earlier rounds are refused. But the guard still treats
+two expansion forms as plain words: brace sequence expressions (`{x..y}`) and shell expansions
+(`$(…)`, backticks, `$VAR`, `${…}`) inside a `find` that names the store literally. Each of the
+forms below hides the action, the hook allows it, and bash deletes the store or writes into it.
+None of them is a glob, a name test, a variable path or a broad `find`: in every one the store's
+name is literal, and only the action is hidden.
+
+### Rework findings (block landing)
+
+1. **Brace sequence expressions.** `_brace_forms` and `_BRACE_GROUP` know only the comma form,
+   so a `{x..y}` group is neither expanded nor counted as unresolved.
+
+   | Allowed by the hook | In bash |
+   |---|---|
+   | `find .say-once -{d..d}elete` | deletes the store |
+   | `find .say-once -de{l..l}ete` | deletes the store |
+   | `find .say-o{n..n}ce -delete` (the name hidden) | deletes the store |
+   | `find .say-once -type f -ex{e..e}c touch {}.w \;` | writes into the store |
+
+   Fix: count any `{…..…}` group as unresolved, the same as a group cut at the limit.
+2. **Shell expansion in an action word.**
+
+   | Allowed by the hook | In bash |
+   |---|---|
+   | `find .say-once $(echo -delete)` | deletes the store |
+   | ``find .say-once `echo -delete` `` | deletes the store |
+   | `find .say-once $(echo -de)lete` | deletes the store |
+   | `find .say-once -de$(echo l)ete` | deletes the store |
+   | `A=-delete; find .say-once $A` | deletes the store |
+   | `find .say-once ${A:--delete}` | deletes the store |
+   | `find .say-once ${A-"-delete"}` | deletes the store |
+   | `find .say-once -de${A}lete`, with `A` unset | deletes the store |
+
+   Fix: in a `find` that names the store, refuse any word holding `$` or a backtick outside
+   single quotes. The words `$(git rev-parse …)`, `$(pwd)` and `$TMPDIR` stay allowed in finds
+   that do not name the store. The cost is a rare read such as `find .say-once -name "$X"`.
+
+### Other findings
+
+3. **The cross-tool class (on plan/hardening.md, does not block).** Still allowed:
+   - `find .say-onc? -delete` and `.say-on[c]e`;
+   - `find . -path '*say-once*' -delete`;
+   - `find "$D" -delete`;
+   - `find . -delete`;
+   - `eval find .say-once -delete` (a disguised command, like `bash -c`, which the README already
+     names).
+4. **Allowed but harmless in bash:**
+   - `find .say-once -{a..z}elete`: find rejects the unknown words;
+   - `find .say-once -delet?`: no file matches, so the word reaches find unchanged;
+   - `find .say-once ~-delete`: not a tilde prefix bash expands.
+5. **The read controls stay allowed:**
+   - store reads: `-exec cat {} \;` and `+`, `grep`, `jq`, `-name '*.{json,md}'`,
+     `-name 'r*.json' -print`, `-newer x -ls`;
+   - ordinary finds: `-delete`, `-exec rm`, `__pycache__`;
+   - paths and patterns from expansions: `$(git rev-parse …)`, `$(pwd)`, `` `pwd` ``, `$TMPDIR`,
+     `"$(date +%Y)*"`, `"$PATTERN"`, `-maxdepth {1..1}`.
+
+   `find . -name $'*.py' -print` is now refused, an accepted cost.
+6. **Mutation.** Prediction, written first: change `_QUOTED_FORM` to match only `$'`. Exactly 3
+   subtests of `test_denied` fail (`$"-delete"`, `.say$"-once"`, `-name $"*.log" -delete`), and
+   nothing else does. Result: exactly those 3 failed. The mutated copy is deleted; the worktree
+   was never changed.
+7. **No regression and no secret path.** The sorted `-v` lists show 628 tests against main's
+   615: 13 added, none removed, all passing. The change touches only how `guard.py` reads `find`,
+   and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 24.95 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of 9dac511:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
