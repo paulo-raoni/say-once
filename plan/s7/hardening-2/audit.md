@@ -568,3 +568,80 @@ like `{a,b}` groups (this is how `.say-o{n..n}ce -delete` is caught).
   `-delete` text rule, so the layers overlap. Reverted; tree matches the diff.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the
   diff.
+
+## Landing review, fix round 5
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against 9050082. I ran every
+probe through the real PreToolUse hook binary and confirmed the residuals in real bash, in fresh
+scratch folders. The mutation ran on a scratch `git archive` of HEAD.
+
+**Verdict: rework.** The allow-list holds for predicates and for word-building tricks: all 58
+repros from rounds 1 to 4 are refused. But a `find` that names the store can still write into
+it through the reader it runs. The reader check matches only the program's basename, and it
+ignores a `PATH` set in front of the command, so "a reader" can be any program the agent has
+put in place.
+
+### Rework findings (block landing)
+
+1. **A reader given as a path.** `find .say-once -exec ./cat {} \;` is allowed, and so are
+   `-exec /tmp/x/cat` and `-exec bin/grep`. In bash, a `./cat` script that the agent wrote
+   earlier (an ordinary Write) created `.say-once/WRITTEN`. Main allows this too, but this
+   round's rule promises that no `find` naming the store can write. Fix: accept a reader only as
+   a bare name, or as an absolute path under `/bin` or `/usr/bin`.
+2. **`PATH` set in front of the command.** These are allowed:
+   - `PATH=.:/usr/bin:/bin find .say-once -exec cat {} \;`
+   - `env PATH=. find .say-once -exec cat {} \;`
+
+   In bash the first ran `./cat` and wrote into the store. Fix: refuse a `find` on the store that
+   has any assignment or `env` prefix.
+
+### Other findings
+
+3. **Pipes are the cross-tool class.** The writer is the program after the pipe, not `find`.
+   These are allowed, as on main:
+   - `find .say-once -print0 | xargs -0 rm`
+   - `find .say-once -exec grep -l x {} + | xargs rm`
+4. **Globs are the cross-tool class.** These do not name the store as `_STORE_IN_TEXT` reads
+   it, and `rm -rf` with the same globs is allowed on main and on the branch:
+   - `find .say-once* -delete`
+   - `find .say-once* -exec rm -rf {} +`
+   - `find .say-onc[e] -delete`
+
+   Adding `*`, `?` and `[` to the name's boundary would catch the first two for every tool
+   cheaply. That is a candidate for the hardening list.
+5. **Refused, as they should be:**
+   - predicates around the action: `-newer -delete`, `-newer x -delete`, `-path x -delete`,
+     `'(' … ')' -delete`, `'(' -exec cat {} \; ')' -o -delete`, `! -delete`, `-size +0 -o -exec rm`,
+     a second `-exec rm`, and `-L … -delete`;
+   - the end of `-exec`: `-exec cat {} + -delete`, `-exec cat + -delete ;` and `';' -delete`;
+   - redirects into the store: `>` and `>>`;
+   - writes: `-fls`, `-exec tee`, `-exec sort -o`, `-exec env rm`, `-exec command rm`;
+   - other paths to the store: `.say-once/.` and `.say-once/../.say-once`.
+6. **Allowed and only reading:** `-ok cat`, `-L … -exec cat`, `jq -n input`, `od -w`,
+   `grep -r --include=*`, `cat --`, and `-maxdepth 0 … -prune -o -print`.
+7. **The read controls stay allowed:**
+   - store reads: `-exec cat {} \;` and `+`, `grep -l`, `jq`, `-type f`, `-print`, `-print0`,
+     `-ls`, `-newer x -ls`, quoted parentheses, `wc -l`, `-L`;
+   - ordinary finds elsewhere: `-delete`, `-exec rm`, `__pycache__`, `*.{pyc,pyo}`,
+     `$(git rev-parse …)`, `$(pwd)`, `` `pwd` ``, `$TMPDIR`.
+
+   `-name '*.{json,md}'` on the store is now refused, an accepted cost.
+8. **Mutation.** I wrote the prediction first: drop the backslash from the
+   "no stray `{`, `}` or `\`" test. The suite stays green, because nothing pins that line.
+   `find .say-once -name a\b -print` flips to allowed, and `find .say-once -de\lete` stays
+   refused through the allow-list. Result: exactly that. The line is defence in depth, with no
+   test of its own. The mutant is deleted, and the worktree was never changed.
+9. **No regression and no secret path.** The sorted `-v` lists show 628 tests against main's 615,
+   exactly 13 added, none removed, all passing. The change touches only how `guard.py` reads
+   `find`, and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.88 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of 9050082:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
