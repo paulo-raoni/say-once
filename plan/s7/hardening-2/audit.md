@@ -1020,3 +1020,96 @@ keeps today's rules.
   Result: it failed two, `(find ...)` and `{ find ...; }`, because the group's first segment is read through the
   brace too. Reverted; the tree matches the diff.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 9
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against 1df2b31. I ran every
+probe through the real PreToolUse hook binary, on the branch and on main side by side. I
+checked each allowed residual in real bash, in a fresh folder with a planted `./cat` and
+`./grep` that write `.say-once/WRITTEN`. The mutation ran on a scratch `git archive` of HEAD.
+
+**Verdict: rework.** The new rule is sound for the first store `find` on a line, but it checks
+only that one. `_store_find_runs_unpinned_reader` takes the first store `find` with `-exec` or
+`-ok`, looks at the commands before it, and stops. A second store `find` later on the same
+line is never checked. So a PATH set after the first find, and before the second, swaps the
+second find's reader. The rule's docstring says "What comes after the find does not matter",
+which is true only while the line has one find.
+
+### Rework finding (blocks landing)
+
+1. **A second store `find` after a PATH change.** The hook allows each of these, and each wrote
+   into the store in bash:
+   - `ls; find .say-once -exec cat {} \; ; PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \;`
+   - `find .say-once -exec /bin/cat {} \; ; PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \;`
+   - `true; find .say-once -exec cat {} \; ; export PATH=.:$PATH; find .say-once -exec grep x {} +`
+
+   Fix: check every store `find` that runs `-exec` or `-ok`, not only the first. For each one,
+   either everything before it on the line is a plain `ls`, `echo`, `pwd`, `true` or `date`, or
+   every reader is pinned to `/bin` or `/usr/bin`. Add the three lines above as tests that fail
+   before the fix.
+
+### Findings
+
+2. **My ten round-8 repros are refused.** So are these:
+   - `cd x && find …`, `(find …)` and `{ find …; }`;
+   - `true; PATH=… find`;
+   - `echo a & PATH=…; find`;
+   - `ls | PATH=…; find`;
+   - `ls; (PATH=…; find …)`;
+   - a PATH set on its own line;
+   - `echo $(PATH=.)` and `` echo `PATH=.` `` (refused because of the `=`);
+   - `ls --color=auto` (also refused because of the `=`; harmless).
+3. **The allowed prefix commands cannot set PATH or change which `cat` runs.**
+   - Without `=`, bash has no form that assigns a variable in the current shell: `${v:=…}`,
+     `$((v=…))` and `v+=` all need it.
+   - Command substitution runs in a subshell, so nothing it sets reaches the shell.
+   - A redirect only writes a file. These are allowed, and none wrote in bash:
+     - `echo $((1+1))`, `echo ${PATH:+x}` and `echo ${PATH//\/usr\/bin/.}` (only reads);
+     - `date +%s`;
+     - `echo hi > cat`: a file named `cat` is not used, because PATH has no `.`;
+     - `echo x >> ~/.bashrc`: a non-interactive bash does not read it.
+   - `hash -p` and `cd` are not on the list, and a `cd` hidden inside a substitution runs in a
+     subshell.
+4. **What comes after a find.** Nothing later on the line can change a find that has already
+   run. It can only change a later find, which is finding 1.
+5. **Not blocking (cross-tool class).** A planted program reached through PATH is open for any
+   command:
+   - `PATH=.:/usr/bin:/bin; find .say-once -type f` (a planted `./find`);
+   - `PATH=.:/usr/bin:/bin; ls .say-once` (a planted `./ls`).
+
+   A store `find` without `-exec` keeps the earlier rules, as revision 10 says. This class
+   belongs on the hardening list next to disguised commands.
+6. **Controls: allowed on the branch as on main.**
+   - The hidden-folder cleanups.
+   - The store reads: `cat` with `\;` and `+`, `/usr/bin/grep`, `jq` and `-type f`.
+   - The two hardening-1 reads: `ls -R .say-once; find …` and `find … | wc -l`.
+   - `echo $PATH; find .say-once -exec cat {} \;`.
+   - `cd x && find .say-once -exec /bin/cat {} \;`.
+   - Ordinary finds: `-delete`, `-exec rm`, `$(git rev-parse …)`, `$(pwd)`, `$TMPDIR`,
+     `cd sub && find . … -exec rm`, `git status; find . … -exec rm {} +`.
+   - The PATH extensions: `export PATH=$PATH:./node_modules/.bin && npm test` and
+     `export PATH="$HOME/.local/bin:$PATH"; find …`.
+   - `rm -rf .*` and `cat .env*`.
+
+   The accepted cost, `cd x && find .say-once -exec cat {} \;` (a bare reader after `cd`), is
+   the only new refusal I found.
+7. **Mutation.**
+   - Prediction, written first: removing `ls` from `_HARMLESS_BEFORE` fails exactly one test,
+     `test_hardening_1.H7FindReaders.test_reads_are_allowed`, on its `ls -R .say-once; find …`
+     case.
+   - Result: exactly that one failure out of 628.
+   - The mutant is deleted, and the worktree was never changed.
+8. **No regression and no secret path.** The sorted `-v` results are 628 tests against main's
+   615: exactly 13 added, none removed, all passing. The hardening-1 tests are untouched. The
+   change touches only `guard.py` and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.25 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of 1df2b31:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
