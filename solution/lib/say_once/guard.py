@@ -23,7 +23,9 @@ _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 # It should not be merged with the others: they must not over-split.
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
-_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
+# `.say-once` ends at a slash, a space, a quote, a backtick or `)` (the end of a substitution such
+# as $(echo .say-once)), or the end of the text.
+_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"`)]|$)")
 _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -33,6 +35,7 @@ _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|
 # xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
 _FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
                  "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
+_FIND_ACTION_WORD = re.compile(r"-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)")
 _FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
@@ -271,6 +274,28 @@ def _segment_writes_store(segment, whole):
     return bool(via_variable)
 
 
+def _find_words(segment):
+    """The words of a `find` segment as the shell will see them: lines joined, quotes removed,
+    braces expanded (`-{delete,true}` gives -delete and -true). None when the segment is not a
+    find or cannot be parsed."""
+    try:
+        words = _command_words(shlex.split(segment.replace("\\\n", "")))
+    except ValueError:
+        return None
+    if not words or os.path.basename(words[0]) != "find":
+        return None
+    return [form for word in words for form in _brace_forms(word)]
+
+
+def _find_writes_store(segment):
+    """True for a `find` that names .say-once/, after quote removal and line joining, and has a
+    write action (-delete, -exec of a non-reader, ...). A `find` that only reads is not."""
+    words = _find_words(segment)
+    if not words or not _STORE_IN_TEXT.search(" ".join(words)):
+        return False
+    return any(_FIND_ACTION_WORD.fullmatch(w) for w in words) and not _find_only_reads(segment)
+
+
 def _find_only_reads(segment):
     """True for one quote-aware segment that is a `find` naming .say-once/ and only reading: no
     -delete, -fprint*, -fls, -execdir or -okdir, and every -exec or -ok runs a plain reader
@@ -278,11 +303,8 @@ def _find_only_reads(segment):
     The segment is judged whole: _SEGMENT_SPLIT would cut `-exec cat {} \\;` at its `;`."""
     if not _STORE_IN_TEXT.search(segment) or "`" in segment or "$(" in segment:
         return False
-    try:
-        words = _command_words(shlex.split(segment))
-    except ValueError:
-        return False
-    if not words or os.path.basename(words[0]) != "find":
+    words = _find_words(segment)
+    if not words:
         return False
     i = 1
     while i < len(words):
@@ -346,9 +368,13 @@ def _one_liner_names_store(command):
 
 def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
+    command = command.replace("\\\n", "")
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
         return True
-    rest = [seg for seg in _quote_aware_segments(command) if not _find_only_reads(seg)]
+    segments = _quote_aware_segments(command)
+    if any(_find_writes_store(seg) for seg in segments):
+        return True
+    rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)
                for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
