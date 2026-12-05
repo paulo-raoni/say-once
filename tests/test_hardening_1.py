@@ -217,5 +217,34 @@ class H6FastForward(ExpireCase):
         self.assertTrue(expire.applies(rule, self.ctx()))
 
 
+class H7FindReaders(GuardCase):
+    def test_reads_are_allowed(self):
+        for cmd in (r"find .say-once -type f -exec cat {} \;",
+                    "find .say-once -name '*.json' -exec head -5 {} +",
+                    r"ls -R .say-once; find .say-once -type f -exec cat {} \;",
+                    r"find .say-once -type f -exec grep -l make {} \; | wc -l",
+                    r"find .say-once -exec /bin/cat {} \;"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd))
+
+    def test_writes_are_refused(self):
+        for cmd in (r"find .say-once -exec rm {} \;",
+                    r"find .say-once -exec cat {} \; -delete",
+                    r"find .say-once -exec cat {} \; -exec rm {} \;",
+                    r"find .say-once -exec sh -c 'cat {} > x' \;",
+                    "find .say-once -fls .say-once/x",
+                    "find .say-once -fprint .say-once/x",
+                    r"find .say-once -exec cat {} \; > .say-once/rules/x.json",
+                    r"find .say-once -name r.json -exec xxd -r -p p.hex .say-once/rules/e.json \;",
+                    r"find .say-once -name m -execdir file -C -m {} \;",
+                    r"find .say-once -execdir cat {} \;",
+                    r"find .say-once -exec cat {} \; -okdir rm {} \;",
+                    "find .say-once -exec cat {}",
+                    "find .say-once -exec tee {} +",
+                    "D=.say-once; find $D -exec rm {} +"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
+
+
 if __name__ == "__main__":
     unittest.main()

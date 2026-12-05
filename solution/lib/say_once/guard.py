@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 
 from say_once import secrets
 
@@ -27,7 +28,12 @@ _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 _GIT_WRITES = {"checkout", "restore", "clean", "rm", "mv", "reset", "stash"}
-_FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*)(?=\s|$)")
+_FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)(?=\s|$)")
+# Programs that only read their files, so `find .say-once -exec cat {} \;` may run them. Not
+# xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
+_FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
+                 "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
+_FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
 _DESTRUCTIVE = _STORE_TOOLS | {"find", "tee", "sed", "git"}
@@ -223,7 +229,8 @@ def _secret_refusal(kinds, where):
 def _command_words(segment):
     """The words of one command segment, without leading VAR=value, wrappers such as sudo,
     env or command (with their options), and a leading backslash (\\rm)."""
-    words = [w[1:] if w.startswith("\\") else w for w in segment.split()]
+    words = [w[1:] if w.startswith("\\") else w
+             for w in (segment.split() if isinstance(segment, str) else segment)]
     while words:
         first = os.path.basename(words[0])
         if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
@@ -262,6 +269,36 @@ def _segment_writes_store(segment, whole):
     if (_SCRIPT_TOOLS.match(first) or first in _SHELLS) and _SCRIPT_FLAG.search(segment):
         return True
     return bool(via_variable)
+
+
+def _find_only_reads(segment):
+    """True for one quote-aware segment that is a `find` naming .say-once/ and only reading: no
+    -delete, -fprint*, -fls, -execdir or -okdir, and every -exec or -ok runs a plain reader
+    (_FIND_READERS, by basename) to its own `;` or `+`. Whatever cannot be parsed is not read-only.
+    The segment is judged whole: _SEGMENT_SPLIT would cut `-exec cat {} \\;` at its `;`."""
+    if not _STORE_IN_TEXT.search(segment) or "`" in segment or "$(" in segment:
+        return False
+    try:
+        words = _command_words(shlex.split(segment))
+    except ValueError:
+        return False
+    if not words or os.path.basename(words[0]) != "find":
+        return False
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if _FIND_ALWAYS_WRITES.fullmatch(word):
+            return False
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                return False
+            i = end
+        i += 1
+    return True
 
 
 def _quote_aware_segments(command):
@@ -311,7 +348,9 @@ def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
         return True
-    return any(_segment_writes_store(seg, command) for seg in _SEGMENT_SPLIT.split(command))
+    rest = [seg for seg in _quote_aware_segments(command) if not _find_only_reads(seg)]
+    return any(_segment_writes_store(part, command)
+               for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
 
 def bash_writes_instruction(command):

@@ -186,7 +186,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   or glued to `mysql -p`. It replaces them with `[secret]`. Rule text is
   scrubbed before it is stored, and again before most output.
 - **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
-  writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. For
+  writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. A `find`
+  with `-exec` may read it through a plain reader (`cat`, `head`, `grep`, ...) and nothing else. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
   text holds a secret. A Bash command that writes one of them is refused when it expands a
   variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
