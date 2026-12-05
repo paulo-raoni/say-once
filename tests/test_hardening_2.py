@@ -227,3 +227,28 @@ class Item4RecallAndListStayRight(support.ProjectCase):
         self.assertIn("(why: CI injects it at deploy", self.cli("list").stdout)
         out = _out(self.hook("SessionStart", {"source": "startup"}))
         self.assertIn("(why: CI injects it at deploy", out.get("additionalContext", ""))
+
+
+class Item5PlaceholdersWithPunctuation(unittest.TestCase):
+    def scrub(self, text):
+        from say_once import secrets
+        return secrets.scrub(text, ())[0]
+
+    def test_placeholders_keep_their_punctuation(self):
+        for text in ("pass it as --token TOKEN.", "use --pass 3, then stop", "(--token TOKEN)",
+                     "run with --password PASSWORD; it prompts", "--token $TOKEN.",
+                     "--token @token.txt)"):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrub(text), text)
+
+    def test_values_stay_redacted(self):
+        for text, value in (("--password Sunflower!", "Sunflower"), ("--pass 123!", "123"),
+                            ("--password Dragon?", "Dragon"),
+                            ("--password sunflower.", "sunflower"),
+                            ("--token Zq7hunterXy.", "Zq7hunterXy"),
+                            ("--password hunter2!", "hunter2"),
+                            ("(--token Zq7hunterXy)", "Zq7hunterXy")):
+            with self.subTest(text=text):
+                clean = self.scrub(text)
+                self.assertNotIn(value, clean)
+                self.assertIn("[secret]", clean)

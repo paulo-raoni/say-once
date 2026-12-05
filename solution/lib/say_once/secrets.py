@@ -184,6 +184,9 @@ _MYSQL_P = re.compile(
 _FLAG_NOT_VALUE = re.compile(
     r"^(?:[-$<{%(@/~]|\./|(?:env|file|fd):|stdin$|\[secret\]|[a-z]+$|[A-Z][a-z]+$|[A-Z_]+$|"
     r"\d{1,3}$)")
+# A placeholder that stays one with a sentence mark after it: all caps, or 1 to 3 digits. A
+# plain word is not here, so "--password sunflower." is still a value.
+_FLAG_PLACEHOLDER = re.compile(r"^(?:[A-Z_]+|\d{1,3})$")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -616,6 +619,11 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             value = m.group("value")
             bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
             if not bare or _FLAG_NOT_VALUE.match(bare):
+                return m.group(0)
+            # One closing mark of the sentence around a placeholder: "--token TOKEN." or
+            # "(--token TOKEN)". Only an all-caps word or a short number is exempt that way, and
+            # never "!" or "?": "--password Sunflower!" and "--pass 123!" are values.
+            if bare[-1] in ".,;:)" and _FLAG_PLACEHOLDER.match(bare[:-1]):
                 return m.group(0)
             hits.add("secret in a flag")
             quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
