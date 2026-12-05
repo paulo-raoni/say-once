@@ -202,7 +202,13 @@ def _tokens(line):
 
 
 def split_segments(command):
-    """Token lists, one per segment, split on `&&`, `||`, `;`, `|` and newlines."""
+    """Token lists, one per segment, split on `&&`, `||`, `;`, `|`, `&`, `|&`, `;;` and
+    parentheses, outside quotes. Heredoc bodies and `#` comments are dropped first.
+
+    Shell splitter 4 of 5. It feeds the scope check and enforce's write check, so
+    it follows the shell's own quoting. It differs from failures.segments, which also drops
+    redirects and stops at a heredoc, and the two should not be merged without a test for each
+    of their callers."""
     segments = []
     for line in _lines_without_heredocs(command):
         current = []

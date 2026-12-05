@@ -15,6 +15,11 @@ STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), 
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
+# Shell splitter 1 of 5 (the others: guard._quote_aware_segments, remember._split_segments,
+# scope.split_segments, failures.segments). This one splits on every `&`, `|`, `;` and newline,
+# quotes or not, so a separator inside a quoted argument also splits. That is deliberate: it only
+# feeds the "could this write the store?" search, where a wrong split can only refuse more.
+# It should not be merged with the others: they must not over-split.
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 _STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
@@ -256,7 +261,10 @@ def _segment_writes_store(segment, whole):
 
 def _quote_aware_segments(command):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
-    quoted argument stays in its command."""
+    quoted argument stays in its command.
+
+    Shell splitter 2 of 5. Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
+    script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens."""
     segments, current, quote, i = [], [], None, 0
     while i < len(command):
         ch = command[i]
