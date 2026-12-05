@@ -188,7 +188,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   keys, prose such as "the password is X", and the value after `--password`-style flags
   or glued to `mysql -p`. It replaces them with `[secret]`. Rule text is
   scrubbed before it is stored, and again before most output.
-- **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
+- **The guard** (PreToolUse) refuses the common ways to change `.say-once/`: file tools, Bash
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. A `find`
   with `-exec` may read it through a plain reader (`cat`, `head`, `grep`, ...) and nothing else. A
   command that names `.say-once` may pipe (or use `xargs`) only into a reader, so
@@ -196,7 +196,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   (or one that names `CLAUDE.md` or `.claude/rules`), the text inside `$(...)`, `<(...)`,
   `>(...)` and `( ... )`, and each text between two backticks, is judged as its own command, with
   quotes, heredocs and comments ignored. So a writer is refused there even when it only appears in
-  quoted text, such as a commit message that quotes `rm -rf $(echo .say-once)`. For
+  quoted text, such as a commit message that holds `$(rm -rf .say-once)`. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
   text holds a secret. A Bash command that writes one of them is refused when it expands a
   variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
@@ -217,8 +217,13 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   name that does not look secret, a `.env` value that is a plain word of up to 16 letters or a
   number is let through, and `true`, `false` and 1 to 3 digit numbers always are. A plain-word
   password (`sshpass hunter2`) cannot be detected. The guard reads command text; it does not run
-  it, so a disguised command (`bash -c`, `base64 | sh`) can get past it. The backstop catches
-  what such a command writes, after the fact.
+  it, so a disguised command (`eval` with any string, `bash -c` with a built string, `source`, `base64 | sh`) can
+  get past it. So can a command that does not name `.say-once` exactly: a glob such as
+  `rm -rf .say-once*`, or a program planted where `PATH` reaches. Some wrappers and groupings let
+  a plain `rm -rf .say-once` through too: `timeout 5 rm -rf .say-once`, `! rm -rf .say-once`,
+  `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's `${ cmd; }`. The backstop
+  catches what such a command writes into an instruction file, after the fact; nothing in the plugin undoes a
+  deletion in `.say-once/`; git can bring back a committed store.
 
 ## Commands
 
