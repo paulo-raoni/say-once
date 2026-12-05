@@ -891,3 +891,21 @@ builtins that set a variable by name, and none of them is a disguised command.
 - **Secret search over the added lines of eeefca9:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 8
+
+Revision 9, one `fix(guard)` commit. The list of PATH setter forms is replaced by one rule: when the command line
+holds a `find` on the store, any word that names `PATH` as a variable and is not a plain read (`$PATH`,
+`${PATH...}`) refuses it (`_SETS_PATH`: `PATH` not preceded by a word character, `$` or `${`, and not followed by
+a word character). `MYPATH`, `CLASSPATH` and `PYTHONPATH` are other names. A command that names PATH and runs a
+find elsewhere stays allowed.
+- Tests: the review's four repros (`printf -v PATH`, `read PATH`, `IFS=: read -r PATH`, `export {PATH,X}=`) fail
+  on the previous commit and pass now. A bare `export PATH; find .say-once -exec cat {} \;` is added as the pin
+  the review asked for; it was already refused by the old setter list, so it passes before too. Controls:
+  `echo $PATH`, `echo ${PATH}` and `MYPATH=x; CLASSPATH=y; PYTHONPATH=z` before a store find, and
+  `export PATH="$HOME/.local/bin:$PATH"; find . -name "*.pyc" -delete`, all allowed.
+- **Mutation.** Prediction, written first: removing the `${` exclusion fails only the `echo ${PATH}; find
+  .say-once -type f` control. Result: exactly that one. Reverted.
+- Cost: a store find in a command that names `PATH` in a file name or word (for example `.say-once/PATH`) is
+  refused too. Disguised commands (`eval`, `source`, aliases, functions) stay as the README states them.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.

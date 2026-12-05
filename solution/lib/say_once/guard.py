@@ -399,8 +399,10 @@ def _find_plain_read(segment, words):
     return True
 
 
-_SETS_PATH = re.compile(
-    r"(?<![\w$/{])PATH\s*\+?=|\b(?:export|declare|typeset|readonly|local)\b[^;&|\n]*(?<![\w$/{])PATH\b")
+# `PATH` as a variable name, but not a plain read (`$PATH`, `${PATH...}`). Bash has too many ways to
+# set a variable (`PATH=`, `export`, `printf -v`, `read`, `export {PATH,X}=`) to list them; a word
+# that merely names PATH is enough. MYPATH, CLASSPATH and PYTHONPATH are other names.
+_SETS_PATH = re.compile(r"(?<![\w$])(?<!\$\{)PATH(?!\w)")
 
 
 def _find_names_store(segment):
@@ -500,7 +502,8 @@ def bash_writes_store(command):
     segments = _quote_aware_segments(command)
     if any(_find_writes_store(seg) for seg in segments):
         return True
-    # PATH set anywhere in the command line (`PATH=.; find .say-once -exec cat {} \;`) can swap
+    # A PATH that is named, not only read, in a command line with a find on the store (`PATH=.;
+    # find .say-once -exec cat {} \;`) can swap
     # the reader a find on the store runs for a script the agent wrote.
     if _SETS_PATH.search(command) and any(_find_names_store(seg) for seg in segments):
         return True

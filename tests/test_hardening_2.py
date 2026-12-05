@@ -101,6 +101,11 @@ class Item2StoreThroughFind(GuardCase):
                     "export PATH=.:$PATH; find .say-once -exec cat {} \\;",
                     "PATH=.:/usr/bin:/bin\nfind .say-once -exec cat {} \\;",
                     "declare -x PATH=.; find .say-once -print",
+                    "printf -v PATH %s .:/usr/bin:/bin; find .say-once -exec cat {} \\;",
+                    "read PATH <<<'.:/usr/bin:/bin'; find .say-once -exec cat {} \\;",
+                    "IFS=: read -r PATH <<<'.:/usr/bin:/bin'; find .say-once -exec cat {} \\;",
+                    "export {PATH,X}=.:/usr/bin:/bin; find .say-once -exec cat {} \\;",
+                    "export PATH; find .say-once -exec cat {} \\;",
                     # A stray backslash is not a plain word.
                     "find .say-once -name a\\b -print",
                     # Accepted cost: a brace in a find on the store, even in a pattern.
@@ -137,6 +142,10 @@ class Item2StoreThroughFind(GuardCase):
                     "find . -type f -not -name '.*' -delete",
                     "find . -name '.[!.]*' -prune -o -name '*.o' -delete",
                     "export PATH=$PATH:/opt/bin; find . -name '*.pyc' -delete",
+                    'export PATH="$HOME/.local/bin:$PATH"; find . -name "*.pyc" -delete',
+                    "echo $PATH; find .say-once -exec cat {} \\;",
+                    "echo ${PATH}; find .say-once -type f",
+                    "MYPATH=x; CLASSPATH=y; PYTHONPATH=z; find .say-once -exec cat {} \\;",
                     "find .say-once -print", "find .say-once -ls", "find .say-once -type f",
                     "find .say-once -name 'r*.json' -print",
                     "find .say-once -newer x -ls",
