@@ -4,7 +4,7 @@ Owner's policy (2026-12-04), proposed with the planning session and agreed by th
 slice's `TASK.md` names the levels it needs. Keep it an MVP: stdlib `unittest` only, no test
 framework, no coverage targets, no test for something that cannot break.
 
-## Level 1: fast, on every change (whole set under about 10 seconds)
+## Level 1: fast, on every change (whole set under 60 seconds, owner 2026-12-05)
 
 `python3 -B -m unittest discover -s tests`
 

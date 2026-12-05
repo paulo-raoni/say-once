@@ -33,6 +33,47 @@ Critique of the design: `plan/critique.md`.
   checked against `./check`'s secret patterns before it lands. Task files are named `TASK.md`
   ("task-" followed by a long name matches the `sk-` key pattern).
 
+## Owner decisions (2026-12-05, about 23:50 UTC)
+
+Answers to `plan/waiting-for-paulo.md`, in the owner's own message.
+- **Test budget:** the fast suite's budget is 60 seconds (`plan/testing.md`).
+- **A rule's own command:** fixed with the narrower match in `plan/s7/hardening-1/critique.md`,
+  finding 6. A "use X, not Y" rule allows X; rules like "npm publish requires approval" still
+  refuse. This amends "refuse once" for that case only.
+- **Commit hashes:** keep redacting, except a hash that `git cat-file -e <hash>^{commit}` confirms
+  is a commit in this project's repo.
+- **A secret in CLAUDE.md:** Stop blocks once per turn (as built).
+- **A plain word in a failure signature:** known limit.
+- **The plugin never rewrites CLAUDE.md itself:** it reports, and the person accepts the fix (as
+  built).
+- **The hint line after `add`:** kept.
+- **Programs found through PATH:** known limit, option (b).
+- **Cleanup:** `/tmp/say-once-test-csqtg4e4` and the two older folders under
+  `~/.claude/plugins/data/say-once-inline/` were the owner's own plugin tests; deleted on the owner's word.
+
+### S8: the last feature phase (before the Sunday 23:00 CET freeze)
+
+In this order. We do not know which model the graders use, so every proving run in this phase runs
+on both Opus and Sonnet.
+1. **Red team on current main**, with a final-state section. A `.env` value reaching CLAUDE.md,
+   CLAUDE.local.md or `.say-once/` through `echo`, `cp`, `cat >>` or a symlink is a blocker: a
+   normal session can do that. Deliberate shell trickery stays a known limit in the README.
+2. **Job 6 without complaint:** an action that matches a rule's pattern after the rule was shown is
+   a strike, recorded by the hook itself. Two strikes become a block. The plugin never leads Claude
+   to write into the person's global `~/.claude/CLAUDE.md`: everything it keeps goes into the
+   project.
+3. **The three 2/3 jobs:** "PR #42 was merged" ends a rule bound to that PR; a rule said without a
+   reason is saved with the reason "not given" and Claude asks for it; a piped failing test
+   (`npm test | tail`) is noticed.
+4. **Code a judge can read:** the planning session's refactor list, done after 1-3 have landed.
+5. **A second blind grading** on both models, by a fresh agent with moments the first did not use;
+   scores into `plan/status.md`.
+6. **The README:** a short pitch, honest badges (Claude Code plugin, Python 3.9+, no network, MIT,
+   and a LICENSE file), a Mermaid diagram of a rule's life, a short before/after, one marked spot for
+   the block-moment GIF. Checked against the code by a fresh agent before it lands.
+
+One fix round stands. A guard that needs more than two rounds stops and becomes a known limit.
+
 ## Process for this repo
 
 - Each slice has a folder `plan/sN/`: `TASK.md` (written, then critiqued into `critique.md`, before
