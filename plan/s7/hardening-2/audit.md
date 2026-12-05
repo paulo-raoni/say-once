@@ -669,3 +669,106 @@ scratch `git archive`; the backslash test, item 4, already passed there and is p
   plain-word test fails only the item-4 test. Result: exactly that one. Both reverted; the tree matches the diff.
 - Pipes into `xargs` stay on the hardening list.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 6
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against 40d153c. I ran every
+probe through the real PreToolUse hook binary, on the branch and on main side by side. I checked
+the residuals in real bash in fresh scratch folders. The mutation ran on a scratch
+`git archive` of HEAD.
+
+**Verdict: rework.** The new glob rule refuses ordinary `find` cleanups that skip hidden folders,
+which main allows and which a judge could plausibly run. Two of the four items also leave a gap.
+
+### Rework findings (block landing)
+
+1. **Everyday `find` idioms are now refused.** Each line below is allowed on main and refused on
+   the branch:
+   - `find . -not -path '*/.*' -name '*.tmp' -delete`
+   - `find . -path '*/.*' -prune -o -name '*.log' -delete`
+   - `find . -name '.*' -prune -o -type f -name '*.pyc' -exec rm {} +`
+   - `find . -not -path './.*' -type f -name '*.bak' -delete`
+   - `find . -type f -not -name '.*' -delete`
+   - `find . -name '.[!.]*' -prune -o -name '*.o' -delete`
+
+   **The cause.** `_words_name_store` tests every word of the `find`, so the quoted pattern
+   argument of `-name` or `-path` (`.*`, `*/.*`) counts as a glob of the store. The shell never
+   expands it, and find matches it per file.
+
+   **The fix.** Apply the glob test only to the `find`'s path operands, the words before its
+   first predicate, and not to predicate arguments.
+
+   The refusal text, "rules change only through say-once", would also puzzle a judge who only
+   meant to clean `.tmp` files.
+2. **Item 2 gap: `PATH` set in an earlier statement of the same command.** These are allowed:
+   - `PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \;`
+   - `export PATH=.:$PATH; find .say-once -exec cat {} \;`
+   - the same split over two lines.
+
+   In bash, the first ran a `./cat` script and created `.say-once/WRITTEN`. The prefix check
+   looks only at the `find` segment. A whole command that sets `PATH` and also runs a `find` on
+   the store should be refused.
+3. **Item 3 gap: a glob in a middle part of the path.** `_glob_names_store` looks only at the
+   last path part. These are allowed:
+   - `rm -rf ./.say*/rules`
+   - `rm .say-o*/rules/a.json`
+   - `cp x .say-onc?/rules/`
+   - `mv x ./.s*-once/rules/`
+   - `ln -sf /dev/null .say-onc?/rules/a.json`
+
+   In bash, `mv cat ./.say*/rules/` moved a file into the store. The fix is to test every
+   path part, not only the last one. A glob that matches no file stays literal in bash, so
+   `touch .say-onc?/x` does not write.
+
+### Findings
+
+4. **The four items, where they hold:**
+   - **Reader path:** refused for `./cat`, `../cat`, `~/cat`, `/tmp/x/cat`, `/usr/local/bin/cat`,
+     `/bin/../tmp/cat`, `//bin/cat`, `/usr/bin/./cat`, `bin/grep` and `-ok ./cat`. Allowed:
+     `/bin//cat`, which is the real `/bin/cat`, and `/usr/bin/grep`.
+   - **Prefix before `find`:** refused for `PATH=… find`, `env PATH=. find`, `./find`, `command`,
+     `nice`, `sudo` and `exec`, and for `BASH_ENV=` and `LD_PRELOAD=`. Refused after `cd x &&` too.
+   - **Glob store names:** refused for `.say-once*`, `.say-onc?`, `.say-onc[e]`, `.say-*`,
+     `.[s]ay-once` and `.s[!x]y-once` in `rm`, `mv`, `cd` and `find`.
+   - **Backslash test:** `find .say-once -name a\b -print` is refused, quoted or not.
+5. **The other new refusals** (allowed on main, refused now), all rare or dangerous, and
+   acceptable on their own:
+   - `rm -rf .*`, `rm -rf .s*`
+   - `cp -r .* dir`, `cp -r .[a-z]* dir`
+   - `chmod 600 .*`, `chmod -R 777 .say*/`
+   - `cd .*`
+6. **Unchanged from main (allowed):**
+   - listing and reading dotfiles: `ls -a .*`, `ls -d .*/`, `ls .??*`, `du -sh .[!.]*`,
+     `cat .env*`, `cat .*rc`, `grep -r x .*`, `grep x .github/*`;
+   - removing and copying dotfiles: `cp .eslintrc* dir`, `rm -rf .cache*`, `rm -rf .venv*`,
+     `rm -f .*.swp`, `rm -rf ./.*cache`, `unlink .*.lock`;
+   - syncing and archiving: `rsync -a .[^.]* dst`, `rsync --exclude='.*'`, `tar`, `zip -x`;
+   - finds that print or read: `find . -name '.*' -prune -o -print`,
+     `find . ! -path '*/.*' -type f -print`, `find . -name '.*' -type f -exec grep -l TODO {} +`;
+   - finds that delete by an explicit name: `find src -name '.*.swp' -delete`,
+     `find . -name '.DS_Store' -delete`, `find . -path ./.git -prune -o -name '*.orig' -delete`.
+
+   `cat .env*` is allowed on main and on the branch; it is refused only when it writes into an
+   instruction file.
+7. **The read controls stay allowed:** `-exec cat {} \;` and `+`, `-exec /usr/bin/grep`, `jq`,
+   `-type f`, `find .say-once* -type f`, `ls .say-*`, `cat .say-once/rules/*.json`. The ordinary
+   finds with `$(git rev-parse …)`, `$(pwd)`, `$TMPDIR`, `-delete` and `-exec rm` stay allowed.
+8. **Mutation.** I wrote the prediction first: dropping `[` from the glob characters fails only
+   `find .say-onc[e] -delete`, and makes `rm -rf .say-onc[e]` and `find .[s]ay-once -delete`
+   allowed while `rm -rf .say-onc?` stays refused. The result was exactly that: one failure out
+   of 628, and the same three probe verdicts. On HEAD all three probes are refused. The mutant
+   is deleted, and the worktree was never changed.
+9. **No secret path and no test regression.** The sorted `-v` lists show 628 tests against
+   main's 615: exactly 13 added, none removed, all passing. The change touches only `guard.py`
+   and its tests. The only behaviour regressions are the refusals in findings 1 and 5.
+
+### Gates
+
+- **Fast suite:** branch median 25.12 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of 40d153c:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
