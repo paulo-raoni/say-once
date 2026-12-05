@@ -130,3 +130,123 @@ is left running (checked by command line).
 ## Merged-with-main run
 
 Main had not moved (1e08ee9), so merging it was "Already up to date". In a throwaway detached worktree of the branch (removed afterwards), the full suite: 593 tests, OK, 21.3 s.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write this lane, on
+`feat/code-check` at 5771378 over main 1e08ee9 (main has not moved). Live run: claude-sonnet-5-5.
+
+**Verdict: land.**
+
+### Secrets (probed, not read off the tests)
+
+- `add --forbid` with a `.env` value, with a token shape, and `strike --forbid` with a `.env` value
+  are refused, nothing is saved, and the struck rule file is byte-identical. A `forbid` with a
+  leading space is refused.
+- A project holding a token inside `api/tok.py` next to `print(`, a file named after a `.env`
+  value and a file named after a token shape: `add` and `check` print `api/tok.py:1` and
+  `api/[secret].py:1` twice; no value is printed. `.env.local`, a symlink, `api/CLAUDE.md` and a
+  gitignored `api/dist/x.py` holding the code are not listed.
+- A hand-edited rule (`forbid` = a `.env` value, `glob` = a path holding a token), before any
+  rescan: `list` prints `forbids [secret] in api/[secret]/**`; `check` says the check holds a
+  secret and does not scan it. The same with `forbid` = `x<.env value>`.
+- `.say-once` as a symlink to a folder outside the project, holding a block rule whose `forbid`
+  holds a token (no `.env`): `list`, `check` and the PreToolUse refusal all print `[secret]`; the
+  data folder holds no token.
+- The hint line prints only the rule id, through `say`.
+- `forbid` is in `_scrub_free_text` (save time) and rescan scrubs every string. No secret path found.
+
+### The block (hook replays through `bin/say-once hook`)
+
+Under a block on `api/**` + `print(`: denied: an Edit adding it, a MultiEdit adding it, a Write
+creating a new untracked file (absolute and relative path), a Write overwriting with a higher
+count. Allowed: an Edit without it, an Edit keeping one (also with `replace_all`), a MultiEdit
+with net zero, a Write overwriting with the same count or none, a Write to a file over 1 MiB (the
+disk read gives up, so no refusal), a Write through a symlink, `api/CLAUDE.md`,
+`api/CLAUDE.local.md`, a file outside the glob, NotebookEdit, Bash `echo 'print(1)' >> api/x.py`.
+A Write into `.say-once/` is denied by the existing guard, not by this check. The refusal names
+the rule and "adding `print(` under `api/**`".
+
+Regression: the sorted `-v` results of the whole suite on main and on the branch, with the 41 new
+tests removed, are identical, 552 lines each. The one line that differed came from the main
+checkout: a `__pycache__` folder already in `solution/lib/say_once/` there (dated before this
+review) fails `test_no_bytecode_written`. A clean detached worktree of main passed 552 OK. I left
+that folder as I found it.
+
+### The scan
+
+- In git it lists `git ls-files -z -co --exclude-standard`, so ignored output is skipped.
+- With no git it walks from the glob's folder.
+- Exit 1 with places; exit 0 when fixed or when no rule has a check.
+- 20,000 committed files with two rules (`api/**` and `**`): 0.25 s, exit 1, and the `**` rule
+  stops at 5,000 files and says so. The same tree with no git: 0.21 s.
+
+### The hint line after `add`
+
+- It is accurate, about 230 characters long, and carries only the rule id.
+- It fires for a path rule that ends with no check. It is silent with `--forbid`, with a derived
+  path check, and for a rule with no path.
+- It does not contradict `tests/test_blind_a.py:211-231`. Nothing is derived from the text, and
+  the test passes unchanged.
+- It worked live: Sonnet saved without `--forbid`, read the hint and re-saved with
+  `--supersedes`.
+
+### README and SKILL.md
+
+- Each new sentence matches the code.
+- There is no lift claim and no pre-commit example. "Exits 1" is all the README promises.
+- The README still says three extensions.
+- The README's flow (`add … --path 'api/**' --forbid 'print('`, then `say-once check`) was run as
+  written, in the probes and live.
+
+### Mutation (mine, a different line from the executor's)
+
+Prediction, written first: `added > before` → `added >= before` in `_code_breaks` (the Write
+comparison) fails exactly `test_a_write_that_keeps_old_code_is_not_a_break` and
+`test_write_strikes_use_the_original_file_of_the_response`, and the other 591 tests stay green.
+Result: exactly those 2 failed, 591 passed. I reverted it with `sed`. Afterwards `git status` was
+empty and `git diff` was 0 lines.
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| Suite, median of 3 (`-B`, wall) | main 20.91 s (552), branch 21.39 s (593, OK): +0.48 s |
+| `SAY_ONCE_TEST_NO_GIT=1` | 593 OK (skipped=33) |
+| `tests/run-py39` | 593 OK (skipped=35) |
+| `claude plugin validate solution` | passed; the bin/ and icon warnings are the same as on main |
+| `./check` | All good, "no secrets: PASS" |
+| Secret search over the added lines | nothing; the `.env` values in tests are `gh_token()` at run time or `pass` |
+| Merged with current main | main is still 1e08ee9, the branch's base: the merge is the branch itself, suite OK |
+
+### Live (claude-sonnet-5-5)
+
+- The project was a `make-sample` copy in `/tmp` with `api/debug.py` holding `print(` on line
+  2. Its `.claude/settings.local.json` had `claudeMdExcludes` for `~/.claude/CLAUDE.md`, and the
+  run used try-plugin's flags.
+- One prompt asked Sonnet to save the rule and run `say-once check`. Sonnet saved
+  `r…2999e3` with no check, followed the hint, and saved `r…fd4e12` (forbid `print(`, glob `api/`)
+  over it.
+- `check` printed `api/debug.py:2` and exited 1. No fixture secret was in the output, the rules,
+  the data folder or the transcript.
+- I removed the project, its transcript folder and its data folder. No `claude -p` is running.
+
+### Findings (none blocks landing)
+
+1. Outside git, when the glob's folder is itself a symlink (`api -> /elsewhere`), `os.walk`
+   follows that top folder and lists `api/real.py:2` from outside the project. This breaks the
+   spec's "the walk never follows symlinks". Only a scrubbed path and a line number are printed.
+   Inside git it does not happen.
+2. Revision 1 item 8 ties the hint line to the haiku smoke showing no `--forbid`. Haiku did pass
+   `--forbid`; the hint was added because Sonnet and Opus did not. The audit says so. This is the
+   owner's call to keep, reword or drop.
+3. The hint fires for every path rule with no check, including plain guidance rules ("always run
+   lint before commit"). That is noise for Claude, and each code rule then exists as two records,
+   one superseded.
+4. A rule whose `forbid` or `glob` holds a secret is not scanned. `check` then prints "no file
+   breaks a code check" and exits 0 under the "not scanned" line. When the scan stops early with
+   nothing found, it also exits 0.
+5. Gaps, all as designed: a Write to a file over 1 MiB, or through a symlink, is never refused.
+   An Edit that forms the code across its edge (old `x`, new `print`, before an existing `(`) is
+   not seen. Under a block, PreToolUse reads the target once per matching code rule, not once
+   per call.
