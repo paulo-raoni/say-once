@@ -581,3 +581,22 @@ holds, and it is better than main in several places.
    - `claude plugin validate solution`: passed. `./check`: all good.
    - Secret search over `main...HEAD`: no hit.
    - Main is still 8154acf and an ancestor of the branch, so the merged tree is the branch's tree.
+
+## Fix round 3 (Revision 4)
+
+Model: Sonnet 5.5. Two items, one commit.
+- **Skipped rule-file names:** `remember.on_SessionStart` now scrubs the skipped names itself,
+  with every `.env` value and the prose rule, before it puts them in the answer that is marked
+  "fields scrubbed". Test: a file named `the staging password is <value>.json` in
+  `.say-once/rules` prints no value. Mutation (prediction: only that test fails): exactly that.
+- **Test gap:** a new test sets an author name written as a sentence ("the password is <value>")
+  on a symlinked store, where the re-scan is skipped, and checks the recall redacts it.
+  Mutation (prediction: dropping `said_by_name` from `_scrubbed_rule` fails only that test):
+  exactly that. Without the symlink the test did not fail, because the re-scan had already
+  scrubbed the file; I added the symlink for that reason.
+- Both mutations reverted by copying the file back; `git diff --stat` shows only the two intended
+  files.
+- Gates: suite 552 tests OK; 17.51 s median without the new tests (main 17.4 s); no-git run OK;
+  `tests/run-py39` OK; `./check` all good; secret search none. The three red-team files pass;
+  I did not re-diff their `-v` lists against main this round, since only
+  `remember.on_SessionStart` changed.

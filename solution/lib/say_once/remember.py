@@ -386,8 +386,10 @@ def on_SessionStart(payload, ctx):
         if unknown:
             parts.append("say-once removed %d unknown field(s) from its rule files." % unknown)
         if skipped:
-            parts.append("say-once skipped rule files it could not read: %s."
-                         % ", ".join(skipped))
+            # File names are not rule fields: scrub them here with every .env value and the
+            # prose rule, because the answer is marked as "fields scrubbed" below.
+            names = _scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
+            parts.append("say-once skipped rule files it could not read: %s." % names)
     parts.append(PROTOCOL)
 
     rules = store.list()

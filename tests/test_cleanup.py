@@ -211,6 +211,28 @@ class RecallScrub(ProjectCase):
                 self.cli("forget", rule_id)
 
 
+    def test_a_skipped_rule_file_name_that_holds_a_secret_is_redacted(self):
+        self.add()
+        value = "Plum" + "Tree" + "42x"
+        name = "the staging password is %s.json" % value
+        with open(os.path.join(self.proj, ".say-once", "rules", name), "w") as f:
+            f.write("not json")
+        r = self.hook("SessionStart", {})
+        self.assertNotIn(value, r.stdout)
+
+    def test_an_author_name_written_as_a_sentence_is_redacted_in_the_recall(self):
+        rule_id = self.add()
+        value = "Plum" + "Tree" + "42x"
+        self.edit(rule_id, said_by_name="the password is " + value)
+        # A symlinked store: the re-scan is skipped, so only the recall's own scrub is left.
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.rename(os.path.join(self.proj, ".say-once"), elsewhere)
+        os.symlink(elsewhere, os.path.join(self.proj, ".say-once"))
+        text = context_of(self.hook("SessionStart", {}))
+        self.assertIn(rule_id, text)
+        self.assertNotIn(value, text)
+
+
 class OwnWordsAreOnlyPrintableText(ProjectCase):
     def test_a_word_only_in_a_docstring_or_a_regex_is_not_the_plugins_word(self):
         text = secrets.own_text()
