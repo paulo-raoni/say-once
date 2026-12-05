@@ -446,19 +446,26 @@ def _who(rule):
     return "Claude" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
 
 
-def _body(rule):
+def _plain(text):
+    return text
+
+
+def _body(rule, scrub=_plain):
+    """The rule as one line. `scrub` cleans each field apart (text, why, who): the scrubber reads
+    "token (why: CI ..." as a secret phrase when it sees the joined line, so a caller that scrubs
+    the fields first passes the line on without the prose pass."""
     return "%s (why: %s; %s, %s; id %s)" % (
-        " ".join(rule["text"].split()), " ".join(rule["why"].split()), _who(rule),
-        rule["said_at"][:10], rule["id"])
+        scrub(" ".join(rule["text"].split())), scrub(" ".join(rule["why"].split())),
+        scrub(_who(rule)), rule["said_at"][:10], rule["id"])
 
 
-def refusal_line(rule, scope):
+def refusal_line(rule, scope, scrub=_plain):
     return ("say-once: before this, the rule for `%s`: %s. Retry if your change follows it."
-            % (scope, _body(rule)))
+            % (scrub(scope), _body(rule, scrub)))
 
 
-def context_line(rule, scope):
-    return "say-once: the rule for `%s`: %s." % (scope, _body(rule))
+def context_line(rule, scope, scrub=_plain):
+    return "say-once: the rule for `%s`: %s." % (scrub(scope), _body(rule, scrub))
 
 
 def _mark_shown(ctx, rule_id):
@@ -475,8 +482,17 @@ def _mark_shown(ctx, rule_id):
         return False
 
 
+def field_scrubber(ctx):
+    """A function that scrubs one value (a rule's text, why, scope or check) with the project's
+    .env values, prose pass on."""
+    env = secrets.load_env_values(ctx.root)
+    return lambda text: secrets.scrub(text, env)[0]
+
+
 def _scrubbed(ctx, text):
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
+    """A line whose fields were scrubbed one by one: the rest of the checks, without the prose
+    pass that would read "(why: ..." as part of the rule's text."""
+    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root), use_prose=False)
     return clean
 
 
@@ -486,6 +502,8 @@ def _answer(ctx, contexts, denies):
         out["context"] = _scrubbed(ctx, "\n".join(contexts))
     if denies:
         out["deny"] = _scrubbed(ctx, "\n".join(denies))
+    if out:
+        out["fields_scrubbed"] = True
     return out or None
 
 
@@ -494,18 +512,19 @@ def _answer(ctx, contexts, denies):
 def on_PreToolUse(payload, ctx):
     try:
         contexts, denies = [], []
+        scrub = field_scrubber(ctx)
         for rule, scope, kind in rules_for_call(payload, ctx):
             if was_shown(ctx, rule["id"]):
                 continue
             marked = _mark_shown(ctx, rule["id"])
             if kind == "write" and marked:
-                denies.append(refusal_line(rule, scope))
+                denies.append(refusal_line(rule, scope, scrub))
                 try:
                     state.add_item(ctx, REFUSED, rule["id"])
                 except Exception:
                     pass
             else:
-                contexts.append(context_line(rule, scope))
+                contexts.append(context_line(rule, scope, scrub))
         if denies and contexts:
             # A denied call may not carry its context to Claude: put every rule in the reason.
             denies, contexts = denies + contexts, []
@@ -520,12 +539,13 @@ def on_UserPromptSubmit(payload, ctx):
         if not isinstance(prompt, str) or not prompt:
             return None
         contexts = []
+        scrub = field_scrubber(ctx)
         for rule in _rules(ctx):
             for kw in rule["scope"].get("keywords") or []:
                 if keyword_in(kw, prompt):
                     if not was_shown(ctx, rule["id"]):
                         _mark_shown(ctx, rule["id"])
-                        contexts.append(context_line(rule, kw))
+                        contexts.append(context_line(rule, kw, scrub))
                     break
         return _answer(ctx, contexts, [])
     except Exception:

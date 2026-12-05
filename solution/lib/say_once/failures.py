@@ -641,11 +641,17 @@ def on_PreToolUse(payload, ctx):
             if not state.has_item(ctx, REFUSED, rule["id"]):
                 return None
             usage.record(ctx, rule["id"])
-            return {"deny": _scrubbed(ctx, DENY % (
-                _flat(hit), _flat(rule["text"]), _flat(rule["why"]), _who(rule),
-                rule["said_at"][:10], rule["id"], rule["id"],
-                way_on(_flat(rule["text"]), rule["fails"],
-                       lambda c: _scrubbed(ctx, c))))}
+            # Each field is scrubbed apart: the prose pass reads "token (why: CI ..." on the
+            # joined line as a secret phrase and hides the reason. The line then passes on
+            # without the prose pass, which is what "fields_scrubbed" says.
+            env = secrets.load_env_values(ctx.root)
+            field = lambda t: secrets.scrub(t, env)[0]  # noqa: E731
+            line = DENY % (
+                field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
+                field(_who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
+                way_on(_flat(rule["text"]), rule["fails"], field))
+            return {"deny": secrets.scrub(line, env, use_prose=False)[0],
+                    "fields_scrubbed": True}
         return None
     except Exception:
         return None

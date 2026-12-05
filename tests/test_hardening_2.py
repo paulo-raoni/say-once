@@ -100,3 +100,130 @@ class Item3StdinScripts(GuardCase):
                     "python3 -W ignore x.py - CLAUDE.md"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
+
+
+def _out(r):
+    import json
+    return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else {}
+
+
+class Item4ReasonSurvivesTheProsePass(support.ProjectCase):
+    """A rule that ends in "token", "password" or "api key", or holds one in the middle, keeps
+    the first word of its reason at every place that shows a rule line."""
+
+    RULES = (("Never print the token", "CI injects it at deploy", "(why: CI injects it at deploy"),
+             ("Never log the token in CI output", "CI rotates it", "(why: CI rotates it"),
+             ("Keep the password out of logs", "Audit wants it", "(why: Audit wants it"),
+             ("Never commit the api key", "Security owns it", "(why: Security owns it"))
+
+    def make(self, text, why, **extra):
+        from say_once import store
+        fields = {"text": text, "why": why, "said_by": "person", "said_by_name": "Ada",
+                  "source": {"session_id": "unknown", "quote": ""},
+                  "scope": {"paths": ["web/**"], "commands": [], "keywords": ["deploy"]}}
+        fields.update(extra)
+        return store.Store(self.proj).add(fields)["id"]
+
+    def pre(self, tool, **ti):
+        return _out(self.hook("PreToolUse", {"tool_name": tool, "tool_input": ti}))
+
+    def test_scope_refusal_and_reminder(self):
+        for n, (text, why, expect) in enumerate(self.RULES):
+            with self.subTest(text=text):
+                self.setUp()
+                self.addCleanup(self.tearDown)
+                self.make(text, why)
+                out = self.pre("Write", file_path=os.path.join(self.proj, "web", "a.js"),
+                               content="x")
+                self.assertIn(expect, out.get("permissionDecisionReason", ""))
+                self.assertNotIn("[secret]", out.get("permissionDecisionReason", ""))
+                self.make(text, why, scope={"paths": [], "commands": [], "keywords": ["deploy"]})
+                r = _out(self.hook("UserPromptSubmit", {"prompt": "we deploy today"}))
+                self.assertIn(expect, r.get("additionalContext", ""))
+
+    def test_enforce_block_lift_and_maybe(self):
+        for text, why, expect in self.RULES:
+            with self.subTest(text=text):
+                self.setUp()
+                self.addCleanup(self.tearDown)
+                rid = self.make(text, why, mode="block", strikes=2,
+                                check={"tool": "Write", "glob": "web/**"})
+                out = self.pre("Edit", file_path=os.path.join(self.proj, "web", "a.js"),
+                               old_string="a", new_string="b")
+                self.assertIn(expect, out.get("permissionDecisionReason", ""))
+                self.assertIn("blocked by rule", out.get("permissionDecisionReason", ""))
+                self.assertNotIn("[secret]", out.get("permissionDecisionReason", ""))
+                out = self.pre("Bash", command="say-once unblock %s" % rid)
+                self.assertIn("only the person can lift", out.get("permissionDecisionReason", ""))
+                self.assertIn(expect, out.get("permissionDecisionReason", ""))
+                out = self.pre("Bash", command="git add web/a.js")
+                self.assertIn(expect, out.get("additionalContext", ""))
+
+    def test_failures_refusal(self):
+        for text, why, expect in self.RULES:
+            with self.subTest(text=text):
+                self.setUp()
+                self.addCleanup(self.tearDown)
+                self.make(text, why, fails=["npm test"], scope={"paths": [], "commands": [],
+                                                              "keywords": []})
+                out = self.pre("Bash", command="npm test")
+                self.assertIn(expect, out.get("permissionDecisionReason", ""))
+                self.assertNotIn("[secret]", out.get("permissionDecisionReason", ""))
+
+    def raw(self, rid, **fields):
+        """Put a secret into a stored rule by hand, as an edit after SessionStart's rescan would."""
+        import json
+        path = os.path.join(self.proj, ".say-once", "rules", rid + ".json")
+        with open(path) as f:
+            data = json.load(f)
+        for key, value in fields.items():
+            data[key].update(value)
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+    def test_other_fields_are_still_scrubbed(self):
+        # A secret in the scope, the forbidden code or the failing command must not print just
+        # because the reason is no longer read as prose.
+        secret = "Zq7hunterXy"
+        rid = self.make("Never edit this", "it is generated", mode="block", strikes=2,
+                        scope={"paths": ["x/**"], "commands": [], "keywords": []},
+                        check={"tool": "Write", "glob": "web/**", "forbid": "code"})
+        self.raw(rid, check={"forbid": "the password is %s" % secret})
+        out = self.pre("Edit", file_path=os.path.join(self.proj, "web", "a.js"),
+                       old_string="a", new_string="the password is %s" % secret)
+        self.assertIn("blocked by rule", out.get("permissionDecisionReason", ""))
+        self.assertNotIn(secret, json_text(out))
+        rid = self.make("Never touch it", "generated",
+                        scope={"paths": ["y/**"], "commands": [], "keywords": []})
+        self.raw(rid, scope={"paths": ["the password is %s/**" % secret]})
+        out = self.pre("Write", file_path=os.path.join(self.proj, "the password is %s" % secret, "a"),
+                       content="x")
+        self.assertIn("before this, the rule for", out.get("permissionDecisionReason", ""))
+        self.assertNotIn(secret, json_text(out))
+        rid = self.make("Use make", "npm is broken", fails=["npm test"],
+                        scope={"paths": [], "commands": [], "keywords": []})
+        import json
+        path = os.path.join(self.proj, ".say-once", "rules", rid + ".json")
+        with open(path) as f:
+            data = json.load(f)
+        data["fails"] = ["npm the password is %s" % secret]
+        with open(path, "w") as f:
+            json.dump(data, f)
+        out = self.pre("Bash", command="npm the password is %s" % secret)
+        self.assertIn("does not work in this project", out.get("permissionDecisionReason", ""))
+        self.assertNotIn(secret, json_text(out))
+
+
+def json_text(value):
+    import json
+    return json.dumps(value)
+
+
+class Item4RecallAndListStayRight(support.ProjectCase):
+    def test_recall_and_list(self):
+        r = self.cli("add", "--text", "Never print the token", "--why", "CI injects it at deploy",
+                     "--quote", "q", "--by", "person")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(why: CI injects it at deploy", self.cli("list").stdout)
+        out = _out(self.hook("SessionStart", {"source": "startup"}))
+        self.assertIn("(why: CI injects it at deploy", out.get("additionalContext", ""))
