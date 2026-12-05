@@ -269,3 +269,39 @@ video's script.
   (a rule's reason redacted at recall) and a secret path the lane meant to close (common `.env`
   passwords escaping the central pass into the SessionStart recall). The owner's standing order
   allows another round for exactly these.
+- **Extension 2 keeps its hint line after `add`.**
+  - Sonnet and Opus never passed `--forbid` on their own. So a path rule saved with no check gets
+    one line of output telling Claude to save it again with `--forbid` and `--supersedes`.
+  - Nothing is derived from the rule's text, so the decision pinned by `tests/test_blind_a.py`
+    stands.
+  - It is easy to reword or drop.
+- **No third extension.**
+  - The planner weighed the candidates and found none worth the risk before the freeze: the
+    squash-merge branch end is a fix that may land until Tuesday, and replaying moments would cost
+    money.
+  - The remaining time goes to the hardening items that hurt a job.
+- **H2 lands with a test rewrite.**
+  - `tests/test_backstop.py` `Routes.test_b1_glob_forms` swaps two of its glob forms for ones an
+    H2 guard still allows (`.*v`, `.*[v]`).
+  - Every assertion is kept, so the test proves the same thing: the backstop catches what the guard
+    lets through. The guard only gets stronger.
+  - The landing review of hardening-1 checked this. It goes into hardening-2.
+- **hardening-2 gets a last narrow round.**
+  - The fix-round review found `find` forms that hide the store's name, and `$"…"`. Both are the
+    same class item 2 set out to close.
+  - This is outside the one-round rule: these forms are not secrets, and main has them too. I chose
+    one more small round over landing on a "rework" verdict.
+  - The wider class, every tool, goes to the hardening list.
+- **hardening-2 closes the class for `find`, not the next pattern.**
+  - A `find` with a write action and any word the guard cannot resolve is refused, whatever its path.
+  - The cost is that a rare `find . -name $'*.py' -delete` is refused too.
+  - Pattern fixes kept moving the trick by one character. This rule ends that.
+- **A `find` that names the store uses an allow-list.**
+  - Plain words and read-only predicates only; everything else is refused.
+  - Four rounds of deny patterns each left a new shell expansion open. An allow-list ends the
+    chase for `find`.
+  - Reads of the store through `say-once list` are unaffected.
+- **A store `find` that runs a program must stand alone, or name the program by `/bin` or
+  `/usr/bin` path.**
+  - Text patterns for PATH could not be complete.
+  - The cost is that a rare `cd x && find .say-once -exec cat {} \;` is refused.
