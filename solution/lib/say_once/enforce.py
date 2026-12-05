@@ -1,4 +1,4 @@
-"""Job 6: a rule that keeps being broken becomes a block, and only the person lifts it.
+"""A rule that keeps being broken becomes a block, and only the person lifts it.
 
 CLI (from Claude's Bash): strike, unblock.
 Hooks:

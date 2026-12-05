@@ -772,7 +772,7 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
     Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay.
     Everything else is deleted without being read: files, folders, and links (the link, never
     its target). If .say-once or rules is itself a link, the link is removed and the walk stops
-    there. Rule files go through the store's re-scan, but only those whose size, mtime or inode
+    there. Rule files go through the store's re-scan, but only those whose size, mtime, ctime or inode
     changed since the last pass, within 500 files and 2 MiB; a clean rule is never rewritten.
     """
     res = Watch()

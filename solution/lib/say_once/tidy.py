@@ -1,4 +1,4 @@
-"""Job 5: keep the instructions clean.
+"""Keep the instructions clean.
 
 CLI: `say-once tidy` (a read-only report for Claude) and `say-once supersede <old> --by <new>`.
 Hooks: PostToolUse after a `say-once add` checks the new rule against the others and against

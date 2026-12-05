@@ -1,7 +1,7 @@
-"""Job 2: know when a rule stops applying.
+"""Know when a rule stops applying.
 
-`applies(rule, ctx)` answers whether a rule's `until` condition still holds; S2 and S3 call it on
-tool calls, so it only reads (git checks cached on `ctx`, no search, no write).
+`applies(rule, ctx)` answers whether a rule's `until` condition still holds; scope and failures
+call it on tool calls, so it only reads (git checks cached on `ctx`, no search, no write).
 
 Hooks:
 - SessionStart: end rules whose condition is met (arming or disarming branch conditions on the
@@ -43,7 +43,7 @@ SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "buil
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
 
 BRANCH_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
-# Revision 3: a branch condition saved as text. Each pattern captures the candidate name; it is
+# A branch condition saved as text. Each pattern captures the candidate name; it is
 # used only when a local branch of that name exists.
 _NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
 TEXT_BRANCH = [
@@ -61,7 +61,7 @@ STOP_WORDS = {"this", "that", "with", "from", "have", "been", "when", "will", "t
               "done", "finished", "shipped", "landed", "over", "longer", "branch", "is",
               "were", "once", "about"}
 
-# CLAUDE.md path heuristic (critique finding 8).
+# File extensions that make a word in CLAUDE.md look like a path.
 EXTENSIONS = (".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".json", ".toml", ".yaml",
               ".yml", ".md", ".sh", ".go", ".rs", ".rb", ".java", ".kt", ".php", ".cs", ".html",
               ".css", ".scss", ".sql", ".ini", ".cfg", ".lock")
@@ -331,7 +331,7 @@ def _clause(text, pattern):
 
 def _condition_text(rule):
     """The text condition to read: `until.text`, or, with no `until` saved, the words after
-    "until" in the rule's own text (revision 4; read only for a branch phrasing)."""
+    "until" in the rule's own text (read only for a branch phrasing)."""
     until = rule.get("until")
     if until is None:
         return _clause(rule.get("text"), _UNTIL_IN_TEXT)
@@ -567,7 +567,7 @@ def _ask_text(ctx, rules):
         if cond is None or state.has_item(ctx, "asked", rule["id"]):
             continue
         if _text_branch(rule, ctx):
-            continue  # read as a branch condition (revision 3)
+            continue  # read as a branch condition
         if len(lines) >= TEXT_ASK_MAX:
             more += 1
             continue

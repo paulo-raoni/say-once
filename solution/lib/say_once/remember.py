@@ -1,4 +1,4 @@
-"""Job 1: remember what was agreed, and why.
+"""Remember what was agreed, and why.
 
 CLI (from Claude's Bash): add, why, list, forget, block.
 Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
@@ -90,7 +90,7 @@ STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: sav
               "`say-once add` (leave --why out if no reason was given), then ask why; or say in "
               "one line why it is not a rule.")
 
-SAVE_WORDS = ("add", "learn", "strike", "forget", "why")
+SAVE_WORDS = ("add", "strike", "forget", "why")
 
 # What "already shown or refused this session" means is lost with the context on compaction.
 COMPACT_RESETS = ("shown", "refused", "fails_refused")
@@ -413,7 +413,7 @@ def _split_segments(command):
 
 
 def is_save_command(command):
-    """True when any segment of a Bash command runs `say-once <add|learn|strike|forget>`."""
+    """True when any segment of a Bash command runs `say-once <add|why|strike|forget>`."""
     if not isinstance(command, str):
         return False
     for segment in _split_segments(command):

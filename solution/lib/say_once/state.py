@@ -99,7 +99,7 @@ def get(ctx, key, default=None):
     return _load(path).get(key, default)
 
 
-def set(ctx, key, value):  # noqa: A001 - the API name is fixed by the slice plan
+def set(ctx, key, value):  # noqa: A001 - the name is part of the module's API
     _check(key, value)
     path = _path(ctx)
     if path is None:

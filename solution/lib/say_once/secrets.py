@@ -84,7 +84,7 @@ def _suffix_secret(part):
 
 def _suffix_only_name(name):
     """True when `name` is secret only through a suffix word (PW, PIN, PAT, SEED...), not through
-    a word the owner's earlier rule already covered."""
+    a secret word of the main list."""
     parts = []
     for chunk in re.split(r"[_.\-\s]+", name or ""):
         parts += _NAME_PART.findall(chunk)
@@ -116,7 +116,7 @@ def _only_weak_name(name):
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
 # number (ports included), or a short word of letters only.
 _HARMLESS_VALUE = re.compile(r"^(?:true|false|[+-]?\d+(?:\.\d+)?|[A-Za-z]{1,16})$", re.I)
-# Harmless under any key, secret-looking or not (owner's decision): flags and 1-3 digit numbers.
+# Harmless under any key, secret-looking or not (a deliberate choice): flags and 1-3 digit numbers.
 _ALWAYS_HARMLESS = re.compile(r"^(?:true|false|\d{1,3})$", re.I)
 _URL_WITH_USER = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s@]+@")
 # Values shorter than this are matched as whole tokens, not inside longer words or numbers.
@@ -165,8 +165,8 @@ _PLAIN_WORD = re.compile(r"^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+|\d+)$")
 _TOKEN = re.compile(r"\S{12,}")
 _WRAP_OPEN = "`*\"'([<{"
 _WRAP_CLOSE = "`*\"')]>}.,;:!?"
-# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [ (the critique's
-# rule): = @ < > , { and % alone never make a token a password.
+# A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [. The characters
+# = @ < > , { and % alone never make a token a password.
 _PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
 _NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
 _FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
@@ -253,7 +253,7 @@ def _is_password_token(core):
         return False
     if re.match(r"^[-|:=#>~_*+.\s]+$", core):
         return False
-    # Plain words joined by punctuation (try-plugin's, add|learn|strike, ValueError(f): prose or
+    # Plain words joined by punctuation (try-plugin's, add|why|strike, ValueError(f): prose or
     # code. A random password has runs that are no plain word.
     runs = [r for r in re.split(r"[^A-Za-z0-9]+", core) if r]
     if all(r.isalpha() for r in runs) and not any(c.isdigit() for c in core):
