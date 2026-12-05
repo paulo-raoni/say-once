@@ -3,6 +3,7 @@
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 import support
@@ -244,6 +245,82 @@ class H7FindReaders(GuardCase):
                     "D=.say-once; find $D -exec rm {} +"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), guard.STORE_REFUSAL)
+
+
+class H9PruneSessionFiles(ProjectCase):
+    OLD = time.time() - 8 * 86400
+    DAY = time.time() - 2 * 86400
+
+    def touch(self, folder, name, age):
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write("{}")
+        os.utime(path, (age, age))
+        return path
+
+    def test_session_start_prunes_old_files_only(self):
+        self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
+        folders = [os.path.join(self.data, n) for n in os.listdir(self.data)]
+        self.assertEqual(len(folders), 1)
+        d = folders[0]
+        other = "123e4567-e89b-42d3-a456-0000000000%02d"
+        old, fresh, lone, tmp = other % 1, other % 2, other % 3, other % 4
+        target = os.path.join(self.tmp, "outside.json")
+        with open(target, "w") as f:
+            f.write("keep")
+        os.utime(target, (self.OLD, self.OLD))
+        link = os.path.join(d, "session-%s.json" % (other % 5))
+        os.symlink(target, link)
+        gone = [self.touch(d, "session-%s.json" % old, self.OLD),
+                self.touch(d, "session-%s.lock" % old, self.OLD),
+                self.touch(d, "session-%s.lock" % lone, self.OLD),
+                self.touch(d, ".tmp-x.json", self.DAY - 86400)]
+        kept = [self.touch(d, "session-%s.json" % fresh, self.DAY),
+                self.touch(d, "session-%s.lock" % fresh, self.DAY),
+                self.touch(d, ".tmp-fresh.json", time.time()),
+                self.touch(d, "usage.json", self.OLD),
+                self.touch(d, "storewatch.json", self.OLD),
+                self.touch(d, "backstop.json", self.OLD),
+                self.touch(d, "backstop.key", self.OLD),
+                self.touch(d, "session-%s.json" % UUID, self.OLD),
+                self.touch(d, "session-%s.lock" % UUID, self.OLD),
+                self.touch(d, "session-not-an-id.json", self.OLD),
+                link]
+        os.utime(link, (self.OLD, self.OLD), follow_symlinks=False)
+        self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
+        for path in gone:
+            self.assertFalse(os.path.lexists(path), path)
+        for path in kept:
+            self.assertTrue(os.path.lexists(path), path)
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep")
+
+    def test_a_session_resumed_after_a_week_shows_its_rules_again(self):
+        """The cost of pruning: the old session's marks are gone."""
+        from say_once import state
+        from say_once.main import Ctx
+        d = os.path.join(self.tmp, "d")
+        os.makedirs(d)
+        ctx = Ctx(self.proj, d, UUID, None)
+        state.set(ctx, "shown", "x")
+        other = Ctx(self.proj, d, "123e4567-e89b-42d3-a456-000000000009", None)
+        state.set(other, "shown", "x")
+        path = os.path.join(d, "session-%s.json" % other.session_id)
+        os.utime(path, (self.OLD, self.OLD))
+        self.assertEqual(state.prune(ctx), 2)  # the file and its lock
+        self.assertEqual(state.get(other, "shown"), None)
+        self.assertEqual(state.get(ctx, "shown"), "x")
+
+    def test_at_most_a_thousand_files_per_call(self):
+        from say_once import state
+        from say_once.main import Ctx
+        d = os.path.join(self.tmp, "d")
+        os.makedirs(d)
+        for n in range(1010):
+            self.touch(d, ".tmp-%d.json" % n, self.OLD)
+        ctx = Ctx(self.proj, d, UUID, None)
+        self.assertEqual(state.prune(ctx), state.PRUNE_LIMIT)
+        self.assertEqual(len(os.listdir(d)), 10)
 
 
 if __name__ == "__main__":

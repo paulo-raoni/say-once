@@ -94,7 +94,10 @@ project gets a subfolder named by a hash of its path. It holds `session-<id>.jso
 how often each scoped rule was acted on: ids, stamps and counts) and the backstop's files:
 `backstop.json` (file paths, stamps and hit hashes of the last scan) and `backstop.key` (a random key, mode
 0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
-files are not pruned yet. The `say-once` command line keeps no state there.
+files over 7 days old (and their lock files), and `.tmp-*.json` files over a day old, are deleted
+at SessionStart, never the current
+session's, and a session that comes back after that starts without its marks, so its rules show
+again. The `say-once` command line keeps no state there.
 
 **Reads.** `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200); values stay in
 memory, to keep them out of what it stores or prints.
