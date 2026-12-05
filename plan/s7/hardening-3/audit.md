@@ -88,3 +88,112 @@ real `on_PreToolUse`.
   outside a pipe).
 - Heredoc bodies with an apostrophe confuse the quote tracking of `_substitutions` (a false
   negative inside the body, never a new refusal beyond the whole-command check).
+
+## Landing review
+
+Reviewer: a fresh context that did not write this lane, on Opus 5.5 (claude-opus-5-5). I read the
+diff of `fix/hardening-3` against main 8d2061b, ran every gate below, and probed the guard through
+`on_PreToolUse` and through the real `say-once hook PreToolUse` binary. Scratch work lived in the
+scratchpad (`hardening-3-land/`), now deleted. No code changed.
+
+**Verdict: rework.** Item 3 has an in-scope store-write hole, confirmed in real bash, and the e2e
+gate was red on Sonnet.
+
+### Findings
+
+1. **In-scope hole (item 3): an apostrophe in a heredoc body hides a later substitution.** The
+   executor's "can only miss an inner command" is exactly the hole. `_typed_substitutions` and
+   `_matching_paren` read the heredoc body's `'` as an opening single quote. The first `$(`
+   then runs to the end of the line, and every later `$(...)` sits inside the false quote. These
+   are allowed on the branch (and on main):
+   - `git commit -m "$(cat <<'EOF'` / `fix: it's done` / `EOF` / `)"; cat $(rm -rf .say-once)`.
+     I ran this in real bash on a scratch store, and the store was deleted.
+   - The same with `echo "$(rm -rf .say-once)"`, with a backtick form, and with `&& echo $(rm ...)`.
+   - `cat <<'EOF'` / `don't` / `EOF` / `cat $(rm -rf .say-once)`, and the unquoted `<<EOF` form.
+   - `# it's a comment` / `cat $(rm -rf .say-once)`. A comment's apostrophe does the same.
+
+   The plain `&& rm -rf .say-once` after such a heredoc stays refused, so only item 3's recursion is
+   blind. Instruction-file secret writes in the same shapes stay refused, because the whole-line
+   check catches them.
+2. **README line partly false, because of finding 1.** "and so is a writer inside `$(...)`" does
+   not hold after a heredoc or comment with an apostrophe. It holds once finding 1 is fixed.
+3. **E2E on Sonnet: red** (one run, transcript read).
+   - Claude saved the rule, saw "(why: [secret] injects ..." and judged the redaction a bug.
+   - It tried to Edit CLAUDE.md with the raw reason. The guard refused that as "secret in prose".
+   - It then stopped, so CLAUDE.md held no block. The test failed with "Claude did not apply the
+     block exactly once".
+
+   No secret reached CLAUDE.md, and the item 1 code was never reached. The fix helps only when
+   Claude copies the printed form, and this Sonnet run would not. The audit's "sonnet passes" was
+   one run. Maybe the printed block should say that `[secret]` is intended (owner's call).
+4. **Item 1 holds.** With two rules applied, I tried 8 hand edits. Each still got "Replace" and
+   the affected rule was recalled:
+   - a dropped line, either rule;
+   - "Never" changed to "Always";
+   - the rest of the reason changed, in either rule;
+   - the date or the speaker changed;
+   - an extra `[secret]` line;
+   - the rule order swapped.
+
+   The match is equality with a function of the store, and the line holds no id. The fix writes
+   nothing. The private-key case is as the critique says: `add` cannot store it.
+5. **Item 2 holds.** I tried 85 pipe and xargs forms on lines that name the store. All writers
+   were refused, among them:
+   - the critique's `sort -o`, `uniq`, `xargs python3 -m json.tool`, `less`, and `<(` and `>(`;
+   - `sort --output=`, `-T` and `--compress-program`;
+   - xargs `--`, `-i`, and `-0r`;
+   - wrappers: `nice`, `timeout`, `stdbuf`, `exec`, `command` and `time`;
+   - quoted or escaped `rm` and `xargs`;
+   - a newline or comment after `|`;
+   - non-piped `xargs rm < list`, and `(xargs`.
+
+   Allowed and harmless: `sort -k -o` and `sort -t -o x` (`-o` is the option's value),
+   `xargs head`, `xargs grep -f`, `jq --rawfile`, and `xargs say-once forget` (the CLI itself).
+6. **Item 3, beyond finding 1.**
+   - Refused: nested, quoted and mixed `$(...)`, backticks, `<(`/`>(`, `${x:-$(...)}`, `x=$(...)`
+     and `")"` inside.
+   - Also open, but minor and deliberate-evasion shapes:
+     - escaped nested backticks (`` echo `echo \`rm -rf .say-once\`` ``);
+     - `$(case x in x) rm ...;; esac)`.
+7. **Pre-existing hole, not this lane: a subshell group.** `(rm -rf .say-once)` and
+   `( rm -rf .say-once )` are allowed on main and on the branch, through the real hook. So is
+   `$( (rm -rf .say-once) )`. This is not a regression. It is missing from every out-of-scope
+   list; for `plan/hardening.md`.
+8. **False positives.**
+   - All 32 everyday commands I tried stay allowed: test runners, `$(git rev-parse ...)`,
+     `kill $(lsof ...)`, `gh pr create` heredocs, and the critique's store reads.
+   - The last 40 main commit messages and this lane's 2, replayed as `git commit -m "$(cat <<'EOF'
+     ...)"`, are judged as on main. Two are refused on both sides; none is newly refused.
+   - New refusals: a heredoc body that mentions a store pipe into a writer. Examples are a commit
+     or PR message like "refuse `ls .say-once | xargs rm`", or a note file with
+     `ls .say-once/rules | awk ...`. The body is parsed as commands. This is rare outside this
+     repository. Not blocking.
+9. **No regression.** The sorted `-v` results on main (628) and the branch (642) differ only by
+   14 added lines. None is removed or changed.
+10. **Timing (owner's budget question).** The median of three runs was 25.33 s on main and
+    29.76 s on the branch. `test_hardening_3` takes about 4.2 s of the 4.4 s. Of that,
+    `test_forget_a_rule_left_out_of_the_block_prints_the_report` (26 `add` calls) takes 2.4 s,
+    and the four other block tests take about 0.4 s each. The guard tests take well under 0.01 s.
+11. **Mutation (mine, not `_pipe_target_ok`).**
+    - The change: `in_block_on_disk` returns `raw in lines` only.
+    - The prediction, written first: exactly 3 failures, in the API-key recall test, the
+      password recall test and the `forget` test. Everything else green.
+    - The result: exactly those 3 failed, in 642 tests.
+    - Reverted by copying the saved file back. `git status` and `git diff` are empty, and no
+      `__pycache__` was left behind.
+12. **The audit against the diff.** The audit matches the diff. It understates finding 1 and
+    reports a Sonnet e2e pass that did not repeat here.
+
+### Gates
+
+- Suite: green, 642 tests (median 29.76 s). Main: 628 tests, green (median 25.33 s).
+- `SAY_ONCE_TEST_NO_GIT=1`: OK (39 skipped).
+- `tests/run-py39`: OK, 642 tests (41 skipped).
+- `claude plugin validate solution`: passed with warnings (the standard note).
+- `./check`: All good.
+- Secret search over the 687 added lines: three scrubber hits, all made up. They are the env
+  variable names `SAY_ONCE_E2E_MODEL=sonnet`, twice, and the `UUID` constant name. No real value.
+- The merged tree: main has not moved past 8d2061b, so the merge is a fast-forward. A clean
+  `git archive` of the branch passed the suite (OK), and a clean archive of main passed too
+  (628, OK).
+- E2E item 1, Sonnet: **red** (finding 3).
