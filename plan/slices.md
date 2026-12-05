@@ -305,3 +305,6 @@ video's script.
   `/usr/bin` path.**
   - Text patterns for PATH could not be complete.
   - The cost is that a rare `cd x && find .say-once -exec cat {} \;` is refused.
+- **hardening-3 gets a second round.** Revision 2's raw-text scan caused regressions: everyday reads
+  of the store were refused, and the guard took quadratic time on long commands. The standing order
+  allows another round for a regression.
