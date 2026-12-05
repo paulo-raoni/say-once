@@ -23,6 +23,9 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   `--command <literal prefix>` (e.g. `npm test`), `--keyword <word>`. No scope means always on.
   A project-wide convention is saved without scope, even when it names a command: the package
   manager ("we use pnpm"), the language, formatting, how tests run.
+- `--forbid "<the code>"`, with the `--path`, when the rule bans a piece of code inside a folder
+  ("never use `console.log` in packages/api"): only a write that adds that code is refused later.
+  A plain ban with no literal piece of code ("never use floats") gets none.
 - `--fails <command prefix>` for a command known not to work in this project.
 - Time-limited rules: `--until-date YYYY-MM-DD` (run `date` first; never a relative word),
   `--until-branch <name>`, `--until-path-exists <path>`, `--until-path-absent <path>`,
@@ -53,10 +56,10 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   the rule's scope and its text; use it instead of a re-add.
 - `say-once forget <id> [--why "<reason>"]`: retire a rule; apply any block it prints.
 - `say-once block`: the CLAUDE.md block as it should be now.
-- `say-once strike <id> --path <glob> | --command <prefix>`: a rule was broken again. A person's
-  "you did it again" or "it keeps getting broken" is a strike on the existing rule, once per
-  reported break, up to two. Never add a second rule or a CLAUDE.md line for it. A rule that
-  forbids changing a path ("never edit generated/", "leave x alone") gets its check from `add`.
+- `say-once strike <id> --path <glob> [--forbid <code>] | --command <prefix>`: a rule was broken
+  again. A person's "you did it again" or "it keeps getting broken" is a strike on the existing
+  rule, once per reported break, up to two. Never add a second rule or a CLAUDE.md line for it. A
+  rule that forbids changing a path ("never edit generated/", "leave x alone") gets its check from `add`.
 - `say-once tidy`: duplicates, contradictions and repeated CLAUDE.md lines to merge.
 
 When asked what was agreed, answer from the rules in your context (and `say-once list`), naming who

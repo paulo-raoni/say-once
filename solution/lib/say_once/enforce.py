@@ -19,6 +19,8 @@ counts nothing.
 import os
 import re
 import shlex
+import stat
+import time
 
 from say_once import gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
@@ -101,6 +103,14 @@ def _has_state(ctx):
 def _check_text(rule):
     check = rule["check"] or {}
     return check.get("prefix") or check.get("glob") or ""
+
+
+def _blocks_what(rule):
+    """What a block on this rule refuses, in words: the folder, or the code added there."""
+    check = rule["check"] or {}
+    if check.get("forbid"):
+        return "adding `%s` under `%s`" % (check["forbid"], check.get("glob", ""))
+    return "`%s`" % _check_text(rule)
 
 
 def _content_words(text):
@@ -339,12 +349,84 @@ def _in_glob(glob, path, root, cwd, derived=False):
     return not (derived and _untracked(root, rel))
 
 
-def breaks(rule, tool, tool_input, root, cwd):
+# Files that state a rule are not code the rule is about.
+_RULE_FILES = ("CLAUDE.md", "CLAUDE.local.md")  # as guard.INSTRUCTION_NAMES
+CODE_READ_MAX = 1 << 20  # the largest file a code check reads: 1 MiB
+
+
+def _disk_count(path, code):
+    """How many times `code` is in the file at `path`: 0 when there is no file, None when the file
+    cannot be compared (a symlink, not a plain file, over 1 MiB, unreadable)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > CODE_READ_MAX:
+        return None
+    try:
+        with open(path, "rb") as f:
+            return f.read(CODE_READ_MAX + 1).decode("utf-8", "replace").count(code)
+    except OSError:
+        return None
+
+
+def _str_count(text, code):
+    return text.count(code) if isinstance(text, str) else 0
+
+
+def _code_breaks(check, tool, tool_input, root, cwd, response, post):
+    """"sure" when the call adds the check's code inside its glob, else None.
+
+    Reads only what the call carries, with one exception: a Write that holds the code is compared
+    with the file it replaces, so a rewrite that keeps an old line is not a break. Before the call
+    that file is on disk; after it, the tool's response carries it as `originalFile` (null for a new
+    file). A response without that key is not read: no strike. Edit and MultiEdit compare the
+    code's count in `new_string` with `old_string`. Every other tool is None: a shell write cannot
+    be read reliably, and `say-once check` finds it afterwards."""
+    if tool not in ("Write", "Edit", "MultiEdit"):
+        return None
+    path = tool_input.get("file_path")
+    if not isinstance(path, str):
+        return None
+    rel = scope.relpath_of(path, root, cwd)
+    if rel is None or os.path.basename(rel) in _RULE_FILES \
+            or not scope.in_scope(check["glob"], rel, root):
+        return None
+    code = check["forbid"]
+    if tool == "Write":
+        added = _str_count(tool_input.get("content"), code)
+        if not added:
+            return None
+        if post:
+            if not isinstance(response, dict) or "originalFile" not in response:
+                return None
+            before = _str_count(response["originalFile"], code)
+        else:
+            full = os.path.expanduser(path)
+            before = _disk_count(full if os.path.isabs(full)
+                                 else os.path.join(cwd or root, full), code)
+        return "sure" if before is not None and added > before else None
+    if tool == "Edit":
+        edits = [tool_input]
+    else:
+        edits = [e for e in (tool_input.get("edits") or []) if isinstance(e, dict)] \
+            if isinstance(tool_input.get("edits"), list) else []
+    gained = sum(_str_count(e.get("new_string"), code) - _str_count(e.get("old_string"), code)
+                 for e in edits)
+    return "sure" if gained > 0 else None
+
+
+def breaks(rule, tool, tool_input, root, cwd, response=None, post=False):
     """"sure" when the call breaks the rule's check, "maybe" when a Bash command only touches its
-    glob in some other way, else None. A segment that runs the say-once CLI is never a break."""
+    glob in some other way, else None. A segment that runs the say-once CLI is never a break.
+    `response` and `post` are for a code check: see _code_breaks."""
     check = rule.get("check")
     if not check or not isinstance(tool_input, dict):
         return None
+    if check.get("forbid"):
+        return _code_breaks(check, tool, tool_input, root, cwd, response, post)
     glob, prefix = check.get("glob"), check.get("prefix")
     derived = check.get("tool") == "Edit"
     if tool in WRITE_TOOLS:
@@ -428,7 +510,8 @@ def _cue_line(rules, words, ids):
                        key=lambda r: r["said_at"], reverse=True)[:3]
     line = ("say-once: if this is about a saved rule being broken, strike the existing rule with "
             "`say-once strike <id> --command \"<command prefix>\"` or `--path \"<glob>\"` (what "
-            "broke it) and `--why \"<what happened>\"`. If the person reports it broken more "
+            "broke it) and `--why \"<what happened>\"`. For a rule about code inside a folder, "
+            "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
             "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
     if picks:
@@ -485,10 +568,10 @@ def on_PreToolUse(payload, ctx):
 
 
 def _block_body(rule):
-    return "%s; it blocks `%s`" % (scope._body(rule), _check_text(rule))
+    return "%s; it blocks %s" % (scope._body(rule), _blocks_what(rule))
 
 
-def _count(payload, ctx):
+def _count(payload, ctx, post=False):
     if not _has_state(ctx):
         return None
     tool, tool_input, cwd = _call(payload, ctx)
@@ -499,7 +582,8 @@ def _count(payload, ctx):
     for rule in _rules(ctx):
         if rule["mode"] != "remind" or not rule["check"]:
             continue
-        if breaks(rule, tool, tool_input, ctx.root, cwd) != "sure":
+        if breaks(rule, tool, tool_input, ctx.root, cwd, payload.get("tool_response"),
+                  post) != "sure":
             continue
         rid = rule["id"]
         if not _in_context(ctx, rule) or state.has_item(ctx, STRUCK, rid):
@@ -525,7 +609,7 @@ def _count(payload, ctx):
 
 def on_PostToolUse(payload, ctx):
     try:
-        return _count(payload, ctx)
+        return _count(payload, ctx, post=True)
     except Exception:
         return None
 
@@ -552,6 +636,8 @@ def cmd_strike(argv, ctx):
     what = p.add_mutually_exclusive_group()
     what.add_argument("--command", help="literal command prefix that breaks the rule")
     what.add_argument("--path", help="glob of the files a write to breaks the rule")
+    p.add_argument("--forbid", help="with --path: only a write that adds this code there "
+                                    "breaks the rule")
     p.add_argument("--why", default="", help="what happened")
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
@@ -560,11 +646,13 @@ def cmd_strike(argv, ctx):
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return remember.fail("no active rule with that id in this project")
+    if a.forbid is not None and a.path is None:
+        return remember.fail("--forbid needs --path: the folder where this code is not allowed")
     value = a.command if a.command is not None else a.path
     if value is None or not value.strip():
         return remember.fail("this rule names no command or path to block: pass --command or --path")
     env = store.env_values
-    if _holds_secret(value, env):
+    if _holds_secret(value, env) or (a.forbid is not None and _holds_secret(a.forbid, env)):
         return remember.fail("a check cannot hold a secret")
     if a.why and _holds_secret(a.why, env):
         return remember.fail("the why of a strike cannot hold a secret")
@@ -572,6 +660,10 @@ def cmd_strike(argv, ctx):
         check = {"tool": "Bash", "prefix": value.strip()}
     else:
         check = {"tool": "Write", "glob": value.strip()}
+        # A strike on a code rule keeps its code, whatever glob it names: the folder is not blocked.
+        forbid = a.forbid if a.forbid is not None else (rule["check"] or {}).get("forbid")
+        if forbid is not None:
+            check["forbid"] = forbid
     was_block = rule["mode"] == "block"
     strikes = rule["strikes"] + 1
     reason = "strike %d" % strikes + (": " + " ".join(a.why.split()) if a.why.strip() else "")
@@ -619,4 +711,108 @@ def cmd_unblock(argv, ctx):
     return 0
 
 
-COMMANDS = {"strike": cmd_strike, "unblock": cmd_unblock}
+# ---------------------------------------------------------------- say-once check
+
+SCAN_MAX_FILES = 5000
+SCAN_MAX_SECONDS = 2.0
+SCAN_READ_MAX = 1 << 20
+_SCAN_SKIP = (".git", ".say-once", "node_modules")
+
+
+def _listed_files(root, glob):
+    """The files `glob` may reach, as paths relative to the root. In a git repository: the tracked
+    and the untracked files that git does not ignore. Elsewhere: a walk from the glob's folder that
+    skips dot-folders and node_modules."""
+    listed = gitrun.run(root, ["ls-files", "-z", "-co", "--exclude-standard"], 10)
+    if listed is not None and listed[0] == 0:
+        for rel in dict.fromkeys(listed[1].split("\0")):
+            if rel:
+                yield rel
+        return
+    start = scope._fixed_folders(scope.normalize_pattern(glob, root))
+    for dirpath, dirnames, filenames in os.walk(os.path.join(root, start), followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "node_modules")
+        for name in sorted(filenames):
+            yield os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")
+
+
+def scan(root, glob, code):
+    """([(path, line)], stopped_early): where the files under `glob` hold `code`. Never follows a
+    symlink; skips .git, .say-once, node_modules, .env files, CLAUDE.md files, files over 1 MiB
+    and binary files. Stops after SCAN_MAX_FILES files or SCAN_MAX_SECONDS seconds."""
+    places, seen, began = [], 0, time.monotonic()
+    for rel in _listed_files(root, glob):
+        parts = rel.split("/")
+        if parts[-1].startswith(".env") or parts[-1] in _RULE_FILES \
+                or any(p in _SCAN_SKIP for p in parts[:-1]) \
+                or not scope.glob_match(glob, rel, root):
+            continue
+        if seen >= SCAN_MAX_FILES or time.monotonic() - began > SCAN_MAX_SECONDS:
+            return places, True
+        seen += 1
+        full = os.path.join(root, rel)
+        try:
+            info = os.lstat(full)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > SCAN_READ_MAX:
+                continue
+            with open(full, "rb") as f:
+                data = f.read(SCAN_READ_MAX + 1)
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue
+        for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+            if code in line:
+                places.append((rel, number))
+    return places, False
+
+
+def code_rules(store):
+    """The active rules whose check forbids a piece of code."""
+    return [r for r in store.list("active") if (r.get("check") or {}).get("forbid")]
+
+
+def report_places(ctx, rule, env, limit=None):
+    """Print where a code rule is broken now, with every printed field scrubbed. Returns how many
+    places break it."""
+    check = rule["check"]
+    if _holds_secret(check["forbid"], env) or _holds_secret(check["glob"], env):
+        remember.say(ctx, "rule %s: its check holds a secret, so it was not scanned." % rule["id"])
+        return 0
+    places, early = scan(ctx.root, check["glob"], check["forbid"])
+    shown = places if limit is None else places[:limit]
+    if places:
+        remember.say(ctx, "rule %s: `%s` in `%s` is already there:" % (
+            rule["id"], remember._scrub(check["forbid"], env), remember._scrub(check["glob"], env)),
+            fields_scrubbed=True)
+    for rel, number in shown:
+        remember.say(ctx, "  %s:%d" % (remember._scrub(rel, env), number), fields_scrubbed=True)
+    if len(places) > len(shown):
+        remember.say(ctx, "  and %d more" % (len(places) - len(shown)))
+    if early:
+        remember.say(ctx, "The scan stopped early (over %d files or %g seconds): more places may "
+                          "exist." % (SCAN_MAX_FILES, SCAN_MAX_SECONDS))
+    return len(places)
+
+
+def cmd_check(argv, ctx):
+    p = Parser(prog="say-once check", allow_abbrev=False,
+               description="List every file and line that breaks a rule's code check. Exits 1 "
+                           "when any does. A literal match, comments and strings included.")
+    p.parse_args(argv)
+    store = _store(ctx)
+    rules = code_rules(store)
+    if not rules:
+        remember.say(ctx, "no rule has a code check")
+        return 0
+    env = secrets.load_env_values(ctx.root)
+    total = sum(report_places(ctx, rule, env) for rule in rules)
+    if not total:
+        remember.say(ctx, "no file breaks a code check (%d rule%s checked)"
+                     % (len(rules), "" if len(rules) == 1 else "s"))
+        return 0
+    remember.say(ctx, "places that break a code check: %d" % total)
+    return 1
+
+
+COMMANDS = {"strike": cmd_strike, "unblock": cmd_unblock, "check": cmd_check}

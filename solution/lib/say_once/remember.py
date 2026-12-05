@@ -193,6 +193,8 @@ def cmd_add(argv, ctx):
     p.add_argument("--by", required=True, choices=("person", "claude"), help="who said it")
     p.add_argument("--path", action="append", default=[], help="glob the rule applies to")
     p.add_argument("--command", action="append", default=[], help="command prefix it applies to")
+    p.add_argument("--forbid", help="code the rule bans inside the first --path: a write that "
+                                    "adds it is what the rule's check refuses")
     p.add_argument("--keyword", action="append", default=[], help="keyword it applies to")
     p.add_argument("--fails", action="append", default=[],
                    help="command prefix known not to work")
@@ -209,6 +211,15 @@ def cmd_add(argv, ctx):
     for rid in a.supersedes:
         if not store_mod.ID_RE.match(rid):
             return fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
+
+    check = None
+    if a.forbid is not None:
+        if not a.path:
+            return fail("--forbid needs --path: the folder where this code is not allowed")
+        from say_once import enforce  # lazy: enforce imports this module
+        if enforce._holds_secret(a.forbid, secrets.load_env_values(ctx.root)):
+            return fail("a check cannot hold a secret")
+        check = {"tool": "Write", "glob": a.path[0].strip(), "forbid": a.forbid}
 
     until_value = None
     if a.until_date is not None:
@@ -247,6 +258,8 @@ def cmd_add(argv, ctx):
         "fails": a.fails, "until": until_value, "anchors": a.anchor,
         "supersedes": a.supersedes,
     }
+    if check:
+        fields["check"] = check
     try:
         rule = store.add(fields)
     except store_mod.RuleError as e:
@@ -254,7 +267,6 @@ def cmd_add(argv, ctx):
     for rid in a.supersedes:
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
-    check = None
     if rule["scope"]["paths"]:  # only a path rule can get a check; skip the import otherwise
         from say_once import enforce  # lazy: enforce imports this module
         check = enforce.derive_check(rule)
@@ -268,6 +280,12 @@ def cmd_add(argv, ctx):
     if store.last_hits:
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
+    if (rule.get("check") or {}).get("forbid"):
+        _report_code_check(ctx, rule)
+    elif rule["scope"]["paths"] and not rule.get("check"):
+        say(ctx, "If this rule bans a literal piece of code inside that folder, save it again "
+                 "with `--forbid \"<the code>\"` and `--supersedes %s`: a check then refuses "
+                 "only that code, and `say-once check` lists where it is already." % rule["id"])
     overlaps = store.overlapping(rule)
     env = secrets.load_env_values(ctx.root)
     if overlaps:
@@ -282,6 +300,18 @@ def cmd_add(argv, ctx):
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
     return 0
+
+
+def _report_code_check(ctx, rule):
+    """After `add --forbid`: say what the check does, and show where the code is already."""
+    from say_once import enforce  # lazy: enforce imports this module
+    env = secrets.load_env_values(ctx.root)
+    code, glob = (_scrub(rule["check"][k], env) for k in ("forbid", "glob"))
+    say(ctx, "backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
+             "`say-once check` lists where it is broken now. Only the first --path gets the "
+             "check." % (code, glob), fields_scrubbed=True)
+    if enforce.report_places(ctx, rule, env, limit=5):
+        say(ctx, "Show the person these places. Fix them only if the person asks.")
 
 
 def cmd_why(argv, ctx):
@@ -328,6 +358,11 @@ def cmd_list(argv, ctx):
                 if scope[k]]
         if bits:
             say(ctx, _scrub("    scope " + "; ".join(bits), env))
+        check = rule.get("check") or {}
+        if check.get("forbid"):
+            say(ctx, "    check: forbids %s in %s" % (_scrub(check["forbid"], env),
+                                                     _scrub(check.get("glob", ""), env)),
+                fields_scrubbed=True)
     _, left_out = store_mod.block_rules(rules)
     if left_out:
         say(ctx, "Not in CLAUDE.md, injected at start: " + ", ".join(r["id"] for r in left_out))

@@ -63,7 +63,8 @@ macOS, `xcode-select -p`, to find a Python 3.9+. The git calls in `expire` run w
 Nothing else is written. The plugin never writes `CLAUDE.md`.
 
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
-id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`,
+id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`
+(a `glob` or a `prefix`, and for a glob it may also hold `forbid`, a piece of code),
 `mode`, `strikes`, `status`, `status_reason`, `supersedes`, `superseded_by`. Status is `active`,
 `expired`, `stale`, `retired` or `superseded`. `until` is one of `date`, `path_exists`,
 `path_absent`, `branch` or `text`. Strike counts live in the rule file.
@@ -169,6 +170,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   turns the rule into a `block`. PreToolUse then refuses every matching call. It also refuses
   Claude's own attempts to lift the block, unless your prompt asked for it.
 - **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.
+- **For a rule about code in a folder:** if the rule was saved with `--forbid "<code>"` (or
+  struck with it), the block refuses only a write that adds that code there, not every write in
+  the folder. See Extensions.
 
 ## Secrets
 
@@ -206,14 +210,15 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 | Command | What it does |
 |---|---|
-| `say-once add` | Save a rule, with `--text`, `--quote`, `--by`, and optional `--why`, scope, `--fails`, `--until-*`, `--anchor`, `--supersedes` |
+| `say-once add` | Save a rule, with `--text`, `--quote`, `--by`, and optional `--why`, scope, `--fails`, `--until-*`, `--anchor`, `--supersedes`, `--forbid` |
 | `say-once list [--all]` | List the rules; `--all` adds retired, expired and superseded ones |
 | `say-once why <id> <reason>` | Set the reason of a saved rule; nothing else changes |
 | `say-once forget <id> [--why]` | Retire a rule |
 | `say-once supersede <old> --by <new>` | Mark a rule as replaced, and print the CLAUDE.md block |
-| `say-once strike <id> --path G \| --command P [--why]` | Record that a rule was broken; the second strike makes it a block |
+| `say-once strike <id> --path G [--forbid C] \| --command P [--why]` | Record that a rule was broken; the second strike makes it a block |
 | `say-once unblock <id> [--why]` | Lift a block; only the person asks for this |
 | `say-once block` | Print the CLAUDE.md block as it should be now |
+| `say-once check` | List each file and line that breaks a rule saved with `--forbid`; exit 1 when any does |
 | `say-once tidy` | Report duplicates, contradictions and repeated CLAUDE.md lines |
 | `/say-once:rules [--all]` | Slash command: list the rules, with who, when and why |
 | `/say-once:forget <id> [--why "..."]` | Slash command: retire a rule |
@@ -230,7 +235,12 @@ Three extensions from the brief are built:
   noticed from what the tools report (the PostToolUseFailure error, or the output tail of a
   PostToolUse), not only from what you type. Claude saves the lesson, and later refuses it once.
 - **Back an instruction with a check:** a rule that keeps being broken becomes a hook check
-  (PreToolUse) that refuses the matching action. It is a hook check, not a test or a lint rule.
+  (PreToolUse) that refuses the matching action. For a rule about code inside a folder, save it
+  with `--forbid "<code>"`. After two strikes, only a write that adds that code there is refused;
+  other edits in the folder go through. `say-once check` lists each `file:line` that already
+  breaks one and exits 1, so it can run as a lint step. It matches a literal, comments and
+  strings included. Shell writes are not read at the time; `say-once check` finds them
+  afterwards. It is not a test.
 
 ## Uninstall
 

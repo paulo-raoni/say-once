@@ -108,6 +108,21 @@ def _only_keys(value, allowed, field):
         raise RuleError("%s has %d unknown key(s)" % (field, len(unknown)))
 
 
+FORBID_MIN, FORBID_MAX = 2, 80
+
+
+def _forbid(value):
+    """The literal code a check forbids: 2 to 80 characters, one line, no space at either end."""
+    value = _str(value, "check.forbid", allow_empty=False)
+    if not FORBID_MIN <= len(value) <= FORBID_MAX:
+        raise RuleError("check.forbid must be %d to %d characters" % (FORBID_MIN, FORBID_MAX))
+    if "\n" in value or "\r" in value:
+        raise RuleError("check.forbid must be on one line")
+    if value != value.strip():
+        raise RuleError("check.forbid cannot start or end with a space")
+    return value
+
+
 def validate(rec):
     """Return a normalized copy of `rec`, or raise RuleError."""
     _only_keys(rec, FIELDS, "rule")
@@ -170,12 +185,16 @@ def validate(rec):
     if check is None:
         r["check"] = None
     else:
-        _only_keys(check, ("tool", "prefix", "glob"), "check")
+        _only_keys(check, ("tool", "prefix", "glob", "forbid"), "check")
         if ("prefix" in check) == ("glob" in check):
             raise RuleError("check holds exactly one of prefix or glob")
         key = "prefix" if "prefix" in check else "glob"
         r["check"] = {"tool": _str(check.get("tool", ""), "check.tool", allow_empty=False),
                       key: _str(check[key], "check." + key, allow_empty=False)}
+        if "forbid" in check:
+            if key != "glob":
+                raise RuleError("check.forbid needs a glob, not a prefix")
+            r["check"]["forbid"] = _forbid(check["forbid"])
 
     if rec["mode"] not in ("remind", "block"):
         raise RuleError("mode must be remind or block")
@@ -220,7 +239,7 @@ def _scrub_free_text(rec, env_values, hits):
         if "branch" in until:
             until["branch"]["name"] = s(until["branch"]["name"])
     if rec.get("check"):
-        for k in ("tool", "prefix", "glob"):
+        for k in ("tool", "prefix", "glob", "forbid"):
             if k in rec["check"]:
                 rec["check"][k] = s(rec["check"][k])
     rec["status_reason"] = s(rec["status_reason"])
