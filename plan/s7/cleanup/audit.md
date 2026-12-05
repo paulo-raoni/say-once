@@ -600,3 +600,55 @@ Model: Sonnet 5.5. Two items, one commit.
   `tests/run-py39` OK; `./check` all good; secret search none. The three red-team files pass;
   I did not re-diff their `-v` lists against main this round, since only
   `remember.on_SessionStart` changed.
+
+## Landing review, fix round 3
+
+Reviewer: Opus 5.5 (claude-opus-5-5). Read: Revision 4, the "Fix round 3" section, and commit
+a4d9d5a.
+
+**Verdict: land.** No finding meets the rework rule.
+
+### Findings
+
+1. **Fixed: rule-file names.** A hook-level probe compared the branch with main for skipped
+   rule-file names in `.say-once/rules`. None prints a value on the branch:
+   - a prose name, `the staging password is <v>.json`;
+   - a name that is a whole token (`<github token>.json`) or holds one (`deploy-<token>-notes.json`);
+   - a name that is a random `.env` value;
+   - two names holding `.env` values that are also plugin words, `postgres` and `master`.
+
+   Main leaked all six. Entries that are not `.json`, and dot entries, are never listed: `files()`
+   reads only non-dot `.json` names, so they print nothing on either side.
+2. **Nothing else in the answer is unscrubbed.** The SessionStart answer marked `fields_scrubbed`
+   now holds only these:
+   - fixed sentences;
+   - hit kind labels;
+   - a count;
+   - the scrubbed skipped names;
+   - the protocol;
+   - recall lines made of the scrubbed text, why and author name, with `id` and `said_at` checked
+     by `store.validate` and `said_by` turned into a fixed word;
+   - the block-differs sentence.
+
+   I probed a hand-edited `said_at`, `id`, `said_by` and `status` each holding a prose secret in a
+   symlinked store. Each record is dropped by validation, so nothing prints, at SessionStart or in
+   `list`.
+3. **The new tests fail without the fix.** Predictions were written first.
+   - Dropping `said_by_name` from `_scrubbed_rule` failed only
+     `test_an_author_name_written_as_a_sentence_is_redacted_in_the_recall`.
+   - Printing the skipped names unscrubbed failed only
+     `test_a_skipped_rule_file_name_that_holds_a_secret_is_redacted`.
+   - Both were reverted by copying the file back; `git diff` is empty.
+4. **Gates.**
+   - Suite: 552 tests, OK, three runs each, with stable results. Main has 524; the branch has the
+     same 524 plus 28 new, all ok.
+   - Medians: main 17.33 s; branch 20.71 s with the new tests, and 17.42 s without them (+0.5%).
+   - Red-team `-v` (`test_secrets_redteam`, `test_store_redteam`, `test_backstop`): 100 results
+     on each side, OK, and the sorted lists are identical.
+   - The no-git run: OK, 32 skipped.
+   - `tests/run-py39`: 552 tests, OK, 34 skipped.
+   - `claude plugin validate solution`: passed. `./check`: all good.
+   - Secret search over `main...HEAD`: no hit.
+   - Main is still 8154acf and an ancestor of the branch, so the merged tree is the branch's tree.
+5. **Still open as hardening, not in this lane:** scope's "(why: …)" reminder redacts a reason
+   after a token, password or secret phrase in the text. It does the same on main.
