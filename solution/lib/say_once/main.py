@@ -132,7 +132,7 @@ def build_output(event, answers, root=None):
                                                    for k in ("context", "deny", "block"))
                        for a in answers)
         if has_text:
-            env_values = secrets.load_env_values(root)
+            env_values = secrets.output_env_values(root)
 
     def text_of(ans, key):
         value = ans.get(key)

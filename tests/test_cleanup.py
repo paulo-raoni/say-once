@@ -79,6 +79,92 @@ class CentralScrub(ProjectCase):
         self.assertGreater(checked, 20)
 
 
+COMMON_ENV = ("secret", "pass", "once", "rule", "test", "password", "admin", "changeme", "path",
+              "block")
+
+
+class OwnWordsSurvive(ProjectCase):
+    """A .env full of common words must not redact the plugin's own sentences and commands."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(".env", "".join("KEY_%d=%s\n" % (i, v) for i, v in enumerate(COMMON_ENV)))
+        for name in ("JWT_SECRET=secret\n", "DB_PASS=pass\n"):
+            with open(os.path.join(self.proj, ".env"), "a") as f:
+                f.write(name)
+        secrets.clear_env_cache()
+
+    def test_every_module_string_survives_build_output_and_say(self):
+        checked = 0
+        ctx = main.Ctx(self.proj, None, "unknown", None)
+        for info in pkgutil.iter_modules(say_once.__path__):
+            mod = __import__("say_once." + info.name, fromlist=["x"])
+            for name, value in vars(mod).items():
+                if isinstance(value, str) and len(value) > 20 and not name.startswith("__"):
+                    out = main.build_output("UserPromptSubmit", [{"context": value}], self.proj)
+                    got = out["hookSpecificOutput"]["additionalContext"]
+                    self.assertEqual(got, value.strip(), "%s.%s" % (info.name, name))
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        remember.say(ctx, value)
+                    self.assertEqual(buf.getvalue().rstrip("\n"), value.rstrip("\n"))
+                    checked += 1
+        self.assertGreater(checked, 20)
+
+    def test_the_reviews_examples_come_through(self):
+        for text in ("Never put a secret value in it", "replacing it with where the secret lives",
+                     "this would put a secret", "secrets removed before saving",
+                     "Never save a credential; save where it lives; pass `--path`",
+                     "run `say-once add` or /say-once:unblock r20260101-abcdef",
+                     "This rule is global", "repeats rule r20260101-abcdef",
+                     "Run `make test` instead"):
+            out = main.build_output("UserPromptSubmit", [{"context": text}], self.proj)
+            self.assertEqual(out["hookSpecificOutput"]["additionalContext"], text)
+
+    def test_function_local_templates_survive(self):
+        from say_once import backstop
+        hit = backstop.Hit(os.path.join(self.proj, "CLAUDE.md"), 2, True, "k", True,
+                           "github token")
+        ctx = main.Ctx(self.proj, None, "unknown", None)
+        text = backstop._message([hit], ctx)
+        out = main.build_output("PostToolUse", [{"context": text}], self.proj)
+        self.assertIn("where the secret lives", out["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_token_shaped_and_a_random_env_value_are_still_redacted(self):
+        random_value = "Qz" + "7vK" + "m2Xp9" + "Lw4Rt8" + "Nb3Yc6"
+        with open(os.path.join(self.proj, ".env"), "a") as f:
+            f.write("API_TOKEN=%s\nOTHER=%s\n" % (gh_token(), random_value))
+        secrets.clear_env_cache()
+        out = main.build_output("UserPromptSubmit", [{"context": "a %s b %s" % (
+            gh_token(), random_value)}], self.proj)
+        text = out["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn(gh_token()[:10], text)
+        self.assertNotIn(random_value, text)
+
+    def test_the_symlink_case_still_redacts_with_these_values(self):
+        env_path = os.path.join(self.proj, ".env")
+        with open(env_path) as f:
+            env_text = f.read()
+        os.remove(env_path)
+        rule_id = self.add()  # saved before the .env exists: save-time scrubbing is unchanged
+        with open(env_path, "w") as f:
+            f.write(env_text)
+        secrets.clear_env_cache()
+        path = os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")
+        with open(path, encoding="utf-8") as f:
+            rule = json.load(f)
+        rule["why"] = "because " + gh_token()
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rule, f)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.rename(os.path.join(self.proj, ".say-once"), elsewhere)
+        os.symlink(elsewhere, os.path.join(self.proj, ".say-once"))
+        text = context_of(self.hook("SessionStart", {}))
+        self.assertIn(rule_id, text)
+        self.assertNotIn(gh_token()[:12], text)
+        self.assertIn("say-once add", text)  # the plugin's own command is intact
+
+
 class TidyQuote(ProjectCase):
     def test_a_token_after_80_characters_is_not_cut_into_a_prefix(self):
         line = "x" * 80 + " " + gh_token()

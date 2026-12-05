@@ -10,6 +10,7 @@ import functools
 import math
 import os
 import re
+import sys
 from urllib.parse import quote, quote_plus
 
 SECRET = "[secret]"
@@ -315,6 +316,58 @@ def _parse_env_value(raw):
 # project's .env files are read once, not once per module. main.dispatch and main.run_cli call
 # clear_env_cache() first, because a long-lived caller (the tests) edits .env between runs.
 _ENV_CACHE = {}
+
+
+_OWN_TEXT = {"count": -1, "text": ""}
+
+
+def _strings_in(value, out, seen, depth=0):
+    """Collect every string held by a module-level value: constants, tuples of words, and the
+    string constants inside functions and classes (templates, command names, option names)."""
+    if depth > 6 or id(value) in seen:
+        return
+    seen.add(id(value))
+    if isinstance(value, str):
+        out.append(value)
+    elif isinstance(value, (tuple, list, set, frozenset)):
+        for item in value:
+            _strings_in(item, out, seen, depth + 1)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _strings_in(key, out, seen, depth + 1)
+            _strings_in(item, out, seen, depth + 1)
+    elif isinstance(value, type):
+        for item in vars(value).values():
+            _strings_in(item, out, seen, depth + 1)
+    elif hasattr(value, "__code__"):
+        _strings_in(value.__code__, out, seen, depth + 1)
+    elif hasattr(value, "co_consts"):
+        _strings_in(value.co_consts, out, seen, depth + 1)
+
+
+def own_text():
+    """All the plugin's own fixed words, lower-cased, as one string. Built once per process
+    (again if more of the plugin's modules were loaded since)."""
+    names = sorted(n for n in sys.modules if n.startswith("say_once."))
+    if _OWN_TEXT["count"] != len(names):
+        out, seen = [], set()
+        for name in names:
+            mod = sys.modules[name]
+            for key, value in list(vars(mod).items()):
+                if key not in ("_ENV_CACHE", "_OWN_TEXT"):  # these hold the .env values
+                    _strings_in(value, out, seen)
+        _OWN_TEXT["text"] = "\n".join(out).lower()
+        _OWN_TEXT["count"] = len(names)
+    return _OWN_TEXT["text"]
+
+
+def output_env_values(root):
+    """The .env values for the pass over what the plugin prints. A value that is one of the
+    plugin's own words ("secret", "once", "rule", "pass") is left out: matching it would redact
+    the plugin's fixed sentences and commands. Rule text was already scrubbed with every value
+    when it was saved, and the per-module scrubs still use every value."""
+    text = own_text()
+    return [v for v in load_env_values(root) if v.lower() not in text]
 
 
 def clear_env_cache():

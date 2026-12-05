@@ -27,8 +27,9 @@ import time
 from say_once import gitrun, secrets, state
 from say_once import store as store_mod
 
-# One git call may take up to GIT_TIMEOUT, but all the git calls of one hook share GIT_BUDGET, so
-# in practice a call is cut by the budget left (the budget is the smaller number).
+# One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
+# GIT_BUDGET, so in practice a call is cut by the budget left. The history read has its own
+# timeout (HISTORY_TIMEOUT).
 GIT_TIMEOUT = 3.0
 GIT_BUDGET = 2.0
 TEXT_ASK_MAX = 3

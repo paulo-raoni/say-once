@@ -161,7 +161,7 @@ def _block_report(store, root, rules=None, env=None):
 def say(ctx, text):
     """Print one command-line answer, scrubbed with the project's .env values. Every command
     that prints goes through here, so no printed line can carry a secret."""
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
+    clean, _ = secrets.scrub(text, secrets.output_env_values(ctx.root))
     sys.stdout.write(clean.rstrip("\n") + "\n")
 
 

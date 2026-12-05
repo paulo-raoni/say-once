@@ -311,3 +311,46 @@ this scrub, and its test of "strings scrub to themselves" uses no `.env` at all.
 
    Afterwards I removed the project, its transcript folder and its data folder, and no `claude -p`
    is running.
+
+## Fix round (Revision 2)
+
+Model: Sonnet 5.5 (claude-sonnet-5-5).
+
+**Finding 1, the central pass redacted the plugin's own words.** Fixed in `secrets.py`,
+`main.py`, `remember.py`.
+- `secrets.output_env_values(root)` is the `.env` list for the central pass only (`build_output`
+  and `remember.say`). It leaves out any value that occurs, case-insensitively, inside the
+  plugin's own text. `secrets.own_text()` builds that text once per process (again only if more
+  plugin modules were loaded): every string held by a module-level value of any loaded
+  `say_once.*` module, including tuples, dict keys (command names), and the string constants
+  inside functions and classes. That covers templates written inside functions, such as the
+  backstop and guard messages, and option names such as `--path`. The two caches that hold `.env`
+  values (`_ENV_CACHE`, `_OWN_TEXT`) are skipped, or every value would count as "own".
+- Known secret shapes, encodings and the other checks are unchanged in the central pass. The
+  save-time scrub and the per-module scrubs still use every `.env` value; a rule that holds
+  "test" is still scrubbed when saved.
+- Tests (class `OwnWordsSurvive`, with a `.env` of `secret pass once rule test password admin
+  changeme path block`, plus `JWT_SECRET=secret` and `DB_PASS=pass`): every module-level string
+  over 20 characters comes through `build_output` and `say` unchanged; the review's examples
+  (nudge, backstop, guard, CLI, protocol, `say-once` commands, "This rule is global", tidy's
+  "repeats rule") come through; a template written inside a function (the backstop message)
+  comes through; a token-shaped and a random `.env` value are still redacted; the judge's
+  symlink case still redacts the token and keeps `say-once add` intact.
+- Mutation, prediction first: return every `.env` value (no filtering). Predicted: the three
+  tests about the plugin's words fail, the token/random test and all old tests stay green.
+  Result: those three failed, and also the symlink test, which I had not counted: it asserts
+  that `say-once add` is intact in the same output, so it fails when `once` redacts it. That is
+  right, not a coupling. Nothing else failed. Reverted by copying the file back; `git diff
+  --stat` shows only the intended files.
+
+**Finding 2.** `expire.py` comment now reads "the budgeted git calls of one hook share
+GIT_BUDGET; the history read has its own timeout (HISTORY_TIMEOUT)".
+
+**Gates, again.** Suite 546 tests OK (524 old plus 22 new). Timing, median of three: 17.56 s
+without the new tests (main 17.52 s, +0.2%); 19.24 s with them. No-git run OK, 32 skipped.
+`tests/run-py39` OK, 34 skipped. `./check` all good, `claude plugin validate` passes. Secret
+search over the new lines: none.
+
+One limit to know: a real secret whose value is also a word in the plugin's text (for example
+`changeme` if some sentence held it) is no longer redacted by the central pass. It is still
+redacted at save time and by the per-module scrubs.
