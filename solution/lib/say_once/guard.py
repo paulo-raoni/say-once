@@ -503,7 +503,7 @@ def _find_only_reads(segment):
     return True
 
 
-def _quote_aware_segments(command, with_pipes=False):
+def _quote_aware_segments(command, with_pipes=False, ignore_quotes=False):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
     quoted argument stays in its command.
 
@@ -513,7 +513,8 @@ def _quote_aware_segments(command, with_pipes=False):
     With `with_pipes` it returns (segment, piped) pairs: `piped` is True for a segment that
     follows a single `|` or `|&` (not `||`) and so takes the pipe's output as its input. In that
     mode `>|` is a redirect and does not split. Without it, the result and the splits are those
-    every other caller relies on."""
+    every other caller relies on. With `ignore_quotes` a quote character opens nothing (only for
+    the pipe check, where an apostrophe in a heredoc body or a comment must not hide a pipe)."""
     segments, flags, current, quote, i = [], [], [], None, 0
     piped = False  # whether the segment being built follows a pipe
     while i < len(command):
@@ -528,7 +529,7 @@ def _quote_aware_segments(command, with_pipes=False):
         elif ch == "\\" and i + 1 < len(command):
             current.append(ch + command[i + 1])
             i += 1
-        elif ch in "'\"":
+        elif ch in "'\"" and not ignore_quotes:
             quote = ch
             current.append(ch)
         elif ch in ";&|\n":
@@ -645,8 +646,8 @@ def _pipe_target_ok(segment, piped):
         return False
     try:
         words = shlex.split(segment)
-    except ValueError:
-        return False
+    except ValueError:  # a stray quote (from a heredoc body or a comment): read it without quotes
+        words = re.sub(r"['\"]", "", segment).split()
     if not words:
         return True
     if _system_program(words[0], {"xargs"}):
@@ -677,9 +678,15 @@ def _pipes_into_non_reader(command):
     reader: `find .say-once | xargs rm` must not get past the first word's check."""
     if not _names_store_unquoted(command):
         return False
-    for segment, piped in _quote_aware_segments(command, with_pipes=True):
-        if (piped or _runs_xargs(segment)) and not _pipe_target_ok(segment, piped):
-            return True
+    splits = [_quote_aware_segments(command, with_pipes=True)]
+    if "<<" in command or re.search(r"(?:^|\s)#", command):
+        # A heredoc body or a comment may hold an apostrophe that is no quote to the shell: the
+        # lines after it are ordinary pipelines. Stricter, and only on such a line.
+        splits.append(_quote_aware_segments(command, with_pipes=True, ignore_quotes=True))
+    for split in splits:
+        for segment, piped in split:
+            if (piped or _runs_xargs(segment)) and not _pipe_target_ok(segment, piped):
+                return True
     # `>(cmd)` takes the output of the command it is given to, as a pipe target does.
     for opener, inner in _typed_substitutions(command):
         if opener == ">(" and any(not _pipe_target_ok(seg, True)
@@ -688,54 +695,76 @@ def _pipes_into_non_reader(command):
     return False
 
 
-def _matching_paren(text, start):
-    """The index of the `)` that closes a `(` just before `start`, or len(text). Quotes are not
-    read: the shell's own quoting cannot be trusted from outside (an apostrophe in a heredoc body
-    or a comment is not a quote), and a wrong guess here hides a command."""
-    depth = 1
-    for i in range(start, len(text)):
-        if text[i] == "(":
-            depth += 1
-        elif text[i] == ")":
-            depth -= 1
-            if depth == 0:
-                return i
-    return len(text)
-
-
 def _substitutions(command):
     """The inner text of every $(...), `...`, <(...), >(...) and subshell (...) in the raw text,
-    at every depth, each as its own command. Quotes, heredocs and comments are ignored: judging
-    more text than the shell would run is only stricter (a literal '$(rm -rf .say-once)' in single
-    quotes is refused too). For each opener the text up to its matching `)` is judged, and the
-    rest of the text from there too, in case a `)` inside a quote ended the first early."""
-    return [inner for _, inner in _typed_substitutions(command)]
+    at every depth, each as its own command. It looks only at a command that names .say-once or
+    an instruction file: any other command is not this guard's business, and the scan must cost
+    nothing there. Quotes, heredocs and comments are ignored: judging more text than the shell
+    would run is only stricter (a literal '$(rm -rf .say-once)' in single quotes is refused too)."""
+    if ".say-once" not in command and not _NAMES_INSTRUCTIONS.search(command):
+        return []
+    inners = {inner for _, inner in _typed_substitutions(_without_literal_heredocs(command))}
+    # An inner text that names neither can write neither (a variable set outside it is not seen
+    # by the checks on main either).
+    return [i for i in inners if ".say-once" in i or _NAMES_INSTRUCTIONS.search(i)]
+
+
+_HEREDOC_QUOTED = re.compile(r"<<(-?)\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\(\w+))")
+# A heredoc whose text the shell runs, or that feeds a program that runs it: its body is judged.
+_HEREDOC_RUNS = re.compile(r"\b(?:sh|bash|zsh|dash|ksh|eval|source|xargs|python[0-9.]*|node|nodejs|"
+                           r"perl|ruby)\b")
+
+
+def _without_literal_heredocs(command):
+    """`command` without the body of a quoted heredoc (`<<'EOF'`): the shell takes that text
+    literally, so a `$(...)` in a commit message is no substitution. A heredoc that feeds a shell
+    or an interpreter keeps its body."""
+    if "<<" not in command:
+        return command
+    lines, out, delimiter, strip = command.split("\n"), [], None, False
+    for line in lines:
+        if delimiter is not None:
+            if (line.lstrip("\t") if strip else line) == delimiter:
+                delimiter = None
+                out.append(line)
+            continue
+        out.append(line)
+        m = _HEREDOC_QUOTED.search(line)
+        if m and not _HEREDOC_RUNS.search(line):
+            delimiter = m.group(2) or m.group(3) or m.group(4)
+            strip = bool(m.group(1))
+    return "\n".join(out)
 
 
 def _typed_substitutions(command):
-    """(opener, inner text) pairs: the opener is "$(", "`", "<(", ">(" or "(". See
-    _substitutions."""
-    found, i = [], 0
-    while i < len(command):
+    """(opener, inner text) pairs: the opener is "$(", "`", "<(", ">(" or "(". One linear pass
+    with a stack. Each opener is judged only up to its own close; an opener that never closes is
+    judged to the end of the text, the outermost one only (it holds the others)."""
+    found, stack, i, n = [], [], 0, len(command)
+    while i < n:
         ch = command[i]
         if ch == "\\":
             i += 2
             continue
         if ch == "(":
             opener = command[i - 1] + "(" if i and command[i - 1] in "$<>" else "("
-            end = _matching_paren(command, i + 1)
-            found.append((opener, command[i + 1:end]))
-            if end < len(command):
-                found.append((opener, command[i + 1:]))
+            stack.append((opener, i + 1))
+        elif ch == ")":
+            for k in range(len(stack) - 1, -1, -1):
+                if stack[k][0] != "`":
+                    opener, start = stack.pop(k)
+                    found.append((opener, command[start:i]))
+                    break
         elif ch == "`":
-            j = i + 1
-            while j < len(command) and command[j] != "`":
-                j += 2 if command[j] == "\\" else 1
-            found.append(("`", command[i + 1:j]))
-            if j < len(command):
-                found.append(("`", command[i + 1:]))
-            # no skip: a `(` inside is found by this scan, as the shell may run it
+            if stack and stack[-1][0] == "`":
+                _, start = stack.pop()
+                found.append(("`", command[start:i]))
+            else:
+                stack.append(("`", i + 1))
         i += 1
+    if stack:
+        opener, start = stack[0]
+        found.append((opener, command[start:]))
     return found
 
 

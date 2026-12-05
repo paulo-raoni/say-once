@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 import support
@@ -251,6 +252,59 @@ class Item2Pipes(GuardCase):
                          [False, True, False, False, True, False, False, False])
         self.assertEqual([t.strip() for t, _ in pairs],
                          ["a", "b", "", "c", "d >| e", "f", "g", "h"])
+
+
+class Revision3(GuardCase):
+    def test_everyday_store_reads_with_parens_stay_allowed(self):
+        self.assertAllowed([
+            "jq -r '.[] | select(.status == \"active\") | .text' .say-once/rules/*.json",
+            "grep -E '(npm|yarn)' .say-once/rules/a.json",
+            'echo "Rules: $(ls .say-once/rules | wc -l)"',
+            "git log --format='%h (%an)' -- .say-once | head",
+        ])
+
+    def test_a_commit_message_that_quotes_a_find_stays_allowed(self):
+        """The message of main's 05c0e4d (quoted here, no git needed) holds `rm -rf $(echo .say-once)` in prose."""
+        msg = ("fix(guard): refuse store writes through find in its obfuscated forms\n\n"
+               "`find .say-once` with brace expansion, a quoted action, or the path given through a "
+               "command substitution was let through. The store name also ends at a backtick or "
+               "`)`, which closes `rm -rf $(echo .say-once)` too. Read-only finds such as "
+               "`-exec cat {} \\;` stay allowed.")
+        self.assertIn(".say-once", msg)
+        self.assertIsNone(self.bash("git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\"" % msg))
+
+    def test_a_pipeline_after_a_heredoc_or_a_comment_is_judged(self):
+        self.assertRefused([
+            "cat <<'EOF'\nit's\nEOF\nfind .say-once | xargs rm",
+            "# it's a comment\nfind .say-once -type f | xargs rm",
+            "# don't worry\nls .say-once |& xargs rm",
+            "# it's fine\ncat .say-once/rules/a.json | sh",
+            "# it's fine\nxargs rm < list; ls .say-once",
+            "ls .say-once | xargs rm  # it's",
+        ])
+
+    def test_a_comment_does_not_refuse_a_reader(self):
+        self.assertAllowed(["# it's fine\nls .say-once | wc -l",
+                            "cat <<'EOF'\nit's\nEOF\nfind .say-once | wc -l"])
+
+    def test_the_scan_costs_nothing_on_other_commands(self):
+        body = "".join("    x%d = f(g(h(%d)))  # (a (b\n" % (i, i) for i in range(2000))
+        plain = "cat > app.py <<'EOF'\n" + body + "EOF\n"
+        named = plain + "ls .say-once | wc -l\n"
+        unquoted = named.replace("<<'EOF'", "<<EOF")  # its body is scanned, not skipped
+        for cmd, limit in ((plain, 0.2), (named, 0.5), (unquoted, 0.5)):
+            start = time.time()
+            self.bash(cmd)
+            took = time.time() - start
+            self.assertLess(took, limit, "guard took %.2f s" % took)
+
+    def test_a_heredoc_that_feeds_a_shell_keeps_its_body(self):
+        self.assertRefused(["sh <<'EOF'\n$(rm -rf .say-once)\nEOF",
+                            "cat <<EOF\n$(rm -rf .say-once)\nEOF"])
+
+    def test_an_unclosed_opener_is_judged_once(self):
+        self.assertEqual(len(guard._substitutions("( " * 500 + "ls .say-once")), 1)
+        self.assertRefused(["ls .say-once; (rm -rf .say-once"])
 
 
 class Item3Substitutions(GuardCase):

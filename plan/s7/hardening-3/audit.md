@@ -212,7 +212,8 @@ Executor: Sonnet 5.5. Revision 2 of TASK.md, from the landing review (verdict "r
    - **Accepted cost:** a literal `'$(rm -rf .say-once)'` in single quotes, or a commit or PR
      message that quotes a store writer inside backticks or parentheses, is refused. Replaying the
      last 60 commit messages of main as `git commit -m "$(cat <<'EOF' ...)"` against the previous
-     guard: 2 are newly refused, both messages of this lane that quote store commands in backticks;
+     guard: 2 were newly refused (corrected in Fix round 2: one is this lane's a038925, the other is main's
+     05c0e4d, which quotes `rm -rf $(echo .say-once)`);
      the other 58 are judged as before. (I wrote the earlier commit without such quoting.)
 2. **Subshells (finding 7).** The same scan judges the text inside `( ... )`. Refused:
    `(rm -rf .say-once)`, `( rm -rf .say-once )`, `$( (rm -rf .say-once) )`.
@@ -359,3 +360,49 @@ costs time that grows with the square of the command's length, on every Bash com
 - The merged tree: main is still 8d2061b, so the merge is a fast-forward. A clean archive of the
   branch passed (646, OK), and a clean archive of main passed (628, OK).
 - Sonnet e2e: green (finding 9).
+
+## Fix round 2
+
+Executor: Sonnet 5.5. Revision 3 of TASK.md, from the second landing review ("rework").
+
+1. **Scan only when it matters.** `_substitutions` returns nothing unless the command holds
+   `.say-once` or an instruction file name. Inner texts that name neither are not judged (they
+   cannot write either; a variable set outside is not seen by main's checks either). Every other
+   command is judged as on main.
+2. **One linear pass.** `_typed_substitutions` uses a stack: each `(`, `$(`, `<(`, `>(` and
+   backtick is judged only up to its own close; never the rest of the line. Unclosed openers: only
+   the outermost is judged, to the end, once. The "rest of the text" candidates, and with them the
+   after-backtick line the reviewer found untested (finding 12), are gone. `shlex` failing on a
+   pipe target now reads the words without quotes instead of refusing, so the review's three
+   everyday reads are allowed again (`jq ... select(...) ... .say-once/rules/*.json`,
+   `grep -E '(npm|yarn)' ...`, `echo "Rules: $(ls .say-once/rules | wc -l)"`).
+   - **Added, and not in the revision:** the body of a quoted heredoc (`<<'EOF'`) is not scanned
+     for substitutions, because the shell takes it literally. This is what lets main's 05c0e4d
+     message, which quotes `rm -rf $(echo .say-once)` in backticks, pass in the commit form. A
+     heredoc whose line holds a shell, `eval`, `source`, `xargs` or an interpreter keeps its body
+     (`sh <<'EOF'` runs it); an unquoted heredoc is scanned. Tests for both.
+3. **Performance gate** (2,000 lines with parens, as a `cat > app.py <<'EOF'` heredoc; this
+   machine, Python 3.13): plain 0.08 s (limit 0.2); naming `.say-once` once, 0.08 s quoted and
+   0.17 s with an unquoted `<<EOF` body (limit 0.5). The test checks all three. On the previous
+   commit the named case did not finish in over 10 minutes and I stopped it.
+4. **Pipes after a heredoc or a comment.** On a line that names the store and holds `<<` or a
+   word-start `#`, the pipe and `xargs` check also runs over a split that ignores quotes. Refused:
+   the review's repros (heredoc with "it's" then `find .say-once | xargs rm`, the comment forms,
+   `|& xargs rm`, `| sh`, `xargs rm < list`, and a trailing `# it's` after a pipe). **Accepted
+   cost:** on such a line a quoted `|` or an apostrophe in a pipe target can refuse a reader, e.g.
+   `jq '.[] | select(.a)' .say-once/rules/*.json  # note`; and a commit message that is a heredoc
+   naming the store and holding a prose `|` line (this lane's own a038925 is the one such message
+   of the last 60 on main that is newly refused).
+5. **README** pipe sentence corrected (it now holds after heredocs and comments, and says the scan
+   runs only on a command naming the store or an instruction file); the 05c0e4d line corrected
+   above.
+6. **Finding 12:** the line is removed, not tested.
+
+**Gates.** Suite 653 tests OK; no-git run OK (39 skipped); `tests/run-py39` OK (41 skipped);
+`claude plugin validate solution` passes with warnings; `./check` all good. New tests fail on the
+previous commit (10 failures in the 6 non-timing tests; the performance test did not finish).
+Mutation: making `_without_literal_heredocs` a no-op, predicted to fail only the 05c0e4d test:
+exactly that one failed. Restored; `git status` shows only intended files.
+
+**Out of scope, listed:** brace groups, function bodies and `if ... then` around a store write
+(finding 7), for the hardening list.
