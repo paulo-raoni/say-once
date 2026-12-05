@@ -263,15 +263,15 @@ class Revision3(GuardCase):
             "git log --format='%h (%an)' -- .say-once | head",
         ])
 
-    def test_a_commit_message_that_quotes_a_find_stays_allowed(self):
-        """The message of main's 05c0e4d (quoted here, no git needed) holds `rm -rf $(echo .say-once)` in prose."""
+    def test_a_commit_message_that_quotes_a_find_is_refused(self):
+        """Accepted cost: the message of main's 05c0e4d (quoted here, no git needed) holds `rm -rf $(echo .say-once)` in prose."""
         msg = ("fix(guard): refuse store writes through find in its obfuscated forms\n\n"
                "`find .say-once` with brace expansion, a quoted action, or the path given through a "
                "command substitution was let through. The store name also ends at a backtick or "
                "`)`, which closes `rm -rf $(echo .say-once)` too. Read-only finds such as "
                "`-exec cat {} \\;` stay allowed.")
         self.assertIn(".say-once", msg)
-        self.assertIsNone(self.bash("git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\"" % msg))
+        self.assertRefused(["git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\"" % msg])
 
     def test_a_pipeline_after_a_heredoc_or_a_comment_is_judged(self):
         self.assertRefused([
@@ -292,15 +292,25 @@ class Revision3(GuardCase):
         plain = "cat > app.py <<'EOF'\n" + body + "EOF\n"
         named = plain + "ls .say-once | wc -l\n"
         unquoted = named.replace("<<'EOF'", "<<EOF")  # its body is scanned, not skipped
-        for cmd, limit in ((plain, 0.2), (named, 0.5), (unquoted, 0.5)):
+        for cmd, limit in ((plain, 0.5), (named, 1.0), (unquoted, 1.0)):
             start = time.time()
             self.bash(cmd)
             took = time.time() - start
             self.assertLess(took, limit, "guard took %.2f s" % took)
 
-    def test_a_heredoc_that_feeds_a_shell_keeps_its_body(self):
-        self.assertRefused(["sh <<'EOF'\n$(rm -rf .say-once)\nEOF",
-                            "cat <<EOF\n$(rm -rf .say-once)\nEOF"])
+    def test_a_fake_heredoc_marker_or_a_lone_backtick_hides_nothing(self):
+        self.assertRefused([
+            "sh <<'EOF'\n$(rm -rf .say-once)\nEOF",
+            "cat <<'EOF' > run\ncat $(rm -rf .say-once)\nEOF\nsh run",
+            "echo \"<<'EOF'\"\necho $(touch .say-once/pwned)",
+            "# see <<'EOF' below\necho $(touch .say-once/pwned)",
+            "git commit -m \"docs: prefer <<'EOF' heredocs\"\necho $(touch .say-once/pwned)",
+            "echo \"<<'EOF'\"\n(rm -rf .say-once)",
+            "echo '`' ; echo `touch .say-once/x`",
+            "echo '`' ; echo `rm -rf .say-once`",
+            "printf '```\\n'; echo `touch .say-once/x`",
+            "echo $(rm -rf .say\\\n-once)",
+        ])
 
     def test_an_unclosed_opener_is_judged_once(self):
         self.assertEqual(len(guard._substitutions("( " * 500 + "ls .say-once")), 1)

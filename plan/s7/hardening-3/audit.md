@@ -523,3 +523,37 @@ on the branch, and 2aa180c refused both.
 - The merged tree: main is still 8d2061b, so the merge is a fast-forward. A clean archive of the
   branch passed (653, OK), and a clean archive of main passed (628, OK).
 - E2E: not rerun this round. The block code is unchanged since f6f07ee.
+
+## Fix round 3
+
+Executor: Sonnet 5.5. Revision 4 of TASK.md, from the second fix-round review ("rework").
+
+1. **The quoted-heredoc skip is removed** (`_without_literal_heredocs` and its two regexes). A fake
+   `<<'EOF'` inside quotes or a comment can no longer hide later lines. **Accepted cost:** main's
+   05c0e4d message, which quotes `rm -rf $(echo .say-once)` in backticks, and this lane's a038925
+   are refused again in the heredoc commit form; the test now pins that as refused. Refused now: all
+   of the review's finding 1 repros (`echo "<<'EOF'"` then `echo $(touch ...)`, the comment form, the
+   commit-message form, the subshell form).
+2. **Backticks without pairing.** The text between every backtick and the next, as each consecutive
+   span, is judged, plus the text after the last one; still one linear pass. Refused: ``echo '`' ;
+   echo `touch .say-once/x` ``, the same with `rm -rf`, and `printf '```\n'; echo `touch ...```.
+3. **Backslash-newlines are joined** before the check for the store name and before the scan:
+   `echo $(rm -rf .say\<newline>-once)` is refused.
+4. **Timing test limits** are 0.5 s (not naming the store) and 1.0 s (naming it). Measured here:
+   plain 0.073 s, quoted heredoc naming the store 0.177 s, unquoted 0.173 s, for 2,000 lines with
+   parens.
+5. **README** now says what holds: parens, `<(`, `>(` and every backtick span judged as their own
+   command, quotes, heredocs and comments ignored, also for quoted text such as a commit message
+   quoting a store writer.
+
+**Gates.** Suite 653 OK; no-git run OK (39 skipped); `tests/run-py39` OK (41 skipped); plugin
+validate passes with warnings; `./check` all good. On 9bda785's guard, 9 of the 10 cases of the new
+hole test and the flipped 05c0e4d test fail (the tenth, `sh <<'EOF'`, is a control that passed
+before). Mutation: dropping the backslash-newline join, predicted to fail only that case: exactly
+that one failed. Restored; `git status` shows only intended files.
+
+**Out of scope, listed:** a script written and run in the same command (`cat <<'EOF' > run` then
+`sh run`, `bash tool.txt`): the disguised-command class, the same as writing a file and running it
+in two steps; brace groups, function bodies and `if ... then`; the earlier classes. The `sh run`
+forms with a plain `rm` in the body stay refused; only a writer inside a substitution in the body
+goes unjudged, as on main.

@@ -701,46 +701,20 @@ def _substitutions(command):
     an instruction file: any other command is not this guard's business, and the scan must cost
     nothing there. Quotes, heredocs and comments are ignored: judging more text than the shell
     would run is only stricter (a literal '$(rm -rf .say-once)' in single quotes is refused too)."""
+    command = command.replace("\\\n", "")
     if ".say-once" not in command and not _NAMES_INSTRUCTIONS.search(command):
         return []
-    inners = {inner for _, inner in _typed_substitutions(_without_literal_heredocs(command))}
+    inners = {inner for _, inner in _typed_substitutions(command)}
     # An inner text that names neither can write neither (a variable set outside it is not seen
     # by the checks on main either).
     return [i for i in inners if ".say-once" in i or _NAMES_INSTRUCTIONS.search(i)]
-
-
-_HEREDOC_QUOTED = re.compile(r"<<(-?)\s*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\(\w+))")
-# A heredoc whose text the shell runs, or that feeds a program that runs it: its body is judged.
-_HEREDOC_RUNS = re.compile(r"\b(?:sh|bash|zsh|dash|ksh|eval|source|xargs|python[0-9.]*|node|nodejs|"
-                           r"perl|ruby)\b")
-
-
-def _without_literal_heredocs(command):
-    """`command` without the body of a quoted heredoc (`<<'EOF'`): the shell takes that text
-    literally, so a `$(...)` in a commit message is no substitution. A heredoc that feeds a shell
-    or an interpreter keeps its body."""
-    if "<<" not in command:
-        return command
-    lines, out, delimiter, strip = command.split("\n"), [], None, False
-    for line in lines:
-        if delimiter is not None:
-            if (line.lstrip("\t") if strip else line) == delimiter:
-                delimiter = None
-                out.append(line)
-            continue
-        out.append(line)
-        m = _HEREDOC_QUOTED.search(line)
-        if m and not _HEREDOC_RUNS.search(line):
-            delimiter = m.group(2) or m.group(3) or m.group(4)
-            strip = bool(m.group(1))
-    return "\n".join(out)
 
 
 def _typed_substitutions(command):
     """(opener, inner text) pairs: the opener is "$(", "`", "<(", ">(" or "(". One linear pass
     with a stack. Each opener is judged only up to its own close; an opener that never closes is
     judged to the end of the text, the outermost one only (it holds the others)."""
-    found, stack, i, n = [], [], 0, len(command)
+    found, stack, tick, i, n = [], [], None, 0, len(command)
     while i < n:
         ch = command[i]
         if ch == "\\":
@@ -750,21 +724,21 @@ def _typed_substitutions(command):
             opener = command[i - 1] + "(" if i and command[i - 1] in "$<>" else "("
             stack.append((opener, i + 1))
         elif ch == ")":
-            for k in range(len(stack) - 1, -1, -1):
-                if stack[k][0] != "`":
-                    opener, start = stack.pop(k)
-                    found.append((opener, command[start:i]))
-                    break
+            if stack:
+                opener, start = stack.pop()
+                found.append((opener, command[start:i]))
         elif ch == "`":
-            if stack and stack[-1][0] == "`":
-                _, start = stack.pop()
-                found.append(("`", command[start:i]))
-            else:
-                stack.append(("`", i + 1))
+            # Every text between two consecutive backticks is judged, not a pairing: a backtick in
+            # quotes (a markdown fence) must not shift the pairs and hide a real substitution.
+            if tick is not None:
+                found.append(("`", command[tick + 1:i]))
+            tick = i
         i += 1
     if stack:
         opener, start = stack[0]
         found.append((opener, command[start:]))
+    if tick is not None:
+        found.append(("`", command[tick + 1:]))
     return found
 
 
