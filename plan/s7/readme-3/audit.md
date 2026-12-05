@@ -61,3 +61,28 @@ Findings:
 ## Fix round
 
 README only: `eval` limit now says "any string" (probed: `eval rm -rf .say-once` and `eval "rm -rf .say-once"` allowed, `bash -c "rm -rf .say-once"` refused); the glob example sits under "does not name `.say-once` exactly"; the deletion limit notes git can restore a committed store. `./check` passes; no secrets in the diff.
+
+## Landing review, fix round
+
+Reviewer model: Claude Opus 5.5. Read `git diff 972a50c f185e69`. Probes ran through
+`solution/bin/say-once hook PreToolUse` with full payloads in a scratch git project.
+
+Verdict: **land**.
+
+Findings:
+1. The `eval` wording is now true. `eval rm -rf .say-once`, `eval "rm -rf .say-once"`,
+   `eval 'rm -rf .say-once'`, `eval "touch .say-once/x"`, `eval "chmod 777 .say-once"` and an eval'd
+   python one-liner are all allowed. A plain `bash -c "rm -rf .say-once"` is refused and a built
+   `bash -c` string is allowed, so "`bash -c` with a built string" is right. Nit, not blocking: an
+   eval'd redirect into the store (`eval "echo hi > .say-once/x"`) is still refused, so "any
+   string" is a little broad. It does not claim a protection that is missing.
+2. The glob wording is true and plainer: `rm -rf .say-once*` and `rm -rf .say-onc?` are allowed
+   and do not name `.say-once` exactly.
+3. The deletion line is true: nothing in the plugin restores a deleted file. Git can bring back a
+   committed store, though the person has to run it, because the guard refuses Claude's own
+   `git checkout -- .say-once` and `git restore .say-once`.
+4. Only the three README lines and this audit changed (8 insertions, 4 deletions). Nit, not
+   blocking: README lines 220 and 225 now run past 100 characters (113 and 109). Other lines in
+   the file already do.
+5. Gates: `./check` passes ("All good."). A secret search over the added lines of the diff found
+   nothing.
