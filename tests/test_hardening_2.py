@@ -57,7 +57,11 @@ class Item2StoreThroughFind(GuardCase):
                     "rm -rf $(echo .say-once)",
                     "find .say-once -{{{{{delete,true},true},true},true},true}",
                     "find .say-once -{%s,delete}" % ",".join(["true"] * 70),
-                    "find .say-once $'-delete'"):
+                    "find .say-once $'-delete'",
+                    'find .say-once $"-delete"',
+                    "find .say-$'once' -delete",
+                    "find .say-o{{{{{nce,x},y},z},w},v} -delete",
+                    "find .say-o{x,%s,nce} -delete" % ",".join(["y"] * 70)):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.bash(cmd))
 
@@ -76,7 +80,10 @@ class Item2StoreThroughFind(GuardCase):
                     "find $(pwd)/build -type f -delete",
                     "find `pwd` -name '*.log' -exec rm {} \\;",
                     "find \"$TMPDIR\" -name 'x*' -delete",
-                    "cat $(echo notes.txt)"):
+                    "cat $(echo notes.txt)",
+                    "find . -name $'*.py' -delete",
+                    "find . -name '*.{pyc,pyo}' -delete",
+                    "find .say-once -name '*.{json,md}' -exec cat {} \\;"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd))
 

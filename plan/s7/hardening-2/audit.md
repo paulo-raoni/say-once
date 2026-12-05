@@ -263,3 +263,19 @@ The suite result matched: one failure, on that subtest. The probe matched for 70
 - **Secret search** over the 44 added lines of 99e7266: no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 2
+
+Revision 3, one `fix(guard)` commit.
+- `_find_unreadable` treats `$"..."` like `$'...'`.
+- `_find_writes_store` runs that check whenever the find's words hold `.say-` (not only `.say-once` whole), so a
+  hidden store name is judged too.
+- Fails-before tests (added to `Item2StoreThroughFind.test_denied`): `$"-delete"`, `.say-$'once'`,
+  `.say-o{{{{{nce,x},y},z},w},v}` and `.say-o{x,...70 times...,nce}`, each with `-delete`. With both changes
+  disabled, exactly these four fail; restored. New controls: `find . -name $'*.py' -delete`,
+  `find . -name '*.{pyc,pyo}' -delete` and `find .say-once -name '*.{json,md}' -exec cat {} \;` stay allowed.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, `./check` below, no credential
+  shape in the diff.
+- **Open, not this lane's:** hiding the store's name from other tools (`rm -rf .say-o{nce,x}`,
+  `rm -rf .say-$'once'`) is allowed on main too; for the hardening list. `find .say-once -name $'*.json'` (a
+  read) is now refused, the safe side.

@@ -298,7 +298,7 @@ def _find_unreadable(segment):
     expansion (nested deeper than _brace_forms goes), an expansion cut at its 64-form limit, or
     ANSI-C quoting (`$'-delete'`), which shlex does not remove. Such a word could be an action."""
     text = segment.replace("\\\n", "")
-    if "$'" in text:
+    if "$'" in text or '$"' in text:
         return True
     try:
         words = shlex.split(text)
@@ -315,10 +315,16 @@ def _find_writes_store(segment):
     """True for a `find` that names .say-once/, after quote removal and line joining, and has a
     write action (-delete, -exec of a non-reader, ...). A `find` that only reads is not."""
     words = _find_words(segment)
-    if not words or not _STORE_IN_TEXT.search(" ".join(words)):
+    if not words:
         return False
-    if _find_unreadable(segment):
+    joined = " ".join(words)
+    named = bool(_STORE_IN_TEXT.search(joined))
+    # The name itself may be hidden (`.say-$'once'`, `.say-o{{{{{nce,x},y},z},w},v}`): a find
+    # whose text holds `.say-` is judged for unreadable words even when `.say-once` is not whole.
+    if (named or ".say-" in joined) and _find_unreadable(segment):
         return True
+    if not named:
+        return False
     return any(_FIND_ACTION_WORD.fullmatch(w) for w in words) and not _find_only_reads(segment)
 
 
