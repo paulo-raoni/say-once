@@ -1130,3 +1130,91 @@ judged by what stands before it, including a PATH set after an earlier find.
 - Cross-tool class, not this lane: a planted `./ls` or `./find` reached through PATH by a non-`find` command goes to
   the hardening list.
 - Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 10
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against d0da561. Each probe ran
+through the real PreToolUse hook binary, on the branch and on main side by side. Each allowed
+residual was checked in real bash, in a fresh scratch folder holding a planted reader. Nothing
+was written outside the scratch folder: the PATH-directory case below used a scratch directory
+put first in PATH, never the real `~/.local/bin`. The mutation ran on a scratch `git archive` of
+HEAD.
+
+**Verdict: land.** This holds under the exemption the coordinator stated: a planted program
+reached through PATH does not block. One owner decision is flagged in finding 4.
+
+Every store `find` with `-exec` or `-ok` is now judged on its own. No ordering trick on one
+command line got a store `find` to run a planted reader through a PATH change.
+
+### Findings
+
+1. **My three repros are refused.** So are these variants:
+   - an earlier store find that writes: `-exec /bin/rm`, `-exec /bin/cp {} cat`, `-fprint cat`,
+     and `> cat`;
+   - an earlier store find whose own words hold an expansion: `-name "$(PATH=.)"` and
+     `-name ${PATH:=.}`;
+   - an earlier store find with a prefix: `PATH=… find`;
+   - the setters `export PATH=… find …` and `declare P''ATH=… find …`;
+   - a PATH set between two finds, on one line or across newlines;
+   - a function or brace group that sets PATH;
+   - `for PATH in …` and `while read PATH`;
+   - `( PATH=… )` or `{ PATH=…; }` before the find, in a backgrounded segment, or after an
+     `&&`/`||` chain.
+2. **An earlier store find counted as harmless cannot change a later reader.**
+   - It is a plain read only: the allow-list refuses every write, expansion and prefix.
+   - `-ok cat` and `-print -exec /bin/cat` before it are allowed and only read.
+3. **Other allowed forms are harmless.**
+   - `ls () ( read P''ATH … ); ls; find …` is allowed. The function's body is a subshell, so PATH
+     never changes in the shell that runs the find, and in bash it wrote nothing. It is the
+     disguised class anyway.
+   - `ls; (find .say-once -exec cat {} \;)` is allowed; the subshell inherits an unchanged PATH.
+   - A command after a find cannot affect it.
+4. **Owner decision (does not block under the exemption).** On this machine the first PATH
+   entry is `~/.local/bin`, and the user can write to it. Under such a PATH, a bare reader can be
+   hijacked without touching PATH at all:
+   - **Same line:** a "harmless" `echo` hides a command substitution. This line is allowed:
+     `echo $(install -m 755 /dev/stdin ~/.local/bin/cat <<<$'#!/bin/sh\n…'); find .say-once -exec cat {} \;`
+     With a scratch directory first in PATH, bash wrote into the store.
+   - **Any earlier tool call:** the same file can be written by an ordinary Write followed by a
+     `chmod`. Then the lone `find .say-once -exec cat {} \;`, a control, runs it.
+
+   No rule over one command line can close the cross-call form. Two ways forward, the owner's
+   choice:
+   - **(a)** Require every reader of a store `find` to be `/bin/<name>` or `/usr/bin/<name>`.
+     This changes two hardening-1 tests that use a bare `cat` and `grep`.
+   - **(b)** Record "a program planted in a PATH directory the user can write" on the hardening
+     list, next to the planted `./ls` and `./find`.
+
+   Refusing substitutions in the harmless prefix would close only the same-line form. I do not
+   recommend it on its own.
+5. **Controls are allowed on the branch as on main.**
+   - The hidden-folder cleanups.
+   - The store reads: `cat` with `\;` and `+`, `/usr/bin/grep`, `-type f`.
+   - The hardening-1 reads: `ls -R .say-once; find …` and `find … | wc -l`.
+   - `echo $PATH; find .say-once -exec cat {} \;` and `cd x && find .say-once -exec /bin/cat {} \;`.
+   - Ordinary finds with `$(git rev-parse …)`, `$(pwd)` and `$TMPDIR`.
+   - `cd sub && find … -exec rm` and `git status; find …`.
+   - `export PATH=$PATH:… && npm test`, `rm -rf .*` and `cat .env*`.
+
+   The two new multi-find controls are allowed too.
+6. **Mutation.**
+   - The mutation: `_harmless_before` no longer counts an earlier store find as harmless.
+   - The prediction, written first: exactly the two multi-find controls fail, `find … -exec cat
+     {} \; ; find … -exec grep x {} +` and `ls; find .say-once -type f; find … -exec cat {} \;`.
+   - The result: exactly those two failed, out of 628.
+   - The mutant is deleted, and the worktree was never changed.
+7. **No regression and no secret path.**
+   - The sorted `-v` results show 628 tests against main's 615: exactly 13 added, none removed,
+     all passing.
+   - The hardening-1 tests are untouched. The change touches only `guard.py` and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.22 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of d0da561:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
