@@ -354,3 +354,91 @@ search over the new lines: none.
 One limit to know: a real secret whose value is also a word in the plugin's text (for example
 `changeme` if some sentence held it) is no longer redacted by the central pass. It is still
 redacted at save time and by the per-module scrubs.
+
+## Landing review, fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5). Read: Revision 2, the fix-round audit, and commit 7ac0079.
+
+**Verdict: rework.** The plugin's own words are safe now. But the excluded set is wider than the
+plugin's words, and that reopens the judge's A2 path for some real `.env` values. A second
+redaction of a rule's reason, which I missed in the first review, is still there.
+
+### Findings
+
+1. **Rework: a secret path is reopened.** `own_text()` collects every string constant, docstrings
+   and regex sources included, not only text the plugin prints. A `.env` value found anywhere in
+   that text skips the central pass. Among 44 common development passwords, 13 escape it: `postgres`,
+   `abc123`, `master`, `admin`, `root`, `test`, `password`, `secret`, `default`, `example`, `local`,
+   `prod` and `pass`. Some come only from docstrings, such as `0003-use-postgres-for-storage` and
+   `r…-abc123`.
+   - Repro, hook level: `.env` holds `DB_PASSWORD=postgres`, the store is symlinked as in the
+     judge's case, and the rule's text and why are edited by hand to hold the value. SessionStart
+     then prints "login uses postgres on staging" in clear.
+   - The branch before this fix redacted it, and so does the fix round for a value such as
+     `Plum2Tree42x`. Main leaked it too, so this is the lane's guarantee falling short, not a
+     regression from main.
+   - The fix-round audit says "the per-module scrubs still use every value". That is not true for
+     the SessionStart recall (`remember.py` around 385-388), which has no per-module `.env` scrub:
+     there, the central pass was the only guard.
+   - Repair: scrub the recalled rule fields with every `.env` value in that module. The same may
+     apply to the other places that print rule text: `enforce.py` 436 and 516, `expire.py` 962.
+     Also narrow `own_text` to strings that can be printed, leaving out docstrings and regex
+     sources.
+2. **Rework: the central pass hides a rule's reason.** I missed this in the first review. When a
+   rule's text names a token, password or secret, the prose rule reads the composed line
+   "<text> (why: <reason>" as "token ...: value" and redacts the first word of the reason.
+   - At SessionStart on the branch, both before and after the fix: "Rotate the API token every
+     month (why: [secret] policy requires it". Also "Never log the password field (why: [secret]
+     audit found it" and "Use the staging secret from Vault (why: [secret] copies drift".
+   - Main's SessionStart shows all three intact. Main's `say-once list` already had the same
+     fault, since it scrubbed the composed line per module.
+   - Repair: scrub each field (text, why) on its own before composing the line, as the store does
+     when it saves, and stop scrubbing the composed recall line as prose.
+3. **Fixed: the plugin's own words.** A probe compared main and the branch, through hooks and the
+   CLI, for each of these `.env` files:
+   - `JWT_SECRET=secret`, `DB_PASS=pass`, `once`, `rule`, `test`, `admin` and `password`.
+
+   The output is identical to main's apart from the protocol's ";" and finding 2. That covers the
+   nudge, the backstop, the guard's refusal, the CLI lines, the `say-once` and
+   `/say-once:unblock` commands, "This rule is global" and tidy.
+4. **Measured: which values escape the central pass.**
+
+   | Values tested | Escape |
+   |---|---|
+   | Random 8-40 characters, letters and digits (20,000) | 0 |
+   | Random 8-40 characters, with punctuation (20,000) | 0 |
+   | Hex, 8-16 characters | 0 |
+   | Digits, 4-8 | 0 |
+   | Word plus digits, such as `summer2024` (104) | 0 |
+   | The red team's 59 values (`support.tokens`, phrasing, verbs, glued keys) | 0 |
+   | Hex, 4-7 characters | 2 of 20,000 (`ebab`, from "kebab") |
+   | Common words | 13 of 44 (finding 1) |
+
+   Where the escaping values reach output, I checked them through the CLI `list`, the scope
+   refusal, tidy, the backstop and the prompt nudge: all redacted. The SessionStart recall is
+   not.
+5. **Cheap.** `own_text()` takes 2.0 ms to build once per process and 0.006 ms after that.
+   Medians of 11 runs, branch against main:
+   - SessionStart 93.1 ms against 91.9 ms;
+   - UserPromptSubmit 84.3 ms against 83.0 ms;
+   - PostToolUse 80.5 ms against 80.3 ms.
+6. **Red-team `-v`, main against the branch.** `test_secrets_redteam`, `test_store_redteam` and
+   `test_backstop`: 100 results on each side, OK, and the sorted lists are identical.
+7. **Mutation (mine).** I deleted the `__code__` branch of `secrets._strings_in`, which collects
+   the strings inside functions.
+   - Prediction, written first: no test fails, because every word in `COMMON_ENV` also occurs in a
+     module-level string.
+   - Result: 546 ran, OK, as predicted. Hook probes for `secret`, `once`, `rule`, `pass`, `lives`
+     and `finish` were also unchanged.
+   - So no test exercises that branch, including `test_function_local_templates_survive`, which
+     is named for it. This is a minor test gap.
+   - I reverted it by copying the file back; `git diff` is empty.
+8. **Gates.**
+   - Suite: 546 tests, OK, three runs each, with stable results. Main has 524; the branch has the
+     same 524 plus 22 new, all ok.
+   - Medians: main 17.37 s; branch 19.27 s with the new tests, and 17.54 s without them (+1%).
+   - The no-git run: OK, 32 skipped.
+   - `tests/run-py39`: 546 tests, OK, 34 skipped.
+   - `claude plugin validate solution`: passed. `./check`: all good.
+   - Secret search over `main...HEAD`: no hit.
+   - Main is still 8154acf and an ancestor of the branch, so the merged tree is the branch's tree.
