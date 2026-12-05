@@ -217,13 +217,13 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   name that does not look secret, a `.env` value that is a plain word of up to 16 letters or a
   number is let through, and `true`, `false` and 1 to 3 digit numbers always are. A plain-word
   password (`sshpass hunter2`) cannot be detected. The guard reads command text; it does not run
-  it, so a disguised command (`bash -c` or `eval` with a built string, `source`, `base64 | sh`) can
-  get past it. So can a command that does not spell `.say-once` as a plain word: a glob such as
+  it, so a disguised command (`eval` with any string, `bash -c` with a built string, `source`, `base64 | sh`) can
+  get past it. So can a command that does not name `.say-once` exactly: a glob such as
   `rm -rf .say-once*`, or a program planted where `PATH` reaches. Some wrappers and groupings let
   a plain `rm -rf .say-once` through too: `timeout 5 rm -rf .say-once`, `! rm -rf .say-once`,
   `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's `${ cmd; }`. The backstop
-  catches what such a command writes into an instruction file, after the fact; nothing undoes a
-  deletion in `.say-once/`.
+  catches what such a command writes into an instruction file, after the fact; nothing in the plugin undoes a
+  deletion in `.say-once/`; git can bring back a committed store.
 
 ## Commands
 

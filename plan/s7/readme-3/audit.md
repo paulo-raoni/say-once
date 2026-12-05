@@ -57,3 +57,7 @@ Findings:
 8. Readability: plain words and the same voice; the limits paragraph grew by five lines, acceptable.
 9. Gates: `./check` passes ("All good."); a secret search over the added lines of the diff found
    nothing.
+
+## Fix round
+
+README only: `eval` limit now says "any string" (probed: `eval rm -rf .say-once` and `eval "rm -rf .say-once"` allowed, `bash -c "rm -rf .say-once"` refused); the glob example sits under "does not name `.say-once` exactly"; the deletion limit notes git can restore a committed store. `./check` passes; no secrets in the diff.
