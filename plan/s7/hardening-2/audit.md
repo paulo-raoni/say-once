@@ -796,3 +796,98 @@ Revision 8.
   repros and nothing else. Result: exactly those four. Reverted.
 - Gates: 628 tests OK (one test class less of glob cases, plus the new ones), no-git run OK, `tests/run-py39` OK,
   plugin validate passed, no credential shape in the diff.
+
+## Landing review, fix round 7
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against eeefca9. I ran every
+probe through the real PreToolUse hook binary, on the branch and on main side by side. I checked
+the PATH setters in real bash, each in a fresh folder holding a `./cat` script that writes into
+the store. The mutation ran on a scratch `git archive` of HEAD.
+
+**Verdict: rework.** The glob rule is fully reverted, items 1, 2 and 4 of revision 7 are intact,
+and the six cleanups are allowed again. But the PATH item does not hold. `_SETS_PATH` catches
+only `PATH=`, `PATH+=` and an `export`/`declare`-style word before `PATH`. Bash has other plain
+builtins that set a variable by name, and none of them is a disguised command.
+
+### Rework finding (blocks landing)
+
+1. **PATH set by a builtin other than an assignment.** The hook allows each of these; in bash
+   each ran `./cat` and wrote `.say-once/WRITTEN`:
+   - `printf -v PATH %s .:/usr/bin:/bin; find .say-once -exec cat {} \;`;
+   - `read PATH <<<'.:/usr/bin:/bin'; find .say-once -exec cat {} \;`;
+   - `IFS=: read -r PATH <<<'.:/usr/bin:/bin'; find .say-once -exec cat {} \;`;
+   - `export {PATH,X}=.:/usr/bin:/bin; find .say-once -exec cat {} \;`. Brace expansion builds
+     the assignment, and the lookbehind `(?<![\w$/{])` skips a `PATH` that follows `{`.
+
+   **Fix:** for a command line that holds a `find` on the store, refuse any `PATH` word that is
+   not a plain read (`$PATH` or `${PATH…}`). Do not list the ways bash can write a variable.
+   Add these four as fails-before tests.
+
+### Findings
+
+2. **The revert is complete.**
+   - `fnmatch`, `_glob_names_store` and `_words_name_store` are gone.
+   - Against 9050082, the code diff is only:
+     - `_system_program` (reader and `find` pinned to a bare name, `/bin` or `/usr/bin`);
+     - the prefix check;
+     - `_SETS_PATH` with `_find_names_store`;
+     - an equivalent reorder in `_find_only_reads`.
+   - `rm -rf .say-once*`, `find .say-once* -delete` and `rm -rf ./.say*/rules` are allowed again,
+     as on main. They are the glob class on the hardening list.
+3. **Revision 7's items 1, 2 and 4 hold.**
+   - Refused: `-exec ./cat`, `/tmp/x/cat`, `bin/grep`, `PATH=… find`, `env PATH=. find`,
+     `./find`, `sudo find`, and `-name a\b -print`.
+4. **The PATH variants that are refused:**
+   - the three earlier repros;
+   - `PATH+=`, `export PATH`, `declare -x`, `declare -gx`, `readonly`, `typeset`, `local`,
+     `export -n FOO PATH=`, `set -a; PATH=`;
+   - `PATH` set inside `&&`, `||`, `{ }`, `if`, `for` and a subshell;
+   - `source /dev/stdin <<EOF` and `. /dev/stdin <<<` heredocs;
+   - `eval PATH=`, and `declare -n p=PATH`.
+
+   `$'PATH'=` and `P\ATH=` are allowed, but bash does not treat them as assignments: no write.
+5. **Disguised-command class, listed, does not block.** These are allowed:
+   - `eval P""ATH=…` (it wrote in bash);
+   - `eval $'PA\x54H=…'`;
+   - `source ./env.sh`;
+   - an alias for `find` with `expand_aliases`;
+   - a shell function named `find`.
+
+   An environment-dependent case is also allowed: `cd sub && find .say-once -exec cat`, which
+   matters only if the user's PATH already holds a relative entry.
+6. **Controls stay allowed, with nothing refused that main allows outside a store `find`:**
+   - the six hidden-folder cleanups;
+   - `rm -rf .*`, `cp -r .* dir`, `chmod 600 .*`, `cd .*`, `ls -a .*`, `cat .env*`,
+     `cp .eslintrc* dir`, `rm -rf .cache*`, `grep x .github/*`;
+   - the store reads: `cat` with `\;` and `+`, `/usr/bin/grep`, `jq`, `-type f`,
+     `-name 'r*.json' -print`, quoted parentheses;
+   - ordinary finds: `-delete`, `-exec rm`, `$(git rev-parse …)`, `$(pwd)`, `` `pwd` ``,
+     `$TMPDIR`, `__pycache__`;
+   - `export PATH=$PATH:./node_modules/.bin && npm test`, `PATH=$PATH:~/bin make`, and
+     `export PATH="$HOME/.local/bin:$PATH"; find . -name '*.pyc' -delete`;
+   - `MYPATH=`, `CLASSPATH=`, `PYTHONPATH=` and `echo $PATH` before a store find.
+7. **Mutation.**
+   - **The change:** the second alternative of `_SETS_PATH` (the export, declare, typeset,
+     readonly or local word) is removed.
+   - **The prediction, written first:** only the `declare -x PATH=.; find .say-once -print`
+     subtest fails.
+   - **The result:** the suite stays green, so the prediction was wrong. That test also holds
+     `PATH=`, so the first alternative catches it.
+   - **What it shows:** the second alternative has no test. On the mutant
+     `export PATH; find .say-once -exec cat {} \;` becomes allowed; HEAD refuses it. A bare
+     `export PATH` or `readonly PATH` test would pin it.
+   - The mutant is deleted, and the worktree was never changed.
+8. **No regression and no secret path.**
+   - The sorted `-v` results: 628 against main's 615, 13 added, none removed, all passing.
+   - The change touches only `guard.py` and its tests.
+
+### Gates
+
+- **Fast suite:** branch median 25.07 s (main 22.32 s).
+- **No-git run:** OK, 39 skipped.
+- **`tests/run-py39`:** OK, 41 skipped.
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good".
+- **Secret search over the added lines of eeefca9:** no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
