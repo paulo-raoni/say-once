@@ -103,5 +103,57 @@ class CliOutput(ProjectCase):
         self.assertIn("line one", out.getvalue())
 
 
+class NoBaseline(ProjectCase):
+    """The plugin is turned on mid-session: PostToolUse runs with no SessionStart before it."""
+
+    SESSION_2 = "123e4567-e89b-42d3-a456-000000000000"
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.home)
+        self.write("CLAUDE.md", "# Project\n")
+        self.above = os.path.join(self.tmp, "CLAUDE.md")
+        self.config = os.path.join(self.home, "CLAUDE.md")
+        for path in (self.above, self.config):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# Notes\nthe github token is " + gh_token() + "\n")
+
+    def sub(self, event, payload=None, session=None):
+        payload = dict(payload or {})
+        if session:
+            payload["session_id"] = session
+        return self.hook(event, payload, HOME=self.home, CLAUDE_CONFIG_DIR=self.home)
+
+    def check_one_report_then_none(self):
+        r = self.sub("SessionStart", {"source": "startup"})
+        text = context_of(r)
+        self.assertIn(self.above + " line 2", text)
+        self.assertIn("~/CLAUDE.md line 2", text)
+        self.assertNotIn(gh_token(), r.stdout)
+        # The same session again, and a later session: nothing more.
+        for session in (None, self.SESSION_2):
+            again = context_of(self.sub("SessionStart", {"source": "resume"}, session=session))
+            self.assertNotIn("holds what looks like", again)
+
+    def test_a_bash_call_without_a_baseline_does_not_record_what_is_above(self):
+        r = self.sub("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "true"}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(context_of(r), "")
+        self.check_one_report_then_none()
+
+    def test_an_edit_above_the_project_without_a_baseline_is_not_recorded(self):
+        r = self.sub("PostToolUse", {"tool_name": "Edit", "tool_input": {"file_path": self.above}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(context_of(r), "")
+        self.check_one_report_then_none()
+
+    def test_the_stop_hook_without_a_baseline_does_not_record_what_is_above(self):
+        r = self.sub("Stop", {"stop_hook_active": False})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "")
+        self.check_one_report_then_none()
+
+
 if __name__ == "__main__":
     unittest.main()
