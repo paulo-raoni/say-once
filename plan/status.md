@@ -1,86 +1,59 @@
-# Status: Friday 4 December, about 22:00 UTC (23:00 CET)
+# Status: Saturday 5 December, about 06:30 UTC (07:30 CET)
 
-## Landed on main, each through its own pull request merged with a merge commit
+## Landed on main since Friday night, each through its own PR merged with a merge commit
 
-| PR | What | Job |
-|---|---|---|
-| [#1](https://github.com/paulo-raoni/say-once/pull/1) | Planning record: design, critiques, slice plan, testing policy, S1–S5 tasks | none |
-| [#2](https://github.com/paulo-raoni/say-once/pull/2) | S1: one guarded write path, secret scrubber, remember and recall | J1 |
-| [#3](https://github.com/paulo-raoni/say-once/pull/3) | S2: scoped rules come up only where they belong | J3 |
-| [#4](https://github.com/paulo-raoni/say-once/pull/4) | S3: learn from commands that cannot run here, piped ones included | J4 |
-| [#5](https://github.com/paulo-raoni/say-once/pull/5) | S5: know when a rule stops applying (date, branch merged, path) | J2 |
-| [#6](https://github.com/paulo-raoni/say-once/pull/6) | S6: keep the instructions clean (`supersede`, `tidy`) | J5 |
-| [#7](https://github.com/paulo-raoni/say-once/pull/7) | S4: block a rule broken twice; only the person lifts it | J6 |
-| [#8](https://github.com/paulo-raoni/say-once/pull/8) | fix1: a secret leak in CLI output, and S2 refusing say-once's own commands | none |
+| PR | What |
+|---|---|
+| [#16](https://github.com/paulo-raoni/say-once/pull/16) | The secrets backstop: a secret written into an instruction file is reported, and Stop blocks once. |
+| [#17](https://github.com/paulo-raoni/say-once/pull/17) | Extension 1: retire unused rules. |
+| [#19](https://github.com/paulo-raoni/say-once/pull/19) | The README, the plugin's own. |
+| [#20](https://github.com/paulo-raoni/say-once/pull/20) | Code a judge can read; every output line scrubbed on its way out; recalled rules scrubbed field by field. |
+| [#22](https://github.com/paulo-raoni/say-once/pull/22) | Extension 2: a code rule can carry the code it forbids. `say-once check` lists breaks; after two strikes only adding that code is refused. |
+| [#23](https://github.com/paulo-raoni/say-once/pull/23) | Hardening 1: interpreter writes to CLAUDE.md; more password shapes; fast-forward merges end branch rules; `find` reads of the store; old session files pruned. |
+| [#24](https://github.com/paulo-raoni/say-once/pull/24) | Hardening 2: `.env` bracket globs; an allow-list for `find` on the store; reasons no longer cut short; placeholders keep punctuation. |
+| [#26](https://github.com/paulo-raoni/say-once/pull/26) | Hardening 3: a redacted reason in CLAUDE.md now matches the store; pipes and substitutions on lines naming the store are judged. |
 
-A ninth PR carries this file, the plan changes made while you were away, and the work log.
+PRs #18, #21 and #25 carry the plan records and the work log. There are no third or later extensions:
+the feature freeze is Sunday 23:00 CET, and no candidate was worth the risk.
 
-**State of main:**
-- 321 fast tests pass, but they take about 13.6 s.
-- `./check` passes "no secrets"; its only FAIL is the README, which S7 replaces.
-
-**Live (`claude -p`, haiku) e2e for each slice, all passing at landing:**
-- **S1:** recall works across sessions.
-- **S2:** the api/ rule comes up for api/ work, and not for web/ work.
-- **S3:** "Run the tests." leads to a saved lesson, then a refusal in a later session.
-- **S5:** a branch merge ends the rule.
-- **S6:** after npm then pnpm, CLAUDE.md is left with one pnpm line.
-- **S4:** your `/say-once:unblock` lifts a block. The refusal itself is proven only through the
-  real hook path: haiku obeyed the rule and never tried the edit.
+**State of main:** 653 fast tests pass, in about 29 s. `./check` is all good.
 
 ## In flight
 
-Nothing. No worktree, lane branch, agent or `claude -p` process is left.
+Nothing. [#27](https://github.com/paulo-raoni/say-once/pull/27) narrowed the README's guard sentences to what the code holds.
 
-## Waiting for you
+## Waiting for you (`plan/waiting-for-paulo.md`, nine items)
 
-- `plan/waiting-for-paulo.md` has one question: whether commit hashes in rule text stay redacted.
-  I recommend keeping them redacted. Nothing is blocked by it.
-- **Your look (level 3)** at each slice, through `./try-plugin`. The steps are in each PR body
-  under "How to see it". S4's demo needs `web/legacy/page.html` added to the sample by hand.
+The two with the most effect:
+- **The fast suite** takes about 29 s, against the 10 s budget. Raise the budget, or spend time
+  speeding it up.
+- **A rule that names a command:** should the exact command it recommends be refused? Today it is
+  refused once.
 
-## Decided alone (recorded in `plan/slices.md`, "Decided while Paulo was away")
+The rest each carry a default that is already built:
+- hash redaction;
+- Stop blocking once or every time;
+- a plain word in a failure signature;
+- Claude declining to remove a secret when told "do nothing else";
+- the hint line after `add`;
+- readers found through PATH.
 
-- No integration branch. The PRs were opened in order once `gh` was available.
-- S5 started together with S2 and S3.
-- S1 module order: `expire` runs right after `guard`.
-- S3 revision 3: output scanning brought back in. Claude pipes test commands, so without it job 4
-  never fired.
-- S5 revisions 3 and 4: a branch condition saved as text, or left only in the rule's own words,
-  counts as a branch condition. The matching skill line went to S6, which owns SKILL.md.
-- S5's disarm rule was read by its intent, not word for word. The reviewer agreed.
-- Landing order follows dispatch order (S2, S3, S5, S6, S4), not slice numbers. A reviewed lane
-  waiting to merge does not count toward the three-lane limit.
-- fix1 was opened as its own lane, outside the slice list. It closes a secret leak on main that
-  could not wait for S7.
+## Decided alone (`plan/slices.md`, "Decided while Paulo was away")
 
-## For S7 (`plan/hardening.md`), most important first
+The ones worth a look:
+- **Extra review rounds** beyond your one-round rule for cleanup and hardening-2. Cleanup had a
+  regression and a secret path. Hardening-2 had the store guard, which deny patterns could not
+  finish, so it moved to an allow-list.
+- **H2 landed with one backstop test's glob forms swapped,** keeping every assertion.
+- **The hint line after `add`.**
 
-1. **The S1 guard does not refuse a `python3 -c` pathlib write into `.say-once/`.** Claude could
-   rewrite a rule that way, a blocked one included. The fix is to refuse any interpreter one-liner
-   that names `.say-once`.
-2. **The fast tests take about 13.6 s, against the 10 s budget.** Either speed them up or raise the
-   budget; that is your call.
-3. **Lifting a block can be disguised.** A binary name in a variable, python `subprocess` or
-   `base64 | sh` gets past the check. The real fix is a one-turn token checked by
-   `say-once unblock` itself.
-4. **A smaller item:** a fast-forward or rebase merge of commits made before the rule does not end
-   a branch rule; only `--no-ff` does.
-5. **Natural-language secret phrasings,** plus several smaller items.
+## Lessons
 
-## Process lessons, applied as task corrections
-
-- Lanes never use `git stash`: worktrees share one stash, and two lanes swapped files once. It was
-  restored byte for byte.
-- Every agent keeps its scratch files in its own scratchpad subfolder.
-- Reviewers run only their own e2e file. S1's e2e helper cleans up by listing diff, which is in the
-  hardening list.
-- Before each merge, the full suite runs on the slice merged with the current main.
+A guard on shell text cannot be finished by deny patterns. Hardening-2 needed ten review rounds
+until it switched to an allow-list. Hardening-3 started from one and took three.
 
 ## Left on this machine
 
-- **The `python:3.9-slim` docker image:** kept on purpose, until Tuesday's last 3.9 run.
-- **`/tmp/say-once-test-csqtg4e4`:** made at 17:40. I cannot show which run made it, so I left it.
-  It looks like a leftover temporary test project and is safe to delete.
-- Unreferenced throwaway merge commits from the merged-tree checks. They have no branch, and git
-  clears them on its own.
+- the `python:3.9-slim` docker image, kept until Tuesday's last 3.9 run;
+- `/tmp/say-once-test-csqtg4e4`, not shown to be ours and left alone;
+- two older data folders under `~/.claude/plugins/data/say-once-inline/`, not shown to be ours.
