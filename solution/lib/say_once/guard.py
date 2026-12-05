@@ -689,71 +689,68 @@ def _pipes_into_non_reader(command):
 
 
 def _matching_paren(text, start):
-    """The index of the `)` that closes a `(` just before `start`, or len(text)."""
-    depth, quote, i = 1, None, start
-    while i < len(text):
-        ch = text[i]
-        if ch == "\\" and quote != "'":
-            i += 1
-        elif quote:
-            quote = None if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        elif ch == "(":
+    """The index of the `)` that closes a `(` just before `start`, or len(text). Quotes are not
+    read: the shell's own quoting cannot be trusted from outside (an apostrophe in a heredoc body
+    or a comment is not a quote), and a wrong guess here hides a command."""
+    depth = 1
+    for i in range(start, len(text)):
+        if text[i] == "(":
             depth += 1
-        elif ch == ")":
+        elif text[i] == ")":
             depth -= 1
             if depth == 0:
                 return i
-        i += 1
     return len(text)
 
 
 def _substitutions(command):
-    """The inner text of every $(...), `...`, <(...) and >(...) that the shell would run: not
-    inside single quotes. Only the outer level; each inner text is searched again by its user."""
+    """The inner text of every $(...), `...`, <(...), >(...) and subshell (...) in the raw text,
+    at every depth, each as its own command. Quotes, heredocs and comments are ignored: judging
+    more text than the shell would run is only stricter (a literal '$(rm -rf .say-once)' in single
+    quotes is refused too). For each opener the text up to its matching `)` is judged, and the
+    rest of the text from there too, in case a `)` inside a quote ended the first early."""
     return [inner for _, inner in _typed_substitutions(command)]
 
 
 def _typed_substitutions(command):
-    """(opener, inner text) pairs: the opener is "$(", "`", "<(" or ">(". See _substitutions."""
-    found, quote, i = [], None, 0
+    """(opener, inner text) pairs: the opener is "$(", "`", "<(", ">(" or "(". See
+    _substitutions."""
+    found, i = [], 0
     while i < len(command):
         ch = command[i]
-        nxt = command[i + 1:i + 2]
-        if ch == "\\" and quote != "'":
+        if ch == "\\":
             i += 2
             continue
-        if quote == "'":
-            quote = None if ch == "'" else quote
-        elif ch == "'" and quote is None:
-            quote = "'"
-        elif ch == '"':
-            quote = None if quote == '"' else '"'
-        elif nxt == "(" and (ch == "$" or (ch in "<>" and quote is None)):
-            end = _matching_paren(command, i + 2)
-            found.append((command[i:i + 2], command[i + 2:end]))
-            i = end
+        if ch == "(":
+            opener = command[i - 1] + "(" if i and command[i - 1] in "$<>" else "("
+            end = _matching_paren(command, i + 1)
+            found.append((opener, command[i + 1:end]))
+            if end < len(command):
+                found.append((opener, command[i + 1:]))
         elif ch == "`":
             j = i + 1
             while j < len(command) and command[j] != "`":
                 j += 2 if command[j] == "\\" else 1
             found.append(("`", command[i + 1:j]))
-            i = j
+            if j < len(command):
+                found.append(("`", command[i + 1:]))
+            # no skip: a `(` inside is found by this scan, as the shell may run it
         i += 1
     return found
 
 
 def inner_commands(command):
-    """Every command run inside a substitution of `command`, at any depth."""
-    out = []
-    for inner in _substitutions(command):
-        out.append(inner)
-        out.extend(inner_commands(inner))
-    return out
+    """Every command run inside a substitution or subshell of `command`, at any depth."""
+    return _substitutions(command)
 
 
 def bash_writes_store(command):
+    """True when a Bash command, or anything inside a substitution or subshell of it, could
+    write, move or delete anything under .say-once/."""
+    return _writes_store(command) or any(_writes_store(inner) for inner in _substitutions(command))
+
+
+def _writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     command = command.replace("\\\n", "")
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
@@ -764,8 +761,6 @@ def bash_writes_store(command):
     if _store_find_runs_unpinned_reader(command, segments):
         return True
     if _pipes_into_non_reader(command):
-        return True
-    if any(bash_writes_store(inner) for inner in _substitutions(command)):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)

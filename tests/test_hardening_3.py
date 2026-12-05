@@ -80,8 +80,11 @@ class Item1RedactedReason(BlockCase):
             json.dump(rec, f)
         self.assertIn("(why: [secret]", self.printed_block())
         self.apply_block()
-        for i in range(25):
-            self.add_rule("Rule number %02d is about layout" % i, "the person asked")
+        for i in range(25):  # written straight to the store: 25 `add` calls cost 2 s
+            newer = dict(rec, id="r20261201-%06x" % i, text="Rule number %02d is about layout" % i,
+                         why="the person asked", said_at="2026-12-01T10:%02d:00Z" % i)
+            with open(os.path.join(os.path.dirname(path), newer["id"] + ".json"), "w") as f:
+                json.dump(newer, f)
         self.assertIn("Not in CLAUDE.md", self.cli("block").stdout)
         self.assertIn(rule_id, self.cli("block").stdout)
         out = self.cli("forget", rule_id).stdout
@@ -99,6 +102,20 @@ class Item1RedactedReason(BlockCase):
         self.assertIn(rule_id, self.start())
         self.write("CLAUDE.md", "# P\n\n" + block.replace("in logs", "in [secret]"))
         self.assertIn("Replace the say-once block", self.cli("block").stdout)
+
+
+class Item4Note(BlockCase):
+    def test_block_with_marks_says_they_are_deliberate(self):
+        self.add_rule(*API_RULE)
+        out = self.cli("block").stdout
+        self.assertIn("marks in this block are deliberate", out)
+        self.assertLess(out.index("deliberate"), out.index(MARK))
+        self.apply_block()
+        self.assertIn("deliberate", self.cli("block").stdout)
+
+    def test_block_without_marks_has_no_note(self):
+        self.add_rule("Run the tests with make test", "the npm script is broken")
+        self.assertNotIn("deliberate", self.cli("block").stdout)
 
 
 class Item1ScrubAlone(unittest.TestCase):
@@ -244,6 +261,11 @@ class Item3Substitutions(GuardCase):
             "ls .say-once $(rm -rf .say-once) | wc -l",
             "cat .say-once/rules/a.json > >(sh)",
             "echo $(echo $(rm -rf .say-once))",
+            "echo '$(rm -rf .say-once)'",  # accepted cost: quotes are not trusted
+            "(rm -rf .say-once)",
+            "( rm -rf .say-once )",
+            "$( (rm -rf .say-once) )",
+            "echo $(echo ')'; rm -rf .say-once)",
             'echo "$(find .say-once -delete)"',
         ])
 
@@ -252,8 +274,26 @@ class Item3Substitutions(GuardCase):
             "git commit -m \"$(cat <<'EOF'\nfix(guard): .say-once pipes\nEOF\n)\"",
             "echo $(ls .say-once)",
             "cd $(git rev-parse --show-toplevel)",
-            "echo '$(rm -rf .say-once)'",
         ])
+
+    def test_an_apostrophe_does_not_hide_a_substitution(self):
+        self.assertRefused([
+            "git commit -m \"$(cat <<'EOF'\nfix: it's done\nEOF\n)\"; cat $(rm -rf .say-once)",
+            "git commit -m \"$(cat <<'EOF'\nfix: it's done\nEOF\n)\" && echo `rm -rf .say-once`",
+            "cat <<'EOF'\ndon't\nEOF\ncat $(rm -rf .say-once)",
+            "cat <<EOF\ndon't\nEOF\ncat $(rm -rf .say-once)",
+            "# it's a comment\ncat $(rm -rf .say-once)",
+        ])
+
+    def test_conventional_commit_messages_stay_allowed(self):
+        for msg in ("fix(guard): judge pipe targets (and xargs)",
+                    "docs: it's the README, don't panic",
+                    "feat(store): add `printed` for the block (see issue 12)",
+                    "chore: bump deps\n\nWhy: the old ones (v1.2) had a bug; it's fixed.",
+                    "fix: handle $HOME and .say-once/ paths in the docs"):
+            cmd = "git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\"" % msg
+            with self.subTest(msg=msg):
+                self.assertIsNone(self.bash(cmd))
 
     def test_instruction_file_write_inside_a_substitution(self):
         self.assertIsNotNone(self.bash("echo $(echo $(printenv) >> CLAUDE.md)"))

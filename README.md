@@ -192,7 +192,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. A `find`
   with `-exec` may read it through a plain reader (`cat`, `head`, `grep`, ...) and nothing else. A
   command that names `.say-once` may pipe (or use `xargs`) only into a reader, so
-  `find .say-once | xargs rm` is refused, and so is a writer inside `$(...)`. For
+  `find .say-once | xargs rm` is refused. The text inside `$(...)`, backticks, `<(...)`, `>(...)`
+  and `( ... )` is judged as its own command, with quotes and heredocs ignored, so a writer is
+  refused there, also when it only appears in quoted text. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
   text holds a secret. A Bash command that writes one of them is refused when it expands a
   variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
