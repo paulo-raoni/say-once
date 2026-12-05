@@ -74,7 +74,15 @@ class Item2StoreThroughFind(GuardCase):
                     "find . -name $'*.py' -delete", 'find . -name $"*.log" -delete',
                     "find /tmp/x -name '*.o' -exec rm {} + -name $'a'",
                     "find . -{{{{{delete,true},true},true},true},true}",
-                    "find . -name '*.{{{{{a,b},c},d},e},f}' -delete"):
+                    "find . -name '*.{{{{{a,b},c},d},e},f}' -delete",
+                    # Quoting that hides the action, and the `{` branch of a hidden action.
+                    "find .say-once $'\\x2ddelete'", "find .say-once $'\\055delete'",
+                    "find .say-once $'\\055'delete", "find .say-once $'\\x2d'{delete,true}",
+                    "find .say-once $'\\x2dexec' rm {} \\;",
+                    "find .say-once -mindepth 1 $'\\x2dfls' .say-once/x",
+                    "find .say-once {{{{{-delete,x},y},z},w},v}",
+                    # Accepted cost: any ANSI-C or locale quoting in a find.
+                    "find . -name $'*.py' -print"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.bash(cmd))
 
@@ -94,7 +102,6 @@ class Item2StoreThroughFind(GuardCase):
                     "find `pwd` -name '*.log' -exec rm {} \\;",
                     "find \"$TMPDIR\" -name 'x*' -delete",
                     "cat $(echo notes.txt)",
-                    "find . -name $'*.py' -print",
                     "find . -name '*.{pyc,pyo}' -delete",
                     "find .say-once -name '*.{json,md}' -exec cat {} \\;"):
             with self.subTest(cmd=cmd):

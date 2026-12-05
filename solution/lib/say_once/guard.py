@@ -294,7 +294,6 @@ _BRACE_GROUP = re.compile(r"\{[^{}]*,[^{}]*\}")
 
 
 _QUOTED_FORM = re.compile(r"\$['\"]")
-_QUOTED_ACTION = re.compile(r"\$['\"]-|\S\$['\"]")
 
 
 def _find_has_write(words):
@@ -321,12 +320,12 @@ def _find_unresolved(segment):
     """What a `find` segment holds that the guard cannot resolve to words, as a pair (found,
     may_hide_action): a `{a,b}` group left after the expansion (nested deeper than _brace_forms
     goes), an expansion cut at its 64-form limit, or `$'...'` or `$"..."` quoting, which shlex does
-    not remove. The second is True when such a word could itself be an action (it starts with `-`,
-    or the quoting touches other text)."""
+    not remove. The second is True when such a word could itself be an action: any `$'...'` or `$"..."`
+    (an escape such as `$'\\x2ddelete'` hides the `-`), or a brace word that starts with `-` or `{`."""
     text = segment.replace("\\\n", "")
     found = hide = False
     if _QUOTED_FORM.search(text):
-        found, hide = True, bool(_QUOTED_ACTION.search(text))
+        found = hide = True
     try:
         words = shlex.split(text)
     except ValueError:

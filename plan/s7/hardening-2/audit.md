@@ -444,3 +444,15 @@ through.
 - **Secret search over the added lines of 06b5d96:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 4
+
+Revision 5, one `fix(guard)` commit. Any `$'...'` or `$"..."` in a `find` is now refused, with or without a visible
+write action, in place of the "could itself be the action" heuristic for quoting (an escape such as `$'\x2d'`
+hid the `-`). The brace and limit rules are unchanged.
+- Tests: the review's six commands, each failing before the fix (verified on a scratch `git archive` of the
+  previous commit), and `find .say-once {{{{{-delete,x},y},z},w},v}`, which pins the `{` branch: with
+  `startswith(("-", "{"))` cut to `startswith("-")` it now fails.
+- **Accepted cost:** `find . -name $'*.py' -print` (a read, with no write action) is refused too; its control moved
+  to the denied list.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.
