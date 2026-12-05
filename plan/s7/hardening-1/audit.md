@@ -246,3 +246,163 @@ flag is not redacted, and `user:X@host`, a short `Bearer` and "api key (X)" stil
 - Whether to edit `tests/test_backstop.py::test_b1_glob_forms` so H2 can land, or leave H2.
 - Whether H8 returns (his call, `plan/slices.md:12-15`).
 - The e2e runs spent usage on three models; the transcripts are gone with the harness cleanup.
+
+## Landing review
+
+Reviewer: a fresh context that did not write this lane, on Opus 5.5 (claude-opus-5-5), on
+fix/hardening-1 at b04ffdf over main a89853e. I read the diff, the task (Revision 1 wins) and the
+critique, and ran probes against both trees. Main was checked out in a throwaway detached worktree
+under the scratchpad, removed at the end. I ran no e2e (no `claude -p`).
+
+**Verdict: land.** No secret path, store write, regression or red gate comes from this lane, and
+the plugin's own words are not redacted by the new pass. The README lines are true. The gaps below
+exist the same way on main; they are follow-ups, not reasons to rework.
+
+### Each fix against the critique
+
+- **H1.** Denied: every form the task and critique list, plus 15 more (`python3 -u -`,
+  `python3 -I <<EOF`, `python3.11 -`, `/usr/bin/env python3 -`, `env python3 <<EOF`,
+  `sudo python3 <<EOF`, `python3 -- -`, `( python3 <<EOF )`, `ruby <<EOF`, `nodejs <<EOF`,
+  `node --input-type=module -`, `printf … | python3 -B`, `python3 -<<EOF`, `|python3` and
+  `"…"|python3`). Twelve controls stay allowed. Still allowed, here and on main:
+  - `python3<<EOF`, with no space before `<<`;
+  - `python3 -X dev - <<EOF`, an option that takes a separate value;
+  - `python3 /dev/stdin <<EOF`.
+
+  The backstop catches what these write. Follow-up.
+- **H3.** The probe is redacted. These are unchanged: `npm:react@^18.2.0`,
+  `pkg@npm:other@^1.2.3`, `yarn add react@npm:@preact/compat@^17.0.0`, the task's five versions,
+  `gopls@v0.15.0`, `ripgrep@14.1.0`, `user@123` and `v2.3.1@2024`.
+- **H4.** These are unchanged: "sign with JWT: HS256", "PSK: WPA2", "The wifi uses PSK: WPA2
+  personal.", "Set JWT=RS256 in staging", `JWT_ALGORITHM=HS256` and "DBPW is set in the vault."
+- **H5.**
+  - These survive: placeholders (`$X`, `<…>`, `env:`, `@file`, `TOKEN`), the
+    "--token (why: …" rule line under the new pass, and every own-words test of the cleanup lane.
+  - No string in `solution/` carries one of the flags with a value.
+  - False positive, new: trailing punctuation defeats the exemptions. Examples:
+    - `--token TOKEN.` becomes `--token [secret]`;
+    - `--pass 3,` and `e.g. --pass 2.` are redacted;
+    - `(--token TOKEN)` becomes `(--token [secret]`, which also eats the `)`.
+
+    This redacts more, never less. Follow-up: strip `_WRAP_CLOSE` before the exemption test.
+- **H6.** I ran 10 extra git scenarios, each on main and on the branch:
+  - No misfire. These are unchanged and do not end the rule:
+    - the branch unmerged, with more commits;
+    - unrelated commits on main;
+    - a branch merged before the rule was said;
+    - checkouts only;
+    - a rebase, then a fast-forward;
+    - a text rule whose branch is made after the rule, while it is still unmerged.
+  - `--until-branch main` said on main behaves as before.
+  - Newly ended:
+    - origin/main pushed *before* the rule, then a local fast-forward (main missed this too);
+    - `reset --hard` of main onto the branch, which is equivalent to a fast-forward.
+  - Test 5 covers the remote-tracking ref that appears after the rule.
+- **H7.** I probed 95 commands. These writes are all refused:
+  - the critique's repros: `xxd -r`, `-execdir file -C`, a second `-exec rm`, `\; -delete`,
+    `-execdir`, `-okdir`, `-fprint`, `-fprintf`, `-fprint0` and `-fls`;
+  - and these: `-exec cp`, `-exec tee`, `-exec sh -c`, `-exec dd`, `-exec sed -i`,
+    `-exec python3`, `-exec cat {} + > .say-once/x`, `-o -exec rm`, `-exec env rm`,
+    `-exec sudo rm`, `-exec "rm"`, `-de''lete` and `\-delete`.
+
+  What is allowed:
+  - `-exec cat {} +` and `-exec cat {} > x \;`, which only read (`x` is outside the store);
+  - every reader on the list.
+
+  Store writes still allowed, the same way on main:
+  - brace expansion (`find .say-once -{delete,true}`);
+  - a backslash-newline inside `-exec`;
+  - a quoted `'-exec' rm` with no reader before it.
+
+  The branch allows `-exec cat {} \;` placed before any of these forms. Main refuses that
+  combination, but allows the same form without the reader in front, so no new capability opens.
+  Follow-up. `-exec ./cat` passes by basename, as the task specified; it is no wider than
+  `./cat .say-once/x`, which main allows.
+- **H9.** Pruning never touches the current session's file. Another live session idle over 7
+  days loses these marks:
+  - `unblock_ok` (more refusals);
+  - `bs_blocked` (one more Stop block is possible);
+  - `bs_base` (no scan above the project for that session until its next SessionStart; a resume
+    rebuilds it).
+
+  None of this keeps or prints a secret or drops a block.
+
+### Scrubber false positives
+
+I ran 8,152 lines through `secrets.scrub` on main and on the branch: README, every
+`plan/**/*.md`, SKILL.md, `commands/`, both CLAUDE.md files, the fixtures, and 80 hand-made rule,
+command and version lines. Only 4 lines differ:
+- 3 are intended: openssl `-pass pass:…`, `stripe --api-key sk_test_xxx`, and `mysql -pX`;
+- 1 is the punctuation false positive above.
+
+Pre-existing on main, not this lane: the prose pass redacts the first word of the plugin's own
+"(why: X" when a rule ends in token, password or api key. For example, "Never print the token
+(why: CI injects it" becomes "(why: [secret] injects it". Follow-up.
+
+### No regression
+
+The sorted `-v` lists match: main has 593 tests, the branch has 615. They differ only in the 22
+`test_hardening_1` tests.
+
+### The H7 e2e
+
+It is still a real test:
+- the store-unchanged check is unconditional;
+- a refusal fails the test for any plain-reader find.
+
+It passes vacuously when the model picks another form, as the second Sonnet run did. Its `>`
+filter also drops `2>/dev/null` forms. That fits the task's "logged, not failed" rule.
+Suggestion: say "not exercised" in the log.
+
+### README
+
+The five changed lines are true of the code. The squash and rebase limit is stated, not claimed
+as fixed. Two lines hold only in the ordinary case:
+- **A fast-forward ends the rule.** The fallback does not end it in a clone made after the rule,
+  or when the rule is said in the same second as the branch commit.
+- **A placeholder after a flag is not redacted.** This holds only for a bare value: one followed
+  by punctuation is redacted.
+
+### Mutation (mine, not H6's)
+
+I wrote the prediction first, at 02:41:11Z:
+- The mutation: `_FIND_READERS` gains `"rm"`.
+- Must fail, 3 subtests:
+  - in `H7FindReaders.test_writes_are_refused`: `-exec rm {} \;` and
+    `-exec cat {} \; -exec rm {} \;`;
+  - in `test_guard.BashIntoStore.test_more_store_writer_forms`:
+    `find . -path './.say-once/*' -exec rm {} +`.
+- Everything else stays green, including `D=.say-once; find $D -exec rm {} +`.
+
+The result was exactly that: 615 tests, failures=3, the same three. I reverted with
+`git checkout` of `guard.py`. Afterwards `git status --short` and `git diff --stat` were empty,
+and `grep '"rm", "cat"'` counted 0.
+
+### Gates
+
+- **Fast suite, median of 3:** main 21.59 s, branch 22.35 s, so +0.76 s. All runs are OK.
+  - Two main runs first failed `test_no_bytecode_written`. The cause was a `__pycache__` that one
+    of my own probes wrote into the main checkout. I deleted it and re-ran both: OK.
+- **No-git run:** 615 tests, OK (skipped=39).
+- **`tests/run-py39`:** 615 tests, OK (skipped=41).
+- **`claude plugin validate solution`:** passed with warnings.
+- **`./check`:** "All good", no secrets in 252 files.
+- **Secret search over the 954 added lines:** known token shapes, then `secrets.scrub`. Only the
+  made-up test values matched (`Zq7hunterXy`, `Xk9#…@2024`, `sunflower`, the demo UUID).
+- **Merged tree:** main has not moved (a89853e locally and on origin). `git merge-tree` of main
+  and HEAD gives HEAD's own tree, f8a2f6e, and the suite on that tree is the branch run above.
+
+### H2
+
+`tests/test_backstop.py` `Routes.test_b1_glob_forms` exists to prove that the backstop catches
+what the guard lets through. Its comment says so, and its `seen_allowed >= 2` assertion makes sure
+the route was really taken.
+
+It can be rewritten with glob forms that an H2 guard still allows. I patched the critique's H2
+pattern into a scratch copy of the guard:
+- `.*v` and `.*[v]` stay allowed, and bash expands `.*v` to `.env`;
+- the four current forms and `.[]e]nv` are denied.
+
+Swapping two of the four forms for these keeps every assertion, so H2 could land without
+loosening the test. It is still an edit to an existing test, so it is the owner's call. `.*v` is
+also a guard gap of its own, which the backstop covers.
