@@ -200,3 +200,114 @@ returns `(returncode, stdout)` or None.
 Nothing running. Scratch files in
 `/tmp/claude-1000/s/822785692779/scratchpad/cleanup-exec/` (backups and test-name lists) are
 mine; they are removed at the end of this run.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a context that did not write this lane. Read: TASK.md with
+Revision 1, the critique, the judge's read, this audit, and `git diff main...HEAD` in full.
+
+**Verdict: rework.** One finding meets the verdict rule: the central scrub (item 1) now redacts
+text the plugin must show whenever a project's `.env` holds a common word as a secret value. Every
+other check passed. The fault is in the task as much as in the code: Revision 1 asked for exactly
+this scrub, and its test of "strings scrub to themselves" uses no `.env` at all.
+
+### Findings
+
+1. **Rework: the central scrub redacts the plugin's own words.** `.env` values of 4 or more
+   characters are matched as plain substrings, and `build_output` and `remember.say` now run that
+   match over fixed text too, which main never did. A hook-level probe ran the same calls on main
+   and on the branch, with a one-line `.env` each time:
+   - `JWT_SECRET=secret`, a common development default:
+     - the UserPromptSubmit nudge says "Never put a [secret] value in it";
+     - the backstop says "replacing it with where the [secret] lives";
+     - the guard's refusal says "this would put a [secret]";
+     - the CLI says "[secret]s removed before saving".
+
+     The first was also seen live. Main shows all four unredacted.
+   - `DB_PASS=pass`: the SessionStart protocol says "[secret] `--path`, `--command` or
+     `--keyword`".
+   - A value of `once`: every `say-once ...` command shown to Claude becomes
+     `say-[secret] ...`, including `/say-once:unblock <id>` and the `say-once add` instruction.
+   - A value of `rule`: "This [secret] is global", and tidy says "repeats [secret] <id>".
+
+   Rule ids, paths, commands and the "Run ... instead" lines read correctly in every probe. With
+   no `.env`, the only change from main is the protocol's ";".
+
+   A possible repair, for the task's author to choose: in `build_output` and `say`, leave out of
+   the `.env` match any value that occurs inside one of the plugin's own module-level strings.
+   Rule content is already scrubbed with those values when it is saved, and the per-module scrubs
+   stay. Also add a test that runs `test_every_module_level_string_scrubs_to_itself` with a
+   `.env` of common values.
+2. **Minor: a new comment is not quite true.** `expire.py:30` says "all the git calls of one hook
+   share GIT_BUDGET". `_git_alone` (the history call, `HISTORY_TIMEOUT`) does not; the comment on
+   the next lines says so. It should read "the budgeted git calls".
+3. **Behaviour preserved: everything else.**
+   - Sorted `-v` results of the whole suite: main has 524; the branch has the same 524 plus 17 new,
+     all ok. All three runs on each side are identical.
+   - `remember.say`/`fail`: the exit codes, the stderr for errors and the stdout for answers are
+     unchanged. `Parser.error` still never echoes a value.
+   - `state.atomic_write`:
+     - the `.tmp-*.json` name and mode 0600 are kept;
+     - the temp file is in the same folder at all five sites (`_write_raw` is only called on
+       paths in `self.dir`);
+     - the bytes are the same: `json.dump` vs `json.dumps`, and the newline is kept or absent as
+       before.
+   - `gitrun.run`:
+     - `cwd` instead of `-C` and `/dev/null` stdin cannot change an answer;
+     - expire keeps its confinement and its budget;
+     - patching `expire.subprocess.run` still reaches gitrun, because it is the same module
+       object.
+   - `scope.GIT_READS` equals the removed `_READ_ONLY_GIT`.
+   - `_name_parts`, `_only_weak_name` and `_is_password_token` keep their truth tables (checked by
+     hand).
+   - `_PROSE` keeps its group numbers.
+4. **Item 5 holds.** `.env` is read once per file per hook run. On a project with two `.env`
+   files there were 2 opens on the branch, against 6 on main, for both SessionStart and a reporting
+   PostToolUse.
+   - Hook time on a 20,002-file project (subprocess, median of 9, branch vs main):
+     - PostToolUse Bash: 0.089 s vs 0.090 s;
+     - with a backstop report: 0.096-0.098 s on both.
+5. **Item 3 holds.** A hook-level probe, main against branch:
+   - **Mid-session turn-on**, with an Edit and then a Bash write above the project:
+     - nothing is said, and Stop never blocks;
+     - the next SessionStart reports it once (main said nothing);
+     - SessionStart and Stop in later sessions say nothing.
+   - **Normal sessions:** a write above the project made after SessionStart is still reported by
+     PostToolUse and blocked once by Stop, both through Edit and through Bash.
+   - **Above the project with no PostToolUse at all:** Stop still blocks.
+   - **An Edit inside the project with no baseline** behaves as on main.
+6. **Comments are true.** I ran each new regex example through its regex: `_STORE_ONE_LINER`,
+   `_ONE_LINER`, `_ENV_REF`, `_VERSION`, `_CUES` and `_PROSE` (named groups), and all match as
+   their comments say. Checked the same way:
+   - the docstring examples of `_name_parts`;
+   - the five splitter comments;
+   - the `REFUSED` comment;
+   - both `_applies` docstrings.
+
+   Plan codes are gone. Overall the code is plainer for a judge.
+7. **Mutation (mine).** I deleted `secrets.clear_env_cache()` in `main.dispatch`.
+   - Prediction, written first: only `test_backstop ...test_value_added_to_env_after_it_was_written`
+     fails.
+   - Result: exactly that one failed (541 ran).
+   - I reverted it by copying the file back; `git diff` is empty.
+8. **Gates.**
+   - Suite: OK on both sides.
+     - Main: median 17.71 s.
+     - Branch: median 18.84 s with the 17 new tests (+6%), and 17.52 s without them (-1%).
+   - No-git run: 541, OK, 32 skipped.
+   - `tests/run-py39`: 541, OK, 34 skipped.
+   - `claude plugin validate solution`: passed, with the known warning.
+   - `./check`: all good.
+   - Secret search over the added lines: no hit.
+   - Merge: main is still 8154acf and an ancestor of the branch, so the merged tree is the
+     branch's tree.
+9. **Live** (Sonnet, a throwaway project under /tmp, try-plugin's flags, `claudeMdExcludes` for
+   `~/.claude/CLAUDE.md`):
+   - the scoped rule was saved;
+   - a new session recalled it (`say-once list`);
+   - `npm test` was refused with the rule, its reason, its author and its id, all readable;
+   - the only redaction seen was finding 1's "Never put a [secret] value in it", caused by the
+     project's `JWT_SECRET=secret`.
+
+   Afterwards I removed the project, its transcript folder and its data folder, and no `claude -p`
+   is running.
