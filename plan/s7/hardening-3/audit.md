@@ -406,3 +406,120 @@ exactly that one failed. Restored; `git status` shows only intended files.
 
 **Out of scope, listed:** brace groups, function bodies and `if ... then` around a store write
 (finding 7), for the hardening list.
+
+## Landing review, fix round 2
+
+Reviewer: the same reviewer, on Opus 5.5 (claude-opus-5-5), on 9bda785. I read the diff from
+2aa180c and probed `on_PreToolUse` on three trees side by side: main 8d2061b, the reviewed 2aa180c
+and the branch. I confirmed two holes in real bash with `touch` in a scratch store. Scratch work
+lived in the scratchpad (`hardening-3-land3/`), now deleted. No code changed.
+
+**Verdict: rework.** Two store-write holes in item 3 remain, each confirmed in real bash. Both pass
+on the branch, and 2aa180c refused both.
+
+### Findings
+
+1. **In-scope hole: a heredoc marker inside quotes or a comment hides everything after it.**
+   - The cause: `_without_literal_heredocs` finds `<<'EOF'` with a regex that does not read
+     quotes or comments. It then drops every later line up to an `EOF` line that never comes, so
+     no substitution or subshell after it is judged.
+   - Allowed on the branch, and refused on 2aa180c:
+     - `echo "<<'EOF'"` / `echo $(touch .say-once/pwned)`. In real bash this created
+       `.say-once/pwned`.
+     - `# see <<'EOF' below` / `echo $(…)`.
+     - `git commit -m "docs: prefer <<'EOF' heredocs"` / `echo $(…)`.
+     - `echo "<<'EOF'"` / `(rm -rf .say-once)`.
+   - Pipes after the marker stay refused, because the pipe check does not use the skip. So do
+     instruction-file secret writes.
+2. **In-scope hole: a lone backtick in single quotes shifts the backtick pairing.** The stack
+   pairs a quoted backtick with the next real one, so the real substitution is never judged.
+   - ``echo '`' ; echo `rm -rf .say-once` `` is allowed on the branch and was refused on
+     2aa180c.
+   - In real bash, ``echo '`' ; echo `touch .say-once/pwned2` `` created the file.
+   - A markdown fence in quotes, such as `printf '```\n'`, followed by a backtick substitution is
+     the everyday shape.
+   - The same with the lone backtick in double quotes is a bash syntax error. The escaped form
+     ``echo \` ; …`` is refused.
+3. **The README is false in findings 1 and 2.** "The text inside `$(...)`, backticks … is judged
+   as its own command, quotes ignored, so a writer is refused there" does not hold after a quoted
+   lone backtick or a quoted heredoc marker.
+4. **The quoted-heredoc skip: a body written to a file and run in the same command is unscanned.**
+   - Allowed:
+     - `cat <<'EOF' > run` / `cat $(rm -rf .say-once)` / `EOF` / `sh run`;
+     - `cat > run <<'EOF'` … `sh run`;
+     - `… > tool.txt` … `bash tool.txt`.
+   - The same with `> x.sh` is refused only because `x.sh` matches the runner regex (`\bsh\b`).
+   - A plain `rm -rf .say-once` in such a body stays refused; only a writer inside a substitution
+     is missed.
+   - Main allows all of these too. This may fall in the listed disguised class (`bash -c`,
+     `source`), which is the owner's call. Under the coordinator's wording ("anything that runs the
+     body unscanned") it is in scope.
+   - `x=$(cat <<'EOF' … EOF); sh -c "$x"` is allowed as well. That is `bash -c` with a built
+     string, which is out of scope.
+5. **The quoted-heredoc skip: the forms asked about are refused.**
+   - With the body at the start of the line: `cat <<'EOF' | sh`, `| bash -s`, `| tee x.sh`,
+     `bash <<'EOF'`, `sh <<-'EOF'`, `<<-'EOF' | sh`, `<<"EOF" | sh`, `<<\EOF | sh`.
+   - With the pipe on a later line: `cat <<'EOF' |` / body / `EOF` / `sh`, and `cat <<'EOF' \`
+     then `| sh`.
+   - Others: `python3 - <<'EOF'`, `sh -c "$(cat <<'EOF' … EOF)"`, `eval "$(cat <<'EOF' …)"`.
+   - A delimiter glued to a quoted word (`<<'EOF'"X"`) and an indented `EOF` line are also refused.
+6. **A minor regression against 2aa180c, in an out-of-scope class.**
+   `echo $(rm -rf .say\`↵`-once)` is allowed again. The raw `.say-once` precheck runs before
+   backslash-newlines are joined. It is a hidden store name, like split quoting. Main allows it
+   too.
+7. **Round-1 and fix-round repros:**
+   - All refused except findings 1, 2 and 6, among them every pipe writer, `xargs` form and
+     subshell, and the apostrophe heredoc and comment forms.
+   - The three everyday reads of the last round are allowed again.
+   - `jq '.[] | select(.a)' … # note` is refused, an accepted cost the audit records.
+8. **Performance: linear now.**
+
+   | Lines (parens) | 2aa180c | Branch, plain | Branch, naming `.say-once` (quoted, unquoted or python heredoc) |
+   |---|---|---|---|
+   | 250 (1250) | — | 0.02 s | 0.02 s |
+   | 500 (2500) | 45.7 s | 0.04 s | 0.05 s |
+   | 1000 (5000) | — | 0.07 s | 0.09 s |
+   | 2000 (10000) | did not finish in 120 s | 0.14 s | 0.17–0.18 s |
+
+   - Only deliberate deep nesting is still quadratic: 1000 nested `$(` around `ls .say-once` take
+     1.4 s, and 3000 take 16 s.
+   - The new performance test asserts wall-clock limits of 0.2 s and 0.5 s. It may flake on a slow
+     or busy machine.
+9. **Commit messages.** I replayed my 42 (main's last 40, plus 7ef0562 and a038925).
+   - 05c0e4d is allowed again.
+   - a038925, this lane's own, is still newly refused: an accepted cost the audit records.
+     Revision 2 had asked that all 42 stay allowed.
+   - e7c583f and 8165f28 are refused as on main.
+   - The lane's new messages f50f6fe, f6f07ee and 9bda785 are allowed.
+10. **False positives.** All 41 everyday commands I tried match main, except the recorded `| sed`
+    and `jq … # note` costs. They include `find \(…\)`, `$((…))`, `((…))`, `f(){…}`, `case`,
+    regexes with parens, store reads with `select(…)`, `$(pwd)` and `$(lsof …)`.
+11. **No regression in the suite or on secret paths.**
+    - The sorted `-v` results differ from main only by the added tests. The timing is below.
+    - Every instruction-file secret write I tried is refused, including after the fake heredoc
+      marker and in heredoc-to-file forms.
+12. **Mutation (mine: in `_without_literal_heredocs`, `if m and not _HEREDOC_RUNS.search(line)`
+    became `if m`).**
+    - The prediction, written first: exactly one failure, in
+      `test_a_heredoc_that_feeds_a_shell_keeps_its_body` (its `sh <<'EOF'` case).
+    - The result: exactly that one failed, in 653 tests.
+    - Reverted. `git status` and `git diff` are empty.
+13. **Timing (owner's question).** The median of three runs was 25.49 s on main and 28.88 s on the
+    branch, measured with nothing else running. The slowest new tests are the five item 1 block
+    tests, about 0.4 to 0.5 s each.
+
+### Gates
+
+- Suite: OK, 653 tests. Main: OK, 628 tests.
+- Sorted `-v`: only 25 added tests, and stable over three runs.
+- `SAY_ONCE_TEST_NO_GIT=1`: OK (39 skipped).
+- `tests/run-py39`: OK (41 skipped).
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: All good.
+- Secret search over the 1131 added lines:
+  - no scrubber hit in the lines this round added;
+  - the earlier hits are all made up: the env variable names, the `UUID` constant name, and
+    audit prose about them.
+- The merged tree: main is still 8d2061b, so the merge is a fast-forward. A clean archive of the
+  branch passed (653, OK), and a clean archive of main passed (628, OK).
+- E2E: not rerun this round. The block code is unchanged since f6f07ee.
