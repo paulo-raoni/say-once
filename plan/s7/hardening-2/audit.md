@@ -345,3 +345,26 @@ text `.say-`, so moving the same trick one character to the left still deletes t
 - **Secret search** over the added lines of fe5abd0: no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 3
+
+Revision 4, one `fix(guard)` commit. The pattern fixes of rounds 1 and 2 are replaced by one rule:
+a `find` with a write action (`-delete`, `-execdir`, `-okdir`, `-fprint*`, `-fls`, or `-exec`/`-ok` of a
+non-reader) is refused when it holds a word the guard cannot resolve, whatever its path. Unresolved means a
+`{a,b}` group left after expansion, an expansion cut at 64 forms, or `$'...'` / `$"..."` quoting. A word that
+could itself be the action (it starts with `-` or `{`, or the quoting touches other text) is refused even with
+no visible write action. The `.say-` text trigger from revision 3 is removed. A `find` that names the store and
+writes, and the read-only finds, are judged as before.
+- `$(git rev-parse ...)`, `$(pwd)`, `` `pwd` `` and `$TMPDIR` in a path are not counted as unresolved (revision 1
+  keeps them allowed); a substitution that names `.say-once` is still caught by the store-name check.
+- Tests: all nine review repros, the earlier rounds' repros, and class cases outside the store (`-name $'*.py'
+  -delete`, `-name $"*.log" -delete`, a deep brace in a `-name` pattern with `-delete`, `-exec rm` with a
+  trailing `$'a'`). All read controls stay allowed, and `find . -name $'*.py' -print` too.
+- **Accepted cost:** `find . -name $'*.py' -delete` and `find . -name $"*.log" -delete`, and a `-name` with an
+  over-deep or over-wide brace plus `-delete`, are now refused. Rare; the safe side.
+- **Mutation.** Prediction, written first: changing `if found and (hide or _find_has_write(words))` to
+  `if found and hide` fails only `test_denied` subtests whose unresolved word does not start with `-` or `{` and
+  is not glued to other text (the brace-in-name cases, the `-name` quoted and brace cases, the `-exec rm ... $'a'`
+  case); `$'-delete'`-style and `-{{{{{delete...` cases and every control stay green; no other test fails.
+  Result: exactly those 11 subtests failed in `test_denied`, nothing else. Reverted; the tree matches the diff.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.

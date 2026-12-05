@@ -61,7 +61,20 @@ class Item2StoreThroughFind(GuardCase):
                     'find .say-once $"-delete"',
                     "find .say-$'once' -delete",
                     "find .say-o{{{{{nce,x},y},z},w},v} -delete",
-                    "find .say-o{x,%s,nce} -delete" % ",".join(["y"] * 70)):
+                    "find .say-o{x,%s,nce} -delete" % ",".join(["y"] * 70),
+                    "find .say$'-once' -delete", 'find .say$"-once" -delete',
+                    "find .sa$'y-once' -delete", "find .$'say-once' -delete",
+                    "find .say{{{{{-,x},y},z},w},v}once -delete",
+                    "find .s{{{{{a,x},y},z},w},v}y-once -delete",
+                    "find .{{{{{say,x},y},z},w},v}-once -delete",
+                    "find .say{x,%s,-}once -delete" % ",".join(["y"] * 70),
+                    "find .s{x,%s,a}y-once -delete" % ",".join(["y"] * 70),
+                    # The class, not only the store: any find with a write action and a word
+                    # that cannot be resolved is refused, whatever its path.
+                    "find . -name $'*.py' -delete", 'find . -name $"*.log" -delete',
+                    "find /tmp/x -name '*.o' -exec rm {} + -name $'a'",
+                    "find . -{{{{{delete,true},true},true},true},true}",
+                    "find . -name '*.{{{{{a,b},c},d},e},f}' -delete"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.bash(cmd))
 
@@ -81,7 +94,7 @@ class Item2StoreThroughFind(GuardCase):
                     "find `pwd` -name '*.log' -exec rm {} \\;",
                     "find \"$TMPDIR\" -name 'x*' -delete",
                     "cat $(echo notes.txt)",
-                    "find . -name $'*.py' -delete",
+                    "find . -name $'*.py' -print",
                     "find . -name '*.{pyc,pyo}' -delete",
                     "find .say-once -name '*.{json,md}' -exec cat {} \\;"):
             with self.subTest(cmd=cmd):

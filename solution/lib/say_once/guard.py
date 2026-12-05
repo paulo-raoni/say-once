@@ -293,37 +293,63 @@ def _find_words(segment):
 _BRACE_GROUP = re.compile(r"\{[^{}]*,[^{}]*\}")
 
 
-def _find_unreadable(segment):
-    """True when a `find` word cannot be read for what it is: a `{a,b}` group left after the
-    expansion (nested deeper than _brace_forms goes), an expansion cut at its 64-form limit, or
-    ANSI-C quoting (`$'-delete'`), which shlex does not remove. Such a word could be an action."""
-    text = segment.replace("\\\n", "")
-    if "$'" in text or '$"' in text:
-        return True
-    try:
-        words = shlex.split(text)
-    except ValueError:
-        return False
-    for word in words:
-        forms = _brace_forms(word)
-        if len(forms) >= 64 or any(_BRACE_GROUP.search(f) for f in forms):
+_QUOTED_FORM = re.compile(r"\$['\"]")
+_QUOTED_ACTION = re.compile(r"\$['\"]-|\S\$['\"]")
+
+
+def _find_has_write(words):
+    """True when the resolved words of a `find` hold a write action: -delete, -execdir, -okdir,
+    -fprint*, -fls, or an -exec or -ok that runs something other than a plain reader."""
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if _FIND_ALWAYS_WRITES.fullmatch(word):
             return True
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                return True
+            i = end
+        i += 1
     return False
 
 
+def _find_unresolved(segment):
+    """What a `find` segment holds that the guard cannot resolve to words, as a pair (found,
+    may_hide_action): a `{a,b}` group left after the expansion (nested deeper than _brace_forms
+    goes), an expansion cut at its 64-form limit, or `$'...'` or `$"..."` quoting, which shlex does
+    not remove. The second is True when such a word could itself be an action (it starts with `-`,
+    or the quoting touches other text)."""
+    text = segment.replace("\\\n", "")
+    found = hide = False
+    if _QUOTED_FORM.search(text):
+        found, hide = True, bool(_QUOTED_ACTION.search(text))
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return found, hide
+    for word in words:
+        forms = _brace_forms(word)
+        if len(forms) >= 64 or any(_BRACE_GROUP.search(f) for f in forms):
+            found = True
+            hide = hide or word.startswith(("-", "{"))
+    return found, hide
+
+
 def _find_writes_store(segment):
-    """True for a `find` that names .say-once/, after quote removal and line joining, and has a
-    write action (-delete, -exec of a non-reader, ...). A `find` that only reads is not."""
+    """True for a `find` that has a write action and either names .say-once/ (after quote removal
+    and line joining) or holds a word the guard cannot resolve, whatever its path: the unresolved
+    word may hide the store's name or the action. A `find` that only reads is not."""
     words = _find_words(segment)
     if not words:
         return False
-    joined = " ".join(words)
-    named = bool(_STORE_IN_TEXT.search(joined))
-    # The name itself may be hidden (`.say-$'once'`, `.say-o{{{{{nce,x},y},z},w},v}`): a find
-    # whose text holds `.say-` is judged for unreadable words even when `.say-once` is not whole.
-    if (named or ".say-" in joined) and _find_unreadable(segment):
+    found, hide = _find_unresolved(segment)
+    if found and (hide or _find_has_write(words)):
         return True
-    if not named:
+    if not _STORE_IN_TEXT.search(" ".join(words)):
         return False
     return any(_FIND_ACTION_WORD.fullmatch(w) for w in words) and not _find_only_reads(segment)
 
