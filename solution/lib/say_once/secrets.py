@@ -51,6 +51,14 @@ _EXTRA_PREFIXES = {"pass": ("mail",)}
 _NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
 
+def _name_parts(name):
+    """The parts of a name, split on "_", "-", "." and camelCase: dbPassword_2 -> db Password 2."""
+    parts = []
+    for chunk in re.split(r"[_.\-\s]+", name or ""):
+        parts += _NAME_PART.findall(chunk)
+    return parts
+
+
 def _secret_part(part):
     part = part.lower()
     if part in _SECRET_WORDS or (part.endswith("s") and part[:-1] in _SECRET_WORDS):
@@ -68,9 +76,7 @@ def _secret_part(part):
 
 def is_secret_name(name):
     """True when a part of `name` is a secret word: api_key, authToken, DB_PASSWORD."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     if any(_secret_part(p) for p in parts):
         return True
     return bool(parts) and _suffix_secret(parts[-1])
@@ -85,16 +91,12 @@ def _suffix_secret(part):
 def _suffix_only_name(name):
     """True when `name` is secret only through a suffix word (PW, PIN, PAT, SEED...), not through
     a secret word of the main list."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     return not any(_secret_part(p) for p in parts)
 
 
 def _last_word(name):
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     word = parts[-1].lower() if parts else ""
     for w in _WEAK_WORDS:
         if word.rstrip("s") == w or word.endswith(w):
@@ -104,13 +106,13 @@ def _last_word(name):
 
 def _only_weak_name(name):
     """True when `name` is secret only through a weak word (seed, signature, pin, passcode)."""
-    parts = []
-    for chunk in re.split(r"[_.\-\s]+", name or ""):
-        parts += _NAME_PART.findall(chunk)
+    parts = _name_parts(name)
     if any(_secret_part(p) for p in parts):
         return False
-    return bool(parts) and parts[-1].lower().rstrip("s") in _WEAK_WORDS or (
-        bool(parts) and parts[-1].lower().endswith(("signature", "passcode")))
+    if not parts:
+        return False
+    last = parts[-1].lower()
+    return last.rstrip("s") in _WEAK_WORDS or last.endswith(("signature", "passcode"))
 
 
 # Under any other .env key, a value is kept only when it is clearly harmless: true or false, a
@@ -243,7 +245,8 @@ def _is_password_token(core):
     assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
     if assignment:
         core = assignment.group(1)
-    if _plain_value(core) or _VERSION.match(core.split("@")[-1]) and "@" in core:
+    after_at = core.split("@")[-1]
+    if _plain_value(core) or ("@" in core and _VERSION.match(after_at)):
         return False
     if len(core) < _TOKEN_MIN_LEN or SECRET in core:
         return False

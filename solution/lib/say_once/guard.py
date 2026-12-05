@@ -7,7 +7,6 @@ from say_once import secrets
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-TEXT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md")
 
 STORE_REFUSAL = ("say-once: rules change only through `say-once` (add, forget), never by editing "
@@ -347,7 +346,7 @@ def on_PreToolUse(payload, ctx):
             return None
         if _in_store(path, ctx.root):
             return {"deny": STORE_REFUSAL}
-        if tool in TEXT_TOOLS and _is_instructions(path, ctx.root):
+        if _is_instructions(path, ctx.root):
             kinds = _secret_kinds(_new_texts(tool_input), ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, os.path.basename(path))}
