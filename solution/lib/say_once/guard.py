@@ -377,11 +377,18 @@ def _brace_forms(text, limit=64):
     return forms
 
 
+# A bracket class: `[ef]`, `[!x]`, `[^x]`, `[a-z]`, `[[:alpha:]]`, and `[]e]` (a leading `]` is
+# a member).
+_BRACKET_CLASS = r"\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\]"
+
+
 def names_env_file(command):
     """True when a command names an env file, also as a shell glob or brace form:
     .env, .e?v, .[e]nv, .{e,}nv, *.env."""
     unquoted = re.sub(r"['\"\\]", "", command)
     unquoted = re.sub(r"\[([^\]\[])\]", r"\1", unquoted)
+    # Any other bracket class, `[!x]`, `[a-z]`, `[[:alpha:]]`, `[]e]`, stands for one character: `?`.
+    unquoted = re.sub(_BRACKET_CLASS, "?", unquoted)
     return any(_ENV_REF.search(form) for form in _brace_forms(unquoted))
 
 
