@@ -504,3 +504,80 @@ skipped. `./check` all good; `claude plugin validate` passes. Secret search over
 none. Red-team `-v` against main: `test_secrets_redteam` (23), `test_store_redteam` (42) and
 `test_backstop` (35) identical sorted lists. The throwaway worktree for main was removed;
 `git worktree list` shows main and cleanup only.
+
+## Landing review, fix round 2
+
+Reviewer: Opus 5.5 (claude-opus-5-5). Read: Revision 3, the "Fix round 2" section, and commit
+9aa7dd0.
+
+**Verdict: rework.** It is one narrow finding, and the fix is small. Everything else in this round
+holds, and it is better than main in several places.
+
+### Findings
+
+1. **Rework: the no-prose switch covers text that was not scrubbed field by field.**
+   `remember.on_SessionStart` sets `"fields_scrubbed": True` on its whole answer. That answer also
+   holds the line "say-once skipped rule files it could not read: <names>", and those names are
+   raw file names from `.say-once/rules` that nothing scrubs.
+   - Repro, hook level: a file named `the staging password is <value>.json` in `.say-once/rules`.
+     SessionStart prints the value in clear.
+   - The previous round (7ac0079) redacted it, through the central prose rule. Main leaked it too,
+     so this is a path left open, not a regression from main. It is narrow: it needs a hand-made
+     file name.
+   - Repair: return the recall as its own answer with `fields_scrubbed`, and keep the rest of
+     SessionStart's text under the full central pass. Or scrub the skipped names in the module.
+     Add a test that fails before the fix.
+2. **Holds: the postgres repro and the 44 common passwords.**
+   - 7 of the 44 still skip the central pass: `master`, `test`, `example`, `secret`, `password`,
+     `pass` and `default`. Each is now a printable plugin word (for example "init.defaultbranch,
+     main, master" or "pass --command or --path"), not a docstring or a regex.
+   - For each of the 44, I planted the value in a hand-edited rule's text and reason. None reached
+     output at any of these places:
+     - the SessionStart recall, through a plain store and through the judge's symlinked store;
+     - `say-once list` and the overlap list in `cmd_add`;
+     - scope's reminder;
+     - enforce's cue line and its strike line;
+     - tidy;
+     - expire, which has its own per-module scrub with every value.
+   - A control run with the value not in `.env` showed the value at all 8 places, so the probe
+     has teeth.
+   - Main and 7ac0079 leaked `postgres`, `secret` and `pass` in the symlinked recall; this round
+     does not.
+3. **Holds: the field scrub catches prose.** A hand-edited rule with "the staging password is
+   <v1>" in its text, "the db pass is <v2>" in its reason and "pw=<v3>" as its name is redacted
+   in all three fields at SessionStart. Main leaked all three.
+4. **Holds: `own_text` is neither too broad nor too narrow.** I reran the round-one probe against
+   main with 18 `.env` files: `secret`, `pass`, `once`, `rule`, `test`, `admin`, `password`,
+   `lives`, `finish`, `block`, `changeme`, `person`, `strike`, `forget`, `global`, `instead`, a
+   control, and `path`. For `path`, `add` fails the same way on both sides, so the probe stopped
+   early.
+   - The only differences from main are the protocol's ";" and lines where the branch is better.
+     A rule about a token now keeps its reason in `say-once list` ("why: security policy..."
+     where main printed "[secret] policy"). With `DB_PASSWORD=person`, main redacted "the person"
+     in every list line; the branch does not.
+   - No plugin word or command is redacted.
+5. **Not a regression: scope's reminder.** Its "(why: ...)" redacts the reason in the same way.
+   "Rotate the deploy token before npm publish (why: [secret] policy requires it" prints on main,
+   on 7ac0079 and on this branch alike, because scope scrubs the composed line in its own module.
+   This was already so on main, so it can stay a hardening item, as the executor left it.
+6. **Mutation (mine).** I made `_scrubbed_rule` scrub only `text` and `why`, dropping
+   `said_by_name`.
+   - Prediction, written first:
+     - the suite stays green;
+     - a name shaped as prose ("my password is <v>") leaks at SessionStart;
+     - a name shaped as an assignment ("pw=<v>") does not.
+   - Result: exactly that. 550 ran, OK; the prose-shaped name leaked; the assignment did not.
+   - I reverted it by copying the file back; `git diff` is empty, and the same probe is clean
+     again.
+   - Finding: no test covers `said_by_name` in the recall. That is a test gap; the code is right.
+7. **Gates.**
+   - Suite: 550 tests, OK, three runs each, with stable results. Main has 524; the branch has the
+     same 524 plus 26 new, all ok.
+   - Medians: main 17.42 s; branch 20.40 s with the new tests, and 17.47 s without them (+0.3%).
+   - Red-team `-v` (`test_secrets_redteam`, `test_store_redteam`, `test_backstop`): 100 results
+     on each side, OK, and the sorted lists are identical.
+   - The no-git run: OK, 32 skipped.
+   - `tests/run-py39`: 550 tests, OK, 34 skipped.
+   - `claude plugin validate solution`: passed. `./check`: all good.
+   - Secret search over `main...HEAD`: no hit.
+   - Main is still 8154acf and an ancestor of the branch, so the merged tree is the branch's tree.
