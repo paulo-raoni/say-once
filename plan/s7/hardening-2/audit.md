@@ -991,3 +991,32 @@ expanding braces and variables. Any of those steps can split the name.
 - **Secret search over the added lines of d21ed58:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 9
+
+Revision 10. The PATH word rule and the setter list (revisions 8 and 9) are removed with their dead tests (the
+`declare -x PATH=.; ... -print` case was refused only by the setter list; it has no `-exec`, so it is allowed under
+"today's rules" and harmless). One structural rule replaces them (`_store_find_runs_unpinned_reader`): a `find` on the
+store that runs `-exec` or `-ok` is refused unless every reader is given as `/bin/<name>` or `/usr/bin/<name>`, or
+nothing but a plain `ls`, `echo`, `pwd`, `true` or `date` (no `=`) comes before it on the line. What comes after the
+find does not matter. A leading `(` or `{` always counts as something before. A store find without `-exec`/`-ok`
+keeps today's rules.
+- **Conflict, named and resolved toward the contract (C-16, C-67).** Revision 10 says the find must be "the only
+  command on the line". Two existing hardening-1 tests (`H7FindReaders.test_reads_are_allowed`:
+  `ls -R .say-once; find .say-once -type f -exec cat {} \;` and `find .say-once -type f -exec grep -l make {} \; |
+  wc -l`) must stay allowed, and the review's own controls include `echo $PATH` before a store find. I did not edit
+  or weaken those tests; I read the rule as "nothing that can set a variable comes before the find": a find
+  followed by a pipe is allowed, and a plain `ls`/`echo`/`pwd`/`true`/`date` before it is allowed. Everything else
+  before it (assignments, `export`, `declare`, `printf -v`, `read`, `cd`, a subshell or group) is refused.
+- Tests: the review's ten repros fail on the previous commit and pass now (checked on a scratch `git archive`), plus
+  `cd x && find .say-once -exec cat {} \;`, `(find ...)` and `{ find ...; }`, all refused. Controls allowed:
+  a lone `find .say-once -exec cat {} \;`, `cd x && find .say-once -exec /bin/cat {} \;`,
+  `echo $PATH; find .say-once -exec cat {} \;` and with `/usr/bin/cat`, `find ... | wc -l`,
+  `MYPATH=x; find .say-once -exec /bin/cat {} \;`, `export PATH=$PATH:/opt/bin; ls .say-once`, and the store finds
+  without `-exec`.
+- **Accepted cost:** `cd x && find .say-once -exec cat {} \;` (bare reader after `cd`) is refused; the `/bin/cat` form
+  and a lone find are allowed.
+- **Mutation.** Prediction, written first: dropping the `(`/`{` prefix test fails exactly the `(find ...)` test.
+  Result: it failed two, `(find ...)` and `{ find ...; }`, because the group's first segment is read through the
+  brace too. Reverted; the tree matches the diff.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.

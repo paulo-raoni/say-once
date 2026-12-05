@@ -399,15 +399,49 @@ def _find_plain_read(segment, words):
     return True
 
 
-# `PATH` as a variable name, but not a plain read (`$PATH`, `${PATH...}`). Bash has too many ways to
-# set a variable (`PATH=`, `export`, `printf -v`, `read`, `export {PATH,X}=`) to list them; a word
-# that merely names PATH is enough. MYPATH, CLASSPATH and PYTHONPATH are other names.
-_SETS_PATH = re.compile(r"(?<![\w$])(?<!\$\{)PATH(?!\w)")
+def _exec_readers(segment):
+    """For one segment that holds a `find` naming .say-once with -exec or -ok: the program words
+    after each -exec and -ok (as the shell will pass them). None when the segment is not such a
+    find. A leading `(` or `{` (a subshell or group around the find) is looked through."""
+    try:
+        tokens = shlex.split(segment.replace("\\\n", ""))
+    except ValueError:
+        return None
+    tokens = [t for t in tokens if t not in ("(", "{")]
+    if tokens:
+        tokens[0] = tokens[0].lstrip("({")
+    if not any(os.path.basename(t) == "find" for t in tokens):
+        return None
+    if not _STORE_IN_TEXT.search(" ".join(tokens)):
+        return None
+    readers = [tokens[k + 1] if k + 1 < len(tokens) else ""
+               for k, t in enumerate(tokens) if t in ("-exec", "-ok")]
+    return readers or None
 
 
-def _find_names_store(segment):
-    words = _find_words(segment)
-    return bool(words) and bool(_STORE_IN_TEXT.search(" ".join(words)))
+# Commands that cannot set a variable and so cannot swap PATH before a find: they take no `=`.
+_HARMLESS_BEFORE = {"ls", "echo", "pwd", "true", "date"}
+
+
+def _store_find_runs_unpinned_reader(command, segments):
+    """True when a find on the store runs a program with -exec or -ok, and something that comes
+    before it on the line could swap that program (a PATH set, an alias). Bash builds a variable's
+    name after quote removal and expansion, so no pattern for "sets PATH" is complete. The rule does
+    not look: such a find is allowed only when nothing but a plain `ls`, `echo`, `pwd`, `true` or
+    `date` (no `=`) comes before it, or when every reader is given as /bin/<name> or
+    /usr/bin/<name>. What comes after the find does not matter."""
+    first = next((k for k, seg in enumerate(segments) if _exec_readers(seg)), None)
+    if first is None:
+        return False
+    before = [seg for seg in segments[:first] if seg.strip()]
+    plain = not command.lstrip().startswith(("(", "{")) and all(
+        "=" not in seg and seg.split()[0] in _HARMLESS_BEFORE for seg in before)
+    if plain:
+        return False
+    return any(not (word.startswith(("/bin/", "/usr/bin/"))
+                    and _system_program(word, _FIND_READERS))
+               for seg in segments for readers in [_exec_readers(seg)] if readers
+               for word in readers)
 
 
 def _find_writes_store(segment):
@@ -502,10 +536,7 @@ def bash_writes_store(command):
     segments = _quote_aware_segments(command)
     if any(_find_writes_store(seg) for seg in segments):
         return True
-    # A PATH that is named, not only read, in a command line with a find on the store (`PATH=.;
-    # find .say-once -exec cat {} \;`) can swap
-    # the reader a find on the store runs for a script the agent wrote.
-    if _SETS_PATH.search(command) and any(_find_names_store(seg) for seg in segments):
+    if _store_find_runs_unpinned_reader(command, segments):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)
