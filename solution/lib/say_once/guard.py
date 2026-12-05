@@ -23,7 +23,9 @@ _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 # It should not be merged with the others: they must not over-split.
 _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
-_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"]|$)")
+# `.say-once` ends at a slash, a space, a quote, a backtick or `)` (the end of a substitution such
+# as $(echo .say-once)), or the end of the text.
+_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"`)]|$)")
 _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -33,6 +35,7 @@ _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|
 # xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
 _FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
                  "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
+_FIND_ACTION_WORD = re.compile(r"-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)")
 _FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
@@ -66,12 +69,15 @@ _SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
 # stdin (`python3 -`, `python3 <<EOF`, `... | python3`), or a bare interpreter. Like
 # _STORE_ONE_LINER it accepts a path prefix and a backtick before the interpreter, and unlike it
 # it also takes shells (bash -c, sh -c). "-" and "<<" must follow the interpreter and its options
-# directly, so `python3 x.py -` is not a stdin script. Matches: "python3 -c", "/usr/bin/python3
+# directly, so `python3 x.py -` is not a stdin script. The options that take a separate value
+# (python's -X and -W) are named, not guessed: a general "option, value" rule would make
+# `python3 -m json.tool -` a stdin script. Matches: "python3 -c", "/usr/bin/python3
 # -c", "x=`node -e", "python3 - <<EOF", "echo ... | python3". Not: "python3 -m json.tool".
 _ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)"
     r"(?:\s+(?:\S+\s+)*?-[A-Za-z]*[ce](?=$|\s|['\"])"
-    r"|(?:\s+-\S+)*\s+(?:-(?=$|\s)|<<)"
+    r"|(?:\s+(?:-[XW]\s+\S+|-\S+))*"
+    r"(?:\s+(?:-(?=$|\s)|/dev/stdin\b|/dev/fd/0\b|/proc/self/fd/0\b)|\s*<<)"
     r"|(?:\s+-\S+)*\s*(?:$|[;|&)\n]))")
 # Ids that the entropy step would take for keys: commit hashes and UUIDs.
 _IDS = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\b")
@@ -271,18 +277,210 @@ def _segment_writes_store(segment, whole):
     return bool(via_variable)
 
 
+def _find_words(segment):
+    """The words of a `find` segment as the shell will see them: lines joined, quotes removed,
+    braces expanded (`-{delete,true}` gives -delete and -true). None when the segment is not a
+    find or cannot be parsed."""
+    try:
+        words = _command_words(shlex.split(segment.replace("\\\n", "")))
+    except ValueError:
+        return None
+    if not words or os.path.basename(words[0]) != "find":
+        return None
+    return [form for word in words for form in _brace_forms(word)]
+
+
+# A brace group the expansion does not resolve: a list `{a,b}` or a sequence `{x..y}`.
+_BRACE_GROUP = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+
+
+_QUOTED_FORM = re.compile(r"\$['\"]")
+
+
+def _find_has_write(words):
+    """True when the resolved words of a `find` hold a write action: -delete, -execdir, -okdir,
+    -fprint*, -fls, or an -exec or -ok that runs something other than a plain reader."""
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if _FIND_ALWAYS_WRITES.fullmatch(word):
+            return True
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                return True
+            i = end
+        i += 1
+    return False
+
+
+def _find_unresolved(segment):
+    """What a `find` segment holds that the guard cannot resolve to words, as a pair (found,
+    may_hide_action): a `{a,b}` group left after the expansion (nested deeper than _brace_forms
+    goes), an expansion cut at its 64-form limit, or `$'...'` or `$"..."` quoting, which shlex does
+    not remove. The second is True when such a word could itself be an action: any `$'...'` or `$"..."`
+    (an escape such as `$'\\x2ddelete'` hides the `-`), or a brace word that starts with `-` or `{`."""
+    text = segment.replace("\\\n", "")
+    found = hide = False
+    if _QUOTED_FORM.search(text):
+        found = hide = True
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return found, hide
+    for word in words:
+        forms = _brace_forms(word)
+        if len(forms) >= 64 or any(_BRACE_GROUP.search(f) for f in forms):
+            found = True
+            hide = hide or word.startswith(("-", "{"))
+    return found, hide
+
+
+_FIND_PLAIN_ARG = {"-name", "-iname", "-path", "-type", "-mindepth", "-maxdepth", "-newer",
+                   "-mtime", "-size"}
+_FIND_PLAIN_FLAG = {"-print", "-print0", "-ls", "-prune", "-o", "-a", "!", "(", ")"}
+_FIND_PLAIN_GLOBAL = {"-L", "-H", "-P"}
+
+
+def _system_program(word, names):
+    """True for a program given as a bare name in `names`, or as /bin/<name> or /usr/bin/<name>:
+    not ./cat, bin/grep or /tmp/x/cat, which may be a script the agent wrote."""
+    folder, name = os.path.split(word)
+    return name in names and folder in ("", "/bin", "/usr/bin")
+
+
+def _find_plain_read(segment, words):
+    """True for a `find` on the store that is only plain words and read-only predicates. The shell
+    has too many ways to build a word (braces, `$`, backticks, quoting, backslashes), so this is an
+    allow-list, not a list of what to refuse: no `$`, backtick, `{` or `}` (but the `{}` of -exec),
+    no backslash (but the `\\;` that ends -exec), and every predicate from _FIND_PLAIN_* or an
+    -exec/-ok of a reader (_FIND_READERS) ended by `;` or `+`."""
+    raw = segment.replace("\\\n", "")
+    if "$" in raw or "`" in raw:
+        return False
+    rest = raw.replace("{}", "").replace("\\;", "")
+    if any(c in rest for c in "{}\\"):
+        return False
+    try:
+        written = shlex.split(raw)
+    except ValueError:
+        return False
+    # No NAME=value or env prefix (a PATH set in front would swap the reader), and `find` itself
+    # only by a bare name or from a system folder.
+    if not written or not _system_program(written[0], {"find"}):
+        return False
+    i, in_paths = 1, True
+    while i < len(words):
+        word = words[i]
+        if in_paths and (word in _FIND_PLAIN_GLOBAL or not (word.startswith("-")
+                                                              or word in ("!", "(", ")"))):
+            i += 1
+            continue
+        in_paths = False
+        if word in _FIND_PLAIN_ARG:
+            i += 2
+            continue
+        if word in _FIND_PLAIN_FLAG:
+            i += 1
+            continue
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or not _system_program(words[i + 1], _FIND_READERS):
+                return False
+            i = end + 1
+            continue
+        return False
+    return True
+
+
+def _exec_readers(segment):
+    """For one segment that holds a `find` naming .say-once with -exec or -ok: the program words
+    after each -exec and -ok (as the shell will pass them). None when the segment is not such a
+    find. A leading `(` or `{` (a subshell or group around the find) is looked through."""
+    try:
+        tokens = shlex.split(segment.replace("\\\n", ""))
+    except ValueError:
+        return None
+    tokens = [t for t in tokens if t not in ("(", "{")]
+    if tokens:
+        tokens[0] = tokens[0].lstrip("({")
+    if not any(os.path.basename(t) == "find" for t in tokens):
+        return None
+    if not _STORE_IN_TEXT.search(" ".join(tokens)):
+        return None
+    readers = [tokens[k + 1] if k + 1 < len(tokens) else ""
+               for k, t in enumerate(tokens) if t in ("-exec", "-ok")]
+    return readers or None
+
+
+# Commands that cannot set a variable and so cannot swap PATH before a find: they take no `=`.
+_HARMLESS_BEFORE = {"ls", "echo", "pwd", "true", "date"}
+
+
+def _store_find_runs_unpinned_reader(command, segments):
+    """True when a find on the store runs a program with -exec or -ok, and something that comes
+    before it on the line could swap that program (a PATH set, an alias). Bash builds a variable's
+    name after quote removal and expansion, so no pattern for "sets PATH" is complete. The rule does
+    not look. It is applied to every such find on the line: each is allowed only when every reader
+    is given as /bin/<name> or /usr/bin/<name>, or when everything before it is a plain `ls`,
+    `echo`, `pwd`, `true` or `date` (no `=`) or another find on the store (which the other checks
+    already let through). A find that comes after PATH was changed is therefore refused even when an
+    earlier find was fine."""
+    grouped = command.lstrip().startswith(("(", "{"))
+    for k, seg in enumerate(segments):
+        readers = _exec_readers(seg)
+        if not readers:
+            continue
+        if all(w.startswith(("/bin/", "/usr/bin/")) and _system_program(w, _FIND_READERS)
+               for w in readers):
+            continue
+        before = [b for b in segments[:k] if b.strip()]
+        if grouped or not all(_harmless_before(b) for b in before):
+            return True
+    return False
+
+
+def _harmless_before(segment):
+    """A segment that cannot change the PATH or the programs a later find runs."""
+    if "=" not in segment and segment.split()[0] in _HARMLESS_BEFORE:
+        return True
+    return _find_names_store(segment)
+
+
+def _find_names_store(segment):
+    words = _find_words(segment)
+    return bool(words) and bool(_STORE_IN_TEXT.search(" ".join(words)))
+
+
+def _find_writes_store(segment):
+    """True for a `find` the guard will not let near the store. One that names .say-once (after
+    quote removal and line joining) must be plain (_find_plain_read), whatever it does. One that
+    does not keeps the narrower rule: refused when it has a write action (or a word that could be
+    one) and a word the guard cannot resolve, since that word may hide the store's name."""
+    words = _find_words(segment)
+    if not words:
+        return False
+    if _STORE_IN_TEXT.search(" ".join(words)):
+        return not _find_plain_read(segment, words)
+    found, hide = _find_unresolved(segment)
+    return found and (hide or _find_has_write(words))
+
+
 def _find_only_reads(segment):
     """True for one quote-aware segment that is a `find` naming .say-once/ and only reading: no
     -delete, -fprint*, -fls, -execdir or -okdir, and every -exec or -ok runs a plain reader
     (_FIND_READERS, by basename) to its own `;` or `+`. Whatever cannot be parsed is not read-only.
     The segment is judged whole: _SEGMENT_SPLIT would cut `-exec cat {} \\;` at its `;`."""
-    if not _STORE_IN_TEXT.search(segment) or "`" in segment or "$(" in segment:
+    if "`" in segment or "$(" in segment:
         return False
-    try:
-        words = _command_words(shlex.split(segment))
-    except ValueError:
-        return False
-    if not words or os.path.basename(words[0]) != "find":
+    words = _find_words(segment)
+    if not words or not _STORE_IN_TEXT.search(segment):
         return False
     i = 1
     while i < len(words):
@@ -346,9 +544,15 @@ def _one_liner_names_store(command):
 
 def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
+    command = command.replace("\\\n", "")
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
         return True
-    rest = [seg for seg in _quote_aware_segments(command) if not _find_only_reads(seg)]
+    segments = _quote_aware_segments(command)
+    if any(_find_writes_store(seg) for seg in segments):
+        return True
+    if _store_find_runs_unpinned_reader(command, segments):
+        return True
+    rest = [seg for seg in segments if not _find_only_reads(seg)]
     return any(_segment_writes_store(part, command)
                for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
@@ -377,11 +581,18 @@ def _brace_forms(text, limit=64):
     return forms
 
 
+# A bracket class: `[ef]`, `[!x]`, `[^x]`, `[a-z]`, `[[:alpha:]]`, and `[]e]` (a leading `]` is
+# a member).
+_BRACKET_CLASS = r"\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\]"
+
+
 def names_env_file(command):
     """True when a command names an env file, also as a shell glob or brace form:
     .env, .e?v, .[e]nv, .{e,}nv, *.env."""
     unquoted = re.sub(r"['\"\\]", "", command)
     unquoted = re.sub(r"\[([^\]\[])\]", r"\1", unquoted)
+    # Any other bracket class, `[!x]`, `[a-z]`, `[[:alpha:]]`, `[]e]`, stands for one character: `?`.
+    unquoted = re.sub(_BRACKET_CLASS, "?", unquoted)
     return any(_ENV_REF.search(form) for form in _brace_forms(unquoted))
 
 

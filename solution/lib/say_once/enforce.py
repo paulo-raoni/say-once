@@ -79,12 +79,22 @@ def _scrubbed(ctx, text):
     return clean
 
 
-def _answer(ctx, contexts, denies):
+def _answer(ctx, contexts, denies, fields_scrubbed=False):
+    """The hook answer. With `fields_scrubbed`, every rule field in the lines was scrubbed one by
+    one already, so the joined lines are scrubbed without the prose pass, and the answer says so."""
     out = {}
+    if fields_scrubbed:
+        def clean(text):
+            return secrets.scrub(text, _env(ctx), use_prose=False)[0]
+    else:
+        def clean(text):
+            return _scrubbed(ctx, text)
     if contexts:
-        out["context"] = _scrubbed(ctx, "\n".join(contexts))
+        out["context"] = clean("\n".join(contexts))
     if denies:
-        out["deny"] = _scrubbed(ctx, "\n".join(denies))
+        out["deny"] = clean("\n".join(denies))
+    if out and fields_scrubbed:
+        out["fields_scrubbed"] = True
     return out or None
 
 
@@ -105,12 +115,12 @@ def _check_text(rule):
     return check.get("prefix") or check.get("glob") or ""
 
 
-def _blocks_what(rule):
+def _blocks_what(rule, scrub=scope._plain):
     """What a block on this rule refuses, in words: the folder, or the code added there."""
     check = rule["check"] or {}
     if check.get("forbid"):
-        return "adding `%s` under `%s`" % (check["forbid"], check.get("glob", ""))
-    return "`%s`" % _check_text(rule)
+        return "adding `%s` under `%s`" % (scrub(check["forbid"]), scrub(check.get("glob", "")))
+    return "`%s`" % scrub(_check_text(rule))
 
 
 def _content_words(text):
@@ -532,6 +542,7 @@ def on_PreToolUse(payload, ctx):
         rules = _rules(ctx)
         by_id = {r["id"]: r for r in rules}
         contexts, denies = [], []
+        scrub = scope.field_scrubber(ctx)
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
             seen = set()
             any_blocked = any(r["mode"] == "block" for r in rules)
@@ -548,27 +559,27 @@ def on_PreToolUse(payload, ctx):
                 if rid in seen or not needs_person or state.has_item(ctx, UNBLOCK_OK, rid):
                     continue
                 seen.add(rid)
-                what = scope._body(rule) if rule else "no active rule with that id"
+                what = scope._body(rule, scrub) if rule else "no active rule with that id"
                 denies.append(LIFT_REFUSAL % (rid, what, rid))
         for rule in rules:
             if rule["mode"] != "block":
                 continue
             hit = breaks(rule, tool, tool_input, ctx.root, cwd)
             if hit == "sure":
-                denies.append(BLOCK_LINE % (rule["id"], _block_body(rule), rule["id"]))
+                denies.append(BLOCK_LINE % (rule["id"], _block_body(rule, scrub), rule["id"]))
             elif hit == "maybe":
                 contexts.append("say-once: this command touches `%s`, which rule %s blocks: %s. "
                                 "A write there will be refused."
-                                % (_check_text(rule), rule["id"], scope._body(rule)))
+                                % (scrub(_check_text(rule)), rule["id"], scope._body(rule, scrub)))
         if denies and contexts:
             denies, contexts = denies + contexts, []
-        return _answer(ctx, contexts, denies)
+        return _answer(ctx, contexts, denies, fields_scrubbed=True)
     except Exception:
         return None
 
 
-def _block_body(rule):
-    return "%s; it blocks %s" % (scope._body(rule), _blocks_what(rule))
+def _block_body(rule, scrub=scope._plain):
+    return "%s; it blocks %s" % (scope._body(rule, scrub), _blocks_what(rule, scrub))
 
 
 def _count(payload, ctx, post=False):

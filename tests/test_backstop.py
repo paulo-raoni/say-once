@@ -136,7 +136,7 @@ class Routes(Base):
     def test_b1_glob_forms(self):
         # What the guard already refuses is not the backstop's business; every form it lets
         # through must be caught after the write.
-        for n, form in enumerate((".e*", ".[ef]nv", ".[!x]nv", ".[[:alpha:]]nv")):
+        for n, form in enumerate((".e*", ".*v", ".*[v]")):
             with self.subTest(form=form):
                 session = OTHER[:-1] + str(n)
                 self.write("CLAUDE.md", "# Project\n")
