@@ -557,3 +557,104 @@ that one failed. Restored; `git status` shows only intended files.
 in two steps; brace groups, function bodies and `if ... then`; the earlier classes. The `sh run`
 forms with a plain `rm` in the body stay refused; only a writer inside a substitution in the body
 goes unjudged, as on main.
+
+## Landing review, fix round 3
+
+Reviewer: the same reviewer, on Opus 5.5 (claude-opus-5-5), on 93b4e04. I read the diff from
+66a1528 and probed `on_PreToolUse` on three trees side by side: main 8d2061b, the reviewed 9bda785
+(at 66a1528), and the branch. I ran one real-bash check with `touch` in a scratch store. Scratch
+work lived in the scratchpad (`hardening-3-land4/`), now deleted. No code changed.
+
+**Verdict: land.** No in-scope hole is open, nothing regressed against main beyond the recorded
+cost, no secret path opened, and the gates are green.
+
+### Findings
+
+1. **The second round's findings 1, 2 and 6 are closed.** All refused now:
+   - the fake `<<'EOF'` marker, in quotes, in a comment and in a commit message, with `$(…)` or a
+     subshell after it;
+   - a lone backtick in single quotes, a quoted markdown fence, and a lone backtick in double
+     quotes, each followed by a backtick substitution;
+   - `echo $(rm -rf .say\`↵`-once)`.
+2. **Every earlier repro is refused:** 57 forms from all four rounds.
+   - Item 2: every pipe and `xargs` writer, `sort -o`, `uniq`, `xargs python3 -m json.tool`,
+     `| sh`, `| (xargs rm)`, `|&`, `xargs rm < list`, `env xargs`, `xargs $X`, `| while`.
+   - Item 3: `$(…)`, backticks, `<(…)`/`>(…)`, nesting, `${x:-$(…)}`, a backslash-newline
+     between `$` and `(`, unbalanced `(((` and `)))`, a quoted `(` before `$(`, and an unclosed
+     `(`.
+   - Both with an apostrophe in a heredoc, a comment or a commit message.
+3. **The new round of hiding attempts found no in-scope hole.**
+   - A quoted `)` inside `$(…)` after an apostrophe in a comment or heredoc is refused, in `$(`,
+     `(`, `<(` and `>(`. The quote-unaware paren match closes early, but the rest then stands as a
+     top-level segment.
+   - A comment line inside `$(` followed by a writer or a pipe into `xargs rm` is refused.
+   - Here-strings (`<<< $(…)`) are refused. So are `$[ $(…) ]`, `` $((`…`)) `` and
+     `$(( $(…) + 1 ))`.
+   - These wrappers inside `$(…)` are refused: `time`, `exec`, `command`, `nohup`,
+     `xargs … <<<`, `./.say-once`, `"$PWD/.say-once"`, `cp`, `mv`, `git clean`,
+     `git checkout`, `find -delete`, `sed -i`, `perl -pi`, `truncate`, redirects and a
+     `python3 -c` one-liner.
+   - Every instruction-file secret write tried is refused: `printenv`, `.env` and `$TOKEN` into
+     `CLAUDE.md` inside `$(…)`, behind a quoted `)` and after an apostrophe.
+4. **Not in the four forms judged: bash 5.3's `${ cmd; }`.** Reported for the owner, not
+   blocking. This machine runs bash 5.3.9.
+   - `echo ${ rm -rf .say-once; }` and `echo "${ rm -rf .say-once; }"` are allowed on main,
+     9bda785 and the branch. In real bash, `echo ${ touch .say-once/funsub; }` created the file.
+   - `${| …; }` and `x=${ …; }` are refused. A secret write into CLAUDE.md through it is refused
+     by the whole-line check.
+   - It is a brace group in substitution form, and brace groups are listed out of scope. It is
+     not a regression. For `plan/hardening.md`.
+5. **Pre-existing at top level, not this lane:** `timeout 5 rm -rf .say-once`,
+   `! rm -rf .say-once` and `coproc rm -rf .say-once` are allowed on main and on the branch, and
+   inside `$(…)` too. Prefix words the segment check does not strip. For `plan/hardening.md`.
+   They also make the README's older opening line ("refuses any command that could change
+   `.say-once/`") too broad. That line comes from main; this lane's sentences hold.
+6. **Everyday commands: no regression.** All 46 I tried are judged as on main, among them:
+   - the three reads with parens;
+   - the `select(…)` and `(npm|yarn)` reads;
+   - `find \( \)`, `$(( ))`, `(( ))`, `f(){}` and `case`;
+   - `$(pwd)`, `$(lsof …)` and `$(git rev-parse …)`;
+   - a README heredoc with code spans, a commit heredoc mentioning `.say-once` with backticks,
+     and `` "`date`: …" >> log ``.
+
+   Two `cat >> CLAUDE.md <<'EOF'` with code spans are refused, on main as well.
+7. **Commit messages.** Of my 42, 05c0e4d and a038925 are refused again: they quote store
+   writers in backticks. Revision 4 records this as an accepted cost. e7c583f and 8165f28 are
+   refused as on main. The other 38, and the lane's other four messages, are allowed.
+8. **Performance is linear.** 2000 lines with 10,000 parens and 4,000 backticks take:
+   - 0.12 s plain;
+   - 0.16 s naming `.say-once`, quoted or unquoted;
+   - 0.15 s for a `CLAUDE.md` heredoc.
+
+   Backtick-heavy lines stay at 0.01 s even with 3000 spans. Only deliberate deep `$(` nesting is
+   still quadratic (1000 levels 1.4 s, 3000 levels 15.5 s), and no real command reaches it.
+9. **No regression in the suite, and no secret path.** The sorted `-v` results differ from main
+   only by added tests (see Gates). Item 1 code is unchanged since f6f07ee, and its secret checks
+   stand.
+10. **Mutation (mine: removed the unclosed-opener branch of `_typed_substitutions`).**
+    - The prediction, written first: exactly one failure, in
+      `test_an_unclosed_opener_is_judged_once`. The quoted-`)` repros stay refused through the
+      top-level segment check.
+    - The result: exactly that one failed, in 653 tests.
+    - Reverted. `git status` and `git diff` are empty.
+11. **The README sentence is true** for `$(…)`, `<(…)`, `>(…)`, `( … )` and backtick spans, with
+    quotes, heredocs and comments ignored. It does not claim `${ …; }`.
+12. **Timing (owner's question).** The median of three runs was 25.53 s on main and 28.95 s on the
+    branch, with nothing else running. The new tests' cost is still the five item 1 block tests,
+    about 0.4 to 0.5 s each.
+
+### Gates
+
+- Suite: OK, 653 tests. Main: OK, 628 tests.
+- Sorted `-v`: only 25 added tests, none removed or changed, and stable over three runs.
+- `SAY_ONCE_TEST_NO_GIT=1`: OK (39 skipped).
+- `tests/run-py39`: OK (41 skipped).
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: All good.
+- Secret search over the 1266 added lines:
+  - no scrubber hit in this round's lines;
+  - the earlier hits are the made-up env variable names, the `UUID` constant name, and audit
+    prose about them.
+- The merged tree: main is still 8d2061b, so the merge is a fast-forward. A clean archive of the
+  branch passed (653, OK), and a clean archive of main passed (628, OK).
+- E2E: not rerun. The block code is unchanged since f6f07ee, whose Sonnet run was green.
