@@ -1113,3 +1113,20 @@ which is true only while the line has one find.
 - **Secret search over the added lines of 1df2b31:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 10
+
+Revision 11. The rule of "Fix round 9" is applied to every store `find` with `-exec` or `-ok` on the line, not only
+the first. For each one, every reader must be `/bin/<name>` or `/usr/bin/<name>`, or everything before it must be a
+plain `ls`, `echo`, `pwd`, `true` or `date` (no `=`) or another find on the store (which the other checks already
+let through). The docstring sentence "what comes after the find does not matter" is corrected: a later find is
+judged by what stands before it, including a PATH set after an earlier find.
+- Tests: the review's three lines fail on the previous commit and pass now (scratch `git archive`). New controls:
+  `find .say-once -exec cat {} \; ; find .say-once -exec grep x {} +` and
+  `ls; find .say-once -type f; find .say-once -exec cat {} \;` (the second also failed on the previous commit,
+  where an earlier find counted as "something before").
+- **Mutation.** Prediction, written first: making an earlier store find count as not harmless fails exactly the two
+  two-find controls. Result: exactly those two. Reverted.
+- Cross-tool class, not this lane: a planted `./ls` or `./find` reached through PATH by a non-`find` command goes to
+  the hardening list.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.

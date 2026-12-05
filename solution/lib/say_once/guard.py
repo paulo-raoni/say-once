@@ -427,21 +427,35 @@ def _store_find_runs_unpinned_reader(command, segments):
     """True when a find on the store runs a program with -exec or -ok, and something that comes
     before it on the line could swap that program (a PATH set, an alias). Bash builds a variable's
     name after quote removal and expansion, so no pattern for "sets PATH" is complete. The rule does
-    not look: such a find is allowed only when nothing but a plain `ls`, `echo`, `pwd`, `true` or
-    `date` (no `=`) comes before it, or when every reader is given as /bin/<name> or
-    /usr/bin/<name>. What comes after the find does not matter."""
-    first = next((k for k, seg in enumerate(segments) if _exec_readers(seg)), None)
-    if first is None:
-        return False
-    before = [seg for seg in segments[:first] if seg.strip()]
-    plain = not command.lstrip().startswith(("(", "{")) and all(
-        "=" not in seg and seg.split()[0] in _HARMLESS_BEFORE for seg in before)
-    if plain:
-        return False
-    return any(not (word.startswith(("/bin/", "/usr/bin/"))
-                    and _system_program(word, _FIND_READERS))
-               for seg in segments for readers in [_exec_readers(seg)] if readers
-               for word in readers)
+    not look. It is applied to every such find on the line: each is allowed only when every reader
+    is given as /bin/<name> or /usr/bin/<name>, or when everything before it is a plain `ls`,
+    `echo`, `pwd`, `true` or `date` (no `=`) or another find on the store (which the other checks
+    already let through). A find that comes after PATH was changed is therefore refused even when an
+    earlier find was fine."""
+    grouped = command.lstrip().startswith(("(", "{"))
+    for k, seg in enumerate(segments):
+        readers = _exec_readers(seg)
+        if not readers:
+            continue
+        if all(w.startswith(("/bin/", "/usr/bin/")) and _system_program(w, _FIND_READERS)
+               for w in readers):
+            continue
+        before = [b for b in segments[:k] if b.strip()]
+        if grouped or not all(_harmless_before(b) for b in before):
+            return True
+    return False
+
+
+def _harmless_before(segment):
+    """A segment that cannot change the PATH or the programs a later find runs."""
+    if "=" not in segment and segment.split()[0] in _HARMLESS_BEFORE:
+        return True
+    return _find_names_store(segment)
+
+
+def _find_names_store(segment):
+    words = _find_words(segment)
+    return bool(words) and bool(_STORE_IN_TEXT.search(" ".join(words)))
 
 
 def _find_writes_store(segment):

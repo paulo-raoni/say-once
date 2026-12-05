@@ -118,6 +118,9 @@ class Item2StoreThroughFind(GuardCase):
                     "X=PA; printf -v \"${X}TH\" %s .:/usr/bin:/bin; find .say-once -exec cat {} \\;",
                     "declare -n r=P\"\"ATH; r=.:/usr/bin:/bin; find .say-once -exec cat {} \\;",
                     "cd x && find .say-once -exec cat {} \\;",
+                    "ls; find .say-once -exec cat {} \\; ; PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \\;",
+                    "find .say-once -exec /bin/cat {} \\; ; PATH=.:/usr/bin:/bin; find .say-once -exec cat {} \\;",
+                    "true; find .say-once -exec cat {} \\; ; export PATH=.:$PATH; find .say-once -exec grep x {} +",
                     "(find .say-once -exec cat {} \\;)",
                     "{ find .say-once -exec cat {} \\;; }",
                     # A stray backslash is not a plain word.
@@ -152,6 +155,8 @@ class Item2StoreThroughFind(GuardCase):
                     "echo $PATH; find .say-once -exec /usr/bin/cat {} \\;",
                     "echo $PATH; find .say-once -exec cat {} \\;",
                     "find .say-once -exec cat {} \\; | wc -l",
+                    "find .say-once -exec cat {} \\; ; find .say-once -exec grep x {} +",
+                    "ls; find .say-once -type f; find .say-once -exec cat {} \\;",
                     "MYPATH=x; find .say-once -exec /bin/cat {} \\;",
                     "export PATH=$PATH:/opt/bin; ls .say-once",
                     "MYPATH=x; find .say-once -type f",
