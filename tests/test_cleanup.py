@@ -9,12 +9,13 @@ import json
 import os
 import pkgutil
 import stat
+import subprocess
 import unittest
 
 import support  # noqa: F401
 from support import ProjectCase, gh_token
 
-from say_once import main, remember, secrets, state, tidy
+from say_once import gitrun, main, remember, secrets, state, tidy
 
 import say_once
 
@@ -188,6 +189,48 @@ class AtomicWrite(ProjectCase):
         self.assertEqual(os.listdir(self.data), ["out.json"])
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "old")
+
+
+class GitHelper(ProjectCase):
+    def test_every_call_sets_optional_locks_off(self):
+        seen = []
+        real = subprocess.run
+
+        def spy(cmd, **kw):
+            seen.append(kw["env"])
+            return real(cmd, **kw)
+        subprocess.run = spy
+        try:
+            gitrun.run(self.proj, ["--version"], 5)
+            gitrun.run(self.proj, ["--version"], 5, confined=True)
+        finally:
+            subprocess.run = real
+        self.assertEqual([e["GIT_OPTIONAL_LOCKS"] for e in seen], ["0", "0"])
+
+    def test_remember_and_enforce_still_see_a_repository_above_the_project(self):
+        # A project folder inside a repository: an unconfined call finds it, a confined one
+        # (expire's) stops at the folder above the project.
+        if support.NO_GIT or not support.HAS_GIT:
+            self.skipTest("needs a git repository")
+        sub = os.path.join(self.tmp, "repo", "app")
+        os.makedirs(sub)
+        subprocess.run(["git", "init", "-q", os.path.join(self.tmp, "repo")], check=True,
+                       env=support.clean_env())
+        env = support.clean_env()
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            above = gitrun.run(sub, ["rev-parse", "--show-toplevel"], 5)
+            confined = gitrun.run(sub, ["rev-parse", "--show-toplevel"], 5, confined=True)
+            self.assertEqual(above[0], 0)
+            self.assertNotEqual(confined[0], 0)
+            self.assertEqual(remember._git(sub, "rev-parse", "--is-inside-work-tree"), "true")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_a_missing_git_is_none(self):
+        self.assertIsNone(gitrun.run(os.path.join(self.tmp, "nowhere"), ["status"], 5))
 
 
 if __name__ == "__main__":

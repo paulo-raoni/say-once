@@ -19,9 +19,8 @@ counts nothing.
 import os
 import re
 import shlex
-import subprocess
 
-from say_once import remember, scope, secrets, state
+from say_once import gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -313,13 +312,13 @@ def _written_paths(words, targets):
     return paths
 
 
+GIT_TIMEOUT = 3  # seconds for one git call here (is a file untracked?)
+
+
 def _git_out(root, *args):
-    try:
-        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=3, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+    """The output of a git call, or None when it fails."""
+    result = gitrun.run(root, args, GIT_TIMEOUT)
+    return result[1] if result is not None and result[0] == 0 else None
 
 
 def _untracked(root, rel):

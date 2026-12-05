@@ -21,13 +21,14 @@ import datetime
 import hashlib
 import os
 import re
-import subprocess
+import subprocess  # noqa: F401  (tests patch expire.subprocess.run; the calls are in gitrun)
 import time
 
-from say_once import secrets
-from say_once import state
+from say_once import gitrun, secrets, state
 from say_once import store as store_mod
 
+# One git call may take up to GIT_TIMEOUT, but all the git calls of one hook share GIT_BUDGET, so
+# in practice a call is cut by the budget left (the budget is the smaller number).
 GIT_TIMEOUT = 3.0
 GIT_BUDGET = 2.0
 TEXT_ASK_MAX = 3
@@ -99,16 +100,6 @@ def _cache(ctx, fresh=False):
     return c
 
 
-def _git_env(root):
-    env = dict(os.environ)
-    env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(root))
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-        env.pop(k, None)
-    return env
-
-
 def _git_run(ctx, args, input_text=None):
     """Run git in ctx.root: (returncode, stdout) or None on timeout, missing git or budget out."""
     c = _cache(ctx)
@@ -117,29 +108,15 @@ def _git_run(ctx, args, input_text=None):
         return None
     start = time.monotonic()
     try:
-        out = subprocess.run(
-            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
-            stdin=subprocess.DEVNULL if input_text is None else None,
-            input=None if input_text is None else input_text.encode("utf-8", "surrogateescape"),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=min(GIT_TIMEOUT, remaining), check=False)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
+        return gitrun.run(ctx.root, args, min(GIT_TIMEOUT, remaining), input_text,
+                          confined=True)
     finally:
         c.spent += time.monotonic() - start
-    return out.returncode, out.stdout.decode("utf-8", "replace")
 
 
 def _git_alone(ctx, args, timeout):
     """Run git with its own timeout, outside the shared budget: (returncode, stdout) or None."""
-    try:
-        out = subprocess.run(
-            ["git"] + list(args), cwd=ctx.root, env=_git_env(ctx.root),
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return out.returncode, out.stdout.decode("utf-8", "replace")
+    return gitrun.run(ctx.root, args, timeout, confined=True)
 
 
 def _git(ctx, *args):

@@ -10,10 +10,9 @@ import hashlib
 import os
 import re
 import shlex
-import subprocess
 import sys
 
-from say_once import secrets, state
+from say_once import gitrun, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -102,15 +101,15 @@ def _store(ctx):
     return store_mod.Store(ctx.root, now=ctx.now)
 
 
+GIT_TIMEOUT = 5  # seconds for one git call here (the branch tip, the person's name)
+
+
 def _git(root, *args):
-    try:
-        out = subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
+    """The stripped output of a git call, or None when it fails."""
+    result = gitrun.run(root, args, GIT_TIMEOUT)
+    if result is None or result[0] != 0:
         return None
-    if out.returncode != 0:
-        return None
-    return out.stdout.decode("utf-8", "replace").strip()
+    return result[1].strip()
 
 
 def _who(rule):
