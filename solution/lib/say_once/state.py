@@ -12,7 +12,9 @@ import fcntl
 import json
 import os
 import re
+import stat
 import tempfile
+import time
 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_STR = 64
@@ -153,3 +155,72 @@ def reset(ctx, key):
         if key in data:
             del data[key]
             _save(path, data)
+
+
+_SESSION_FILE = re.compile(r"^session-(?:[0-9a-fA-F-]{36}|unknown)\.(json|lock)$")
+_TMP_FILE = re.compile(r"^\.tmp-.*\.json$")
+SESSION_MAX_AGE = 7 * 86400
+TMP_MAX_AGE = 86400
+PRUNE_LIMIT = 1000
+
+
+def _regular(path):
+    """The lstat of `path` when it is a regular file (never a link), else None."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
+def _remove(path):
+    try:
+        os.unlink(path)
+        return 1
+    except OSError:
+        return 0
+
+
+def prune(ctx, now=None):
+    """Delete old session files from the data dir, at most PRUNE_LIMIT per call; returns how many.
+
+    Only these, by name: session-<id>.json over 7 days old (with its .lock), a .lock over 7
+    days old with no .json, and .tmp-*.json over 1 day old. Never the current session's files,
+    never a link or anything that is not a regular file, never usage.json, storewatch.json,
+    backstop.json or backstop.key. A session idle for 7 days and then resumed starts without
+    its marks, so its rules are shown again.
+    """
+    folder = getattr(ctx, "data_dir", None)
+    if not folder:
+        return 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    now = time.time() if now is None else now
+    present = frozenset(names)  # not set(): this module defines set()
+    own = "session-%s." % ctx.session_id
+    removed = 0
+    for name in names:
+        if removed >= PRUNE_LIMIT:
+            break
+        if name.startswith(own):
+            continue
+        path = os.path.join(folder, name)
+        if _TMP_FILE.match(name):
+            st, limit = _regular(path), TMP_MAX_AGE
+        elif _SESSION_FILE.match(name):
+            st, limit = _regular(path), SESSION_MAX_AGE
+        else:
+            continue
+        if st is None or now - st.st_mtime <= limit:
+            continue
+        kind = _SESSION_FILE.match(name)
+        if kind and kind.group(1) == "lock" and name[:-len(".lock")] + ".json" in present:
+            continue  # its session file decides: it goes with the file, or stays with it
+        removed += _remove(path)
+        if kind and kind.group(1) == "json":
+            lock = path[:-len(".json")] + ".lock"
+            if _regular(lock) is not None:
+                removed += _remove(lock)
+    return removed

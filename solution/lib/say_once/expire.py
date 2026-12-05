@@ -184,8 +184,52 @@ def _is_ancestor(ctx, sha, refs):
     return answer
 
 
+_REFLOG_ENTRIES = 500
+_REFLOG_TIME = re.compile(r"@\{(\d+)\}$")
+
+
+def _epoch(said_at):
+    """`said_at` (UTC, "2026-03-01T10:00:00Z") as epoch seconds, or None."""
+    try:
+        when = datetime.datetime.strptime(said_at, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return int(when.replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def _reflog_then(ctx, ref, epoch):
+    """The sha `ref` pointed at when the rule was said, from its reflog: the newest entry strictly
+    before `epoch`. "" when the reflog holds only later entries (the ref did not exist yet);
+    None when there is no usable reflog (none, a failed call, or more entries than were read)."""
+    r = _git(ctx, "log", "-g", "-n", str(_REFLOG_ENTRIES), "--date=unix", "--format=%H %gd", ref)
+    if r is None or r[0] != 0:
+        return None
+    lines = [ln for ln in r[1].splitlines() if ln.strip()]
+    for line in lines:
+        sha, _, rest = line.partition(" ")
+        m = _REFLOG_TIME.search(rest)
+        if not SHA.match(sha) or not m:
+            return None
+        if int(m.group(1)) < epoch:
+            return sha
+    if not lines or len(lines) >= _REFLOG_ENTRIES:
+        return None
+    return ""
+
+
 def _default_then(ctx, refs, said_at):
-    """The default branch's tip as the rule was said (by commit date), per ref held."""
+    """The default branch's tip as the rule was said, per ref held.
+
+    The reflog is read first: after a fast-forward merge the branch's own commits sit on the
+    default branch's first-parent line, and when they are older than the rule a commit-date guess
+    lands on the branch tip itself. A ref whose reflog starts after the rule did not exist then
+    (origin/main, pushed later) and adds nothing. Only when no ref gave an answer (no reflog, a
+    clone made after the rule, git failing) is the tip guessed by commit date."""
+    epoch = _epoch(said_at)
+    if epoch is not None:
+        found = [sha for sha in (_reflog_then(ctx, ref, epoch) for ref in refs) if sha]
+        if found:
+            return found
     out = []
     for ref in refs:
         # First parent only: after a merge, the merged branch's own older commits are

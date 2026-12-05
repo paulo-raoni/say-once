@@ -86,7 +86,20 @@ def is_secret_name(name):
 def _suffix_secret(part):
     part = part.lower()
     return (part in _SUFFIX_WORDS or (part.endswith("s") and part[:-1] in _SUFFIX_WORDS)
-            or part.endswith(("signature", "passcode")))
+            or part.endswith(("signature", "passcode"))
+            or (part.endswith("pw") and part[:-2] in _SECRET_PREFIXES))  # dbpw, adminpw
+
+
+# Secret names that only .env keys use: as words of ordinary text, "JWT: HS256" and "PSK: WPA2"
+# name an algorithm, so is_secret_name does not know them.
+_ENV_KEY_WORDS = ("psk", "jwt")
+
+
+def _env_key_is_secret(key):
+    """True when an .env key marks its value as secret: is_secret_name, or a last part of psk or
+    jwt (WIFI_PSK, JWT; not JWT_ALGORITHM)."""
+    parts = _name_parts(key)
+    return is_secret_name(key) or bool(parts and parts[-1].lower() in _ENV_KEY_WORDS)
 
 
 def _suffix_only_name(name):
@@ -156,6 +169,21 @@ _PROSE = re.compile(
     r"|(?P<short>" + _PROSE_SHORT + r")(?P<none>))(?P<sep>\s*[:=]\s*|\s+(?:is|was)\s+)"
     r"(?P<connect>(?:" + _CONNECTORS + r"\s+)*)"
     r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'\\]+)")
+# A secret given as a command flag: "--password X", "-token X" (a), and mysql's "-pX", the value
+# glued to -p (b). The value is taken from the same line only. Run with the prose pass, since a
+# rule's own words follow the same shapes: "--token (why: CI injects it)".
+_FLAG_VALUE = (r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"'`;|&]+)")
+_FLAG_SECRET = re.compile(
+    r"(?<![\w-])-{1,2}(?:password|passwd|pass|pwd|token|secret|api-key|apikey|auth-token|"
+    r"access-token)[ \t]+" + _FLAG_VALUE)
+_MYSQL_P = re.compile(
+    r"(?<![\w/-])(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)(?=\s)[^;|&\n`]*?(?<=\s)-p"
+    + _FLAG_VALUE)
+# Not a value: a variable, a placeholder, a reference to where the value lives, a path, a plain
+# word ("the --password flag"), an all-caps word (--token TOKEN) or a number of 1-3 digits.
+_FLAG_NOT_VALUE = re.compile(
+    r"^(?:[-$<{%(@/~]|\./|(?:env|file|fd):|stdin$|\[secret\]|[a-z]+$|[A-Z][a-z]+$|[A-Z_]+$|"
+    r"\d{1,3}$)")
 # Words that say where a secret lives: "the token is in .env", "the password is stored in ...".
 # Only such a location stops the prose rule; any other word after the separator is a value.
 _LOCATION = re.compile(
@@ -176,6 +204,7 @@ _WRAP_CLOSE = "`*\"')]>}.,;:!?"
 # A password-like token holds one of ! # $ % ^ & * ~ ? and none of / \ ( = " [. The characters
 # = @ < > , { and % alone never make a token a password.
 _PASSWORD_CHARS = re.compile(r"[!#$%^&*~?]")
+_VARIABLE = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _NOT_PASSWORD_CHARS = re.compile(r"[/\\(=\"\[]")
 _FLAG = re.compile(r"^-{1,2}[A-Za-z][A-Za-z0-9_.-]*=(.*)$")
 # A version or a version range, never a secret: "1.2.3", "^4.0.1-beta", ">=2,<3", "pkg@1.4.0".
@@ -247,13 +276,21 @@ def _plain_value(value):
     return bool(re.match(r"^\d+%?$", value) or _VERSION.match(value))
 
 
+def _name_at_version(core):
+    """A package pinned to a version, "pkg@1.4.0", "npm:react@^18.2.0", "${PKG}@^1.2.3". The
+    part before the last "@" must hold no password character: "Xk9#mQ2v!Lp7$Rt4@2024" is a
+    password that ends in digits."""
+    before, at, after = core.rpartition("@")
+    return bool(at and _VERSION.match(after)
+                and not _PASSWORD_CHARS.search(_VARIABLE.sub("", before)))
+
+
 def _is_password_token(core):
     # --name=value, -Dname=value and NAME=value: only the value is judged.
     assignment = _FLAG.match(core) or re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*=(.*)$", core)
     if assignment:
         core = assignment.group(1)
-    after_at = core.split("@")[-1]
-    if _plain_value(core) or ("@" in core and _VERSION.match(after_at)):
+    if _plain_value(core) or _name_at_version(core):
         return False
     if len(core) < _TOKEN_MIN_LEN or SECRET in core:
         return False
@@ -440,7 +477,7 @@ def _read_env_values(root):
                 if (len(value) < _MIN_PLAIN_WORD and re.match(r"^[A-Za-z]+$", value)
                         and _suffix_only_name(key)):
                     continue
-                if (is_secret_name(key) or _URL_WITH_USER.match(value)
+                if (_env_key_is_secret(key) or _URL_WITH_USER.match(value)
                         or not _HARMLESS_VALUE.match(value)):
                     values.add(value)
     return sorted(values, key=len, reverse=True)
@@ -573,6 +610,18 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
     if use_prose:
         text = _PROSE.sub(prose, text)
+
+    if use_prose:
+        def flag(m):
+            value = m.group("value")
+            bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
+            if not bare or _FLAG_NOT_VALUE.match(bare):
+                return m.group(0)
+            hits.add("secret in a flag")
+            quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
+            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+        text = _FLAG_SECRET.sub(flag, text)
+        text = _MYSQL_P.sub(flag, text)
 
     if use_entropy:
         def ent(m):

@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 
 from say_once import secrets
 
@@ -27,7 +28,12 @@ _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 _GIT_WRITES = {"checkout", "restore", "clean", "rm", "mv", "reset", "stash"}
-_FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*)(?=\s|$)")
+_FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)(?=\s|$)")
+# Programs that only read their files, so `find .say-once -exec cat {} \;` may run them. Not
+# xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
+_FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
+                 "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
+_FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
 _DESTRUCTIVE = _STORE_TOOLS | {"find", "tee", "sed", "git"}
@@ -36,8 +42,8 @@ _PATH_EXPANSION = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?")
 _SCRIPT_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
 _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
 # A python, node, perl or ruby one-liner (-c or -e), judged for a mention of .say-once. Accepts a
-# path prefix and a backtick before the interpreter, and no shells; _ONE_LINER (below) differs
-# on all three. Matches: "python3 -c", "/usr/bin/python3 -c", "x && node -e".
+# path prefix and a backtick before the interpreter, and no shells; _ONE_LINER (below) also takes
+# shells and stdin scripts. Matches: "python3 -c", "/usr/bin/python3 -c", "x && node -e".
 _STORE_ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
@@ -56,12 +62,17 @@ _ENV_REF = re.compile(r"(?:\.|\?|\*|\[\.\])[e?*\[][n?*\]][v?*]|\.e[?*]|\.en[?*]"
 _ENV_READERS = re.compile(r"\bprintenv\b|(?:^|[\s;|&(`])env(?=$|[\s;|&)>`])|os\.environ|"
                           r"process\.env|\bENV\[")
 _SUBSTITUTION = re.compile(r"\$[({A-Za-z_0-9@*#?!$-]|`")
-# A script one-liner (-c or -e) that is judged for a mention of CLAUDE.md. Unlike
-# _STORE_ONE_LINER it takes shells (bash -c, sh -c) and no path prefix or backtick: it matches
-# "bash -c" and "python3 -c", but not "/usr/bin/python3 -c".
+# A script that is judged for a mention of CLAUDE.md: a one-liner (-c or -e), a script read from
+# stdin (`python3 -`, `python3 <<EOF`, `... | python3`), or a bare interpreter. Like
+# _STORE_ONE_LINER it accepts a path prefix and a backtick before the interpreter, and unlike it
+# it also takes shells (bash -c, sh -c). "-" and "<<" must follow the interpreter and its options
+# directly, so `python3 x.py -` is not a stdin script. Matches: "python3 -c", "/usr/bin/python3
+# -c", "x=`node -e", "python3 - <<EOF", "echo ... | python3". Not: "python3 -m json.tool".
 _ONE_LINER = re.compile(
-    r"(?:^|[\s;|&(])(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)\s+(?:\S+\s+)*?"
-    r"-[A-Za-z]*[ce](?=$|\s|['\"])")
+    r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby|bash|sh|zsh|dash)"
+    r"(?:\s+(?:\S+\s+)*?-[A-Za-z]*[ce](?=$|\s|['\"])"
+    r"|(?:\s+-\S+)*\s+(?:-(?=$|\s)|<<)"
+    r"|(?:\s+-\S+)*\s*(?:$|[;|&)\n]))")
 # Ids that the entropy step would take for keys: commit hashes and UUIDs.
 _IDS = re.compile(r"\b(?:[0-9a-f]{7,40}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\b")
 
@@ -218,7 +229,8 @@ def _secret_refusal(kinds, where):
 def _command_words(segment):
     """The words of one command segment, without leading VAR=value, wrappers such as sudo,
     env or command (with their options), and a leading backslash (\\rm)."""
-    words = [w[1:] if w.startswith("\\") else w for w in segment.split()]
+    words = [w[1:] if w.startswith("\\") else w
+             for w in (segment.split() if isinstance(segment, str) else segment)]
     while words:
         first = os.path.basename(words[0])
         if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
@@ -257,6 +269,36 @@ def _segment_writes_store(segment, whole):
     if (_SCRIPT_TOOLS.match(first) or first in _SHELLS) and _SCRIPT_FLAG.search(segment):
         return True
     return bool(via_variable)
+
+
+def _find_only_reads(segment):
+    """True for one quote-aware segment that is a `find` naming .say-once/ and only reading: no
+    -delete, -fprint*, -fls, -execdir or -okdir, and every -exec or -ok runs a plain reader
+    (_FIND_READERS, by basename) to its own `;` or `+`. Whatever cannot be parsed is not read-only.
+    The segment is judged whole: _SEGMENT_SPLIT would cut `-exec cat {} \\;` at its `;`."""
+    if not _STORE_IN_TEXT.search(segment) or "`" in segment or "$(" in segment:
+        return False
+    try:
+        words = _command_words(shlex.split(segment))
+    except ValueError:
+        return False
+    if not words or os.path.basename(words[0]) != "find":
+        return False
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if _FIND_ALWAYS_WRITES.fullmatch(word):
+            return False
+        if word in ("-exec", "-ok"):
+            end = i + 1
+            while end < len(words) and words[end] not in (";", "+"):
+                end += 1
+            if end >= len(words) or end == i + 1 \
+                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                return False
+            i = end
+        i += 1
+    return True
 
 
 def _quote_aware_segments(command):
@@ -306,7 +348,9 @@ def bash_writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     if _REDIRECT_INTO_STORE.search(command) or _one_liner_names_store(command):
         return True
-    return any(_segment_writes_store(seg, command) for seg in _SEGMENT_SPLIT.split(command))
+    rest = [seg for seg in _quote_aware_segments(command) if not _find_only_reads(seg)]
+    return any(_segment_writes_store(part, command)
+               for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
 
 def bash_writes_instruction(command):

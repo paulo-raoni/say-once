@@ -15,7 +15,7 @@ import re
 import shlex
 import sys
 
-from say_once import secrets
+from say_once import secrets, state
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -194,6 +194,10 @@ def dispatch(event, raw):
             _append_env_file(ctx)
         except Exception as e:
             err("env-file", e)
+        try:
+            state.prune(ctx)
+        except Exception as e:
+            err("state", e)
     answers = []
     for name, mod in _modules():
         handler = getattr(mod, "on_" + event, None)

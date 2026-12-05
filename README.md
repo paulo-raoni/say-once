@@ -94,7 +94,10 @@ project gets a subfolder named by a hash of its path. It holds `session-<id>.jso
 how often each scoped rule was acted on: ids, stamps and counts) and the backstop's files:
 `backstop.json` (file paths, stamps and hit hashes of the last scan) and `backstop.key` (a random key, mode
 0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
-files are not pruned yet. The `say-once` command line keeps no state there.
+files over 7 days old (and their lock files), and `.tmp-*.json` files over a day old, are deleted
+at SessionStart, never the current
+session's, and a session that comes back after that starts without its marks, so its rules show
+again. The `say-once` command line keeps no state there.
 
 **Reads.** `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200); values stay in
 memory, to keep them out of what it stores or prints.
@@ -128,6 +131,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 - **You:** "Until the redesign branch is merged, keep the old layout." Claude saves it with
   `--until-branch redesign`. `--until-date 2026-12-31` works the same way.
+  A branch rule ends when the branch is merged into the default branch, by a merge commit or a
+  fast-forward; a squash or rebase merge does not end it.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
@@ -180,10 +185,12 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **The scrubber** (`secrets.py`) redacts values read from your `.env` files, known token shapes
   (private keys, `sk-`, GitHub, npm, AWS, Slack, `Bearer`, URL credentials) and random-looking
   strings, `NAME=value` with a secret-looking name, values under secret-looking JSON and YAML
-  keys, and prose such as "the password is X". It replaces them with `[secret]`. Rule text is
+  keys, prose such as "the password is X", and the value after `--password`-style flags
+  or glued to `mysql -p`. It replaces them with `[secret]`. Rule text is
   scrubbed before it is stored, and again before most output.
 - **The guard** (PreToolUse) refuses any command that could change `.say-once/`: file tools, Bash
-  writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. For
+  writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. A `find`
+  with `-exec` may read it through a plain reader (`cat`, `head`, `grep`, ...) and nothing else. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
   text holds a secret. A Bash command that writes one of them is refused when it expands a
   variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
@@ -197,9 +204,10 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   project it tells Claude not to edit it and to tell you. At Stop it blocks Claude at most once
   per session for each such line, and only for a strong hit (a `.env` value, a known token shape
   or a high-entropy string). It never writes an instruction file itself.
-- **Known limits.** Plain-language phrasings are best effort: `--password X`, `mysql -pX`,
-  `user:X@host` without a scheme, a `Bearer` token under 20 characters, and "api key (X)" are not
-  caught. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
+- **Known limits.** Plain-language phrasings are best effort: `user:X@host` without a scheme, a
+  `Bearer` token under 20 characters, and "api key (X)" are not caught. A value after a
+  `--password`-style flag that is a plain word, a number of 1 to 3 digits or a placeholder is not
+  redacted either. A secret `.env` value under 4 characters glued to other letters is not redacted. Under a
   name that does not look secret, a `.env` value that is a plain word of up to 16 letters or a
   number is let through, and `true`, `false` and 1 to 3 digit numbers always are. A plain-word
   password (`sshpass hunter2`) cannot be detected. The guard reads command text; it does not run
