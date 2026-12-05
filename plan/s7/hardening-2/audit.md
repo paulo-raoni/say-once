@@ -645,3 +645,27 @@ put in place.
 - **Secret search over the added lines of 9050082:** no credential shape.
 - **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
 - **Main checkout:** `git status --short -- solution tests` is empty.
+
+## Fix round 6
+
+Revision 7, one `fix(guard)` commit, four items, each with tests that fail on the previous commit (checked on a
+scratch `git archive`; the backslash test, item 4, already passed there and is pinned by the mutation below).
+1. A reader after `-exec` or `-ok` is accepted only as a bare name from the list, or as `/bin/<name>` or
+   `/usr/bin/<name>` (`_system_program`). `-exec ./cat`, `/tmp/x/cat` and `bin/grep` are refused.
+2. A `find` on the store is refused when anything sits in front of `find`: a `NAME=value`, `env`, `sudo`, a
+   `./find` path. `find` itself is accepted as a bare name or from `/bin` or `/usr/bin`. `PATH=.:/usr/bin:/bin find
+   .say-once -exec cat {} \;` and `env PATH=. find ...` are refused.
+3. A word that is a shell pattern for `.say-once` names the store (`_glob_names_store`): it holds `*`, `?` or `[`,
+   its last path part starts with a literal dot, and it matches `.say-once` with `fnmatch`. Used by the store
+   tools (`rm -rf .say-once*`, `rm -rf .say-onc?`) and by a find on the store (`find .say-once* -delete`,
+   `find .say-onc[e] -delete`). A glob find that only reads is still allowed. `ls .say-*`,
+   `cat .say-once/rules/*.json` and `find . -name '*.py' -delete` stay allowed.
+   - **Cost:** `rm .*` or `cp .* dir` now count as naming the store, since `.*` matches it; the safe side. A
+     quoted `-name '.say-once*'` in a find with `-delete` is refused too.
+   - Redirect targets (`> .say-once*`) are not covered; not part of this round.
+4. `find .say-once -name a\b -print` is refused (test added).
+- **Mutations.** (a) Prediction: letting `_system_program` ignore the folder fails exactly the three reader-path
+  repros and `./find .say-once -print`. Result: exactly those four. (b) Prediction: dropping the backslash from the
+  plain-word test fails only the item-4 test. Result: exactly that one. Both reverted; the tree matches the diff.
+- Pipes into `xargs` stay on the hardening list.
+- Gates: 628 tests OK, no-git run OK, `tests/run-py39` OK, plugin validate passed, no credential shape in the diff.

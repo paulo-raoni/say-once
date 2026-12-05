@@ -1,5 +1,6 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
+import fnmatch
 import os
 import re
 import shlex
@@ -251,6 +252,21 @@ def _command_words(segment):
     return words
 
 
+def _glob_names_store(word):
+    """True when a word with `*`, `?` or `[` is a shell pattern that expands to .say-once: its last
+    path part starts with a literal dot (a shell glob does not match a leading dot otherwise) and
+    matches `.say-once` as a pattern. `.say-once*`, `.say-onc?`, `.say-onc[e]` and `.*` do;
+    `.say-*` does too, but only the store tools and a find on it care; `*.json` does not."""
+    if not any(c in word for c in "*?["):
+        return False
+    last = word.rstrip("/").rsplit("/", 1)[-1]
+    return last.startswith(".") and fnmatch.fnmatchcase(".say-once", last)
+
+
+def _words_name_store(words):
+    return any(_glob_names_store(w) for w in words) or bool(_STORE_IN_TEXT.search(" ".join(words)))
+
+
 def _segment_writes_store(segment, whole):
     """One segment: a tool that writes, moves or deletes, aimed at .say-once/."""
     words = _command_words(segment)
@@ -258,7 +274,8 @@ def _segment_writes_store(segment, whole):
         return False
     first = os.path.basename(words[0])
     names = [os.path.basename(w) for w in words]
-    names_store = bool(_STORE_IN_TEXT.search(segment))
+    names_store = bool(_STORE_IN_TEXT.search(segment)) or any(_glob_names_store(w)
+                                                              for w in words[1:])
     # A path held in a variable: "D=.say-once; rm -rf $D".
     via_variable = (first in _DESTRUCTIVE and _PATH_EXPANSION.search(" ".join(words[1:]))
                     and _STORE_ANYWHERE.search(whole))
@@ -345,6 +362,13 @@ _FIND_PLAIN_FLAG = {"-print", "-print0", "-ls", "-prune", "-o", "-a", "!", "(", 
 _FIND_PLAIN_GLOBAL = {"-L", "-H", "-P"}
 
 
+def _system_program(word, names):
+    """True for a program given as a bare name in `names`, or as /bin/<name> or /usr/bin/<name>:
+    not ./cat, bin/grep or /tmp/x/cat, which may be a script the agent wrote."""
+    folder, name = os.path.split(word)
+    return name in names and folder in ("", "/bin", "/usr/bin")
+
+
 def _find_plain_read(segment, words):
     """True for a `find` on the store that is only plain words and read-only predicates. The shell
     has too many ways to build a word (braces, `$`, backticks, quoting, backslashes), so this is an
@@ -356,6 +380,14 @@ def _find_plain_read(segment, words):
         return False
     rest = raw.replace("{}", "").replace("\\;", "")
     if any(c in rest for c in "{}\\"):
+        return False
+    try:
+        written = shlex.split(raw)
+    except ValueError:
+        return False
+    # No NAME=value or env prefix (a PATH set in front would swap the reader), and `find` itself
+    # only by a bare name or from a system folder.
+    if not written or not _system_program(written[0], {"find"}):
         return False
     i, in_paths = 1, True
     while i < len(words):
@@ -376,7 +408,7 @@ def _find_plain_read(segment, words):
             while end < len(words) and words[end] not in (";", "+"):
                 end += 1
             if end >= len(words) or end == i + 1 \
-                    or os.path.basename(words[i + 1]) not in _FIND_READERS:
+                    or not _system_program(words[i + 1], _FIND_READERS):
                 return False
             i = end + 1
             continue
@@ -392,7 +424,7 @@ def _find_writes_store(segment):
     words = _find_words(segment)
     if not words:
         return False
-    if _STORE_IN_TEXT.search(" ".join(words)):
+    if _words_name_store(words):
         return not _find_plain_read(segment, words)
     found, hide = _find_unresolved(segment)
     return found and (hide or _find_has_write(words))
@@ -403,10 +435,10 @@ def _find_only_reads(segment):
     -delete, -fprint*, -fls, -execdir or -okdir, and every -exec or -ok runs a plain reader
     (_FIND_READERS, by basename) to its own `;` or `+`. Whatever cannot be parsed is not read-only.
     The segment is judged whole: _SEGMENT_SPLIT would cut `-exec cat {} \\;` at its `;`."""
-    if not _STORE_IN_TEXT.search(segment) or "`" in segment or "$(" in segment:
+    if "`" in segment or "$(" in segment:
         return False
     words = _find_words(segment)
-    if not words:
+    if not words or not (_STORE_IN_TEXT.search(segment) or _words_name_store(words)):
         return False
     i = 1
     while i < len(words):

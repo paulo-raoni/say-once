@@ -90,6 +90,17 @@ class Item2StoreThroughFind(GuardCase):
                     "find .say-once $(echo -de)lete", "find .say-once -de$(echo l)ete",
                     "A=-delete; find .say-once $A", "find .say-once ${A:--delete}",
                     'find .say-once ${A-"-delete"}', "find .say-once -de${A}lete",
+                    # The reader is a bare name or a system path, and nothing sits in front.
+                    "find .say-once -exec ./cat {} \\;", "find .say-once -exec /tmp/x/cat {} \\;",
+                    "find .say-once -exec bin/grep x {} +",
+                    "PATH=.:/usr/bin:/bin find .say-once -exec cat {} \\;",
+                    "env PATH=. find .say-once -exec cat {} \\;",
+                    "./find .say-once -print",
+                    # The store's name as a glob, for find and for the store tools.
+                    "find .say-once* -delete", "find .say-onc[e] -delete",
+                    "find .say-once* -exec rm -rf {} +", "rm -rf .say-once*", "rm -rf .say-onc?",
+                    # A stray backslash is not a plain word.
+                    "find .say-once -name a\\b -print",
                     # Accepted cost: a brace in a find on the store, even in a pattern.
                     "find .say-once -name '*.{json,md}' -exec cat {} \\;",
                     # Accepted cost: any ANSI-C or locale quoting in a find.
@@ -114,6 +125,10 @@ class Item2StoreThroughFind(GuardCase):
                     "find \"$TMPDIR\" -name 'x*' -delete",
                     "cat $(echo notes.txt)",
                     "find . -name '*.{pyc,pyo}' -delete",
+                    "/usr/bin/find .say-once -exec /usr/bin/cat {} \\;",
+                    "find .say-once* -exec cat {} \\;",
+                    "ls .say-*", "cat .say-once/rules/*.json", "ls .say-once*",
+                    "find . -name '*.py' -delete",
                     "find .say-once -print", "find .say-once -ls", "find .say-once -type f",
                     "find .say-once -name 'r*.json' -print",
                     "find .say-once -newer x -ls",
