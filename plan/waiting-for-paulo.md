@@ -23,7 +23,7 @@ then rules such as "npm publish requires approval" or "only Paulo runs make depl
 very command run, and it changes your "refuse once" decision. I left it unchanged. If you want it,
 the critique in `plan/s7/hardening-1/critique.md`, finding 6, has a narrower match.
 
-## The fast test suite takes about 21 s against the 10 s budget
+## The fast test suite takes about 29 s against the 10 s budget
 
 Raise the budget, or spend time making the suite faster. Nothing is blocked by it.
 
