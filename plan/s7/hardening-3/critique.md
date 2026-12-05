@@ -48,7 +48,7 @@ and process substitution gets past its rule 1. All the changes are small.
    - **Scrub-alone equals scrub-in-block for every rule `add` can store.** `_PROSE`'s `between`
      excludes `\n`, and the other passes stop at whitespace. One exception: the private-key token
      (`secrets.py:20-21`, `[\s\S]*?` up to END or `\Z`) spans lines. A hand-edited rule file
-     holding "-----BEGIN RSA PRIVATE KEY-----" scrubs, inside a block, to a block missing every
+     holding a PEM private-key header line scrubs, inside a block, to a block missing every
      later line. `add` cannot store that: the field is saved as "Never paste [secret]". And the
      SessionStart rescan cleans hand-edited files. Not blocking. The pin test should use the two
      task rules, not claim the equality in general.
