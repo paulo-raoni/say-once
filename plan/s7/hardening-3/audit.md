@@ -236,3 +236,126 @@ and apostrophe tests, and nothing else (the prediction was too narrow, the resul
 set). Restored, and `git status` shows only the intended files.
 
 **Out of scope, listed:** escaped nested backticks and `$(case ... esac)` (finding 6).
+
+## Landing review, fix round
+
+Reviewer: the same reviewer as above, on Opus 5.5 (claude-opus-5-5), on f50f6fe and f6f07ee. I
+read the diff from ef6e6ad and probed `on_PreToolUse` on three trees side by side: main 8d2061b,
+the reviewed ef6e6ad, and the branch. Scratch work lived in the scratchpad (`hardening-3-land2/`),
+now deleted. No code changed.
+
+**Verdict: rework.** The pipe rule (item 2) has an in-scope hole of the same kind as the last
+round's finding 1. The new raw-text scan refuses everyday store reads that main allowed. It also
+costs time that grows with the square of the command's length, on every Bash command.
+
+### Findings
+
+1. **In-scope hole, item 2: an apostrophe before a pipeline turns off the pipe rule.**
+   - The cause: the fix moved substitutions to the raw text, but `_quote_aware_segments` still
+     reads quote state. A `'` in a heredoc body or a comment opens a "quote" that swallows the
+     rest of the line, so no pipe target and no `xargs` is judged.
+   - Allowed on the branch (and on main and ef6e6ad):
+     - `cat <<'EOF'` / `it's` / `EOF` / `find .say-once | xargs rm`;
+     - `# it's a comment` / `find .say-once -type f | xargs rm`;
+     - `# don't worry` / `ls .say-once |& xargs rm`;
+     - `# it's fine` / `cat .say-once/rules/a.json | sh`;
+     - `# it's fine` / `xargs rm < list; ls .say-once`.
+   - The same pipelines without the apostrophe are refused. `rm -rf`, `find -delete`, redirects
+     and one-liners after the same comment stay refused.
+   - Not run in real bash this round: bash runs the line after a heredoc's end, or after a
+     comment, as an ordinary pipeline. I missed this in the first round.
+2. **README partly false, because of finding 1.** "A command that names `.say-once` may pipe (or
+   use `xargs`) only into a reader" does not hold after such a heredoc or comment.
+3. **Regression: everyday store reads are refused.** Each is allowed on main and on ef6e6ad:
+   - `jq -r '.[] | select(.status == "active") | .text' .say-once/rules/*.json`;
+   - `grep -E '(npm|yarn)' .say-once/rules/a.json`;
+   - `echo "Rules: $(ls .say-once/rules | wc -l)"`.
+
+   The cause: the "rest of the text from each `(`" strings start inside a quote. `shlex` then
+   fails on the pipe target, and `_pipe_target_ok` reads that failure as a refusal. Any line
+   naming the store with a `(` before a `|` is hit. `(cd .say-once && ls)` is now refused too.
+   That follows the existing `cd` rule, so it is not a regression.
+4. **Regression: time grows with the square of the command's length.** It applies to every Bash
+   command, even one that never names the store. Each `(` adds the rest of the text as another
+   command to judge.
+   - Writing a Python file through a `cat > app.py <<'EOF'` heredoc, guard time on ef6e6ad
+     against the branch:
+
+     | Lines (parens) | ef6e6ad | Branch |
+     |---|---|---|
+     | 250 (206) | 0.02 s | 1.1 s |
+     | 500 (378) | 0.03 s | 3.5 s |
+     | 1000 (736) | 0.08 s | 13 s |
+     | 2000 (1323) | 0.13 s | 44 s |
+
+   - A 1000-line heredoc that has a paren on every line and names the store did not finish in
+     180 s.
+   - The PreToolUse hook sets no timeout. Whether Claude Code's hook timeout then lets the command
+     run unchecked is not verified.
+5. **Revision 2 asked that "the review's 42 commit messages stay allowed"; 2 are newly refused.**
+   - I replayed 44 messages: main's last 40 plus this lane's 4. Three are newly refused against
+     ef6e6ad: main's 05c0e4d ("refuse store writes through find in its obfuscated forms"), which
+     quotes `rm -rf $(echo .say-once)`, and this lane's a038925. Two are refused on all three
+     trees, as before. 05c0e4d and a038925 are the 2 of the 42.
+   - The audit records them as an accepted cost, but says both are this lane's messages. One is
+     on main.
+6. **Item 3 holds against the raw-text forms asked about.** All refused:
+   - the three repros, and the unquoted heredoc;
+   - `(rm -rf .say-once)` and `( rm -rf .say-once )`;
+   - `$'\''(`, `\$(`, and `$` then backslash-newline then `(`;
+   - backslash-newline inside the inner command;
+   - a heredoc holding `)`;
+   - unbalanced `)))` and `(((`;
+   - a quoted lone backtick, `\\$(`, and `<(`/`>(` after an apostrophe heredoc.
+
+   `$"("…)`, `$\(…)` and `"$("'rm …'")"` are allowed, but bash does not run them as a removal: the
+   first two are syntax errors and the third runs a command whose name is the whole quoted string.
+7. **Pre-existing, not this lane: brace groups and compound commands.** These are allowed on main,
+   on ef6e6ad and on the branch, also inside `$(…)`:
+   - `{ rm -rf .say-once; }`;
+   - `f() { rm -rf .say-once; }; f`;
+   - `if true; then rm -rf .say-once; fi`.
+
+   They are of the subshell's kind. For `plan/hardening.md`. Escaped nested backticks and
+   `$(case … esac)` are still open, as listed.
+8. **Other false positives.** These stay allowed:
+   - `find \( … \)` and `find .say-once '(' … ')'`;
+   - `$(( … ))`, `if (( x > 3 ))`, `f() { … }` and `case … a) …;; esac`;
+   - regexes with parens on non-store files, `git log --format='%h (%an)' -- .say-once | head`;
+   - `docker run -v "$(pwd):/app"`;
+   - one-line commit messages with parens, and `say-once add` texts with parens.
+
+   Newly refused: a heredoc that writes a source file mentioning `.say-once/rules` with enough
+   parens. One 200-line Python file was refused, which ef6e6ad allowed.
+9. **Sonnet e2e: green, and the note changed what Sonnet did.** One run, transcript read. Claude
+   saw "The [secret] marks in this block are deliberate", applied the block with `[secret]`, and
+   said it "didn't fix the line by hand" because say-once asks for the block to be copied with
+   its marks. In the first round, Sonnet tried the raw reason instead. Then `block` said "already
+   holds", and SessionStart neither recalled the rule nor said "differs". No secret reached
+   CLAUDE.md.
+10. **No regression in the suite.** The sorted `-v` results differ from main only by 18 added
+    tests, and they are stable over three runs.
+11. **Timing (owner's question).** The median of three runs was 25.90 s on main and 28.66 s on the
+    branch; my item 4 probes ran alongside, so the branch figure may be high. The `forget` test
+    now takes 0.46 s. The new block tests take 0.3 to 0.5 s each and are now the slowest new tests.
+12. **Mutation (mine: the backtick "rest of the text" line in `_typed_substitutions`).**
+    - The prediction, written first: no test fails, because no test has a lone quoted backtick
+      before a real pair. My probe `echo "\`" ; echo \`rm -rf .say-once\`` would flip to allowed.
+    - The result: the suite stayed green (646 tests), so that line has no test. The probe stayed
+      refused, because the pairing scan itself still reaches `rm` (main allows it). That part of
+      the prediction was wrong.
+    - Reverted. `git status` and `git diff` are empty.
+
+### Gates
+
+- Suite: OK, 646 tests (median 28.66 s). Main: OK, 628 tests (median 25.90 s).
+- `SAY_ONCE_TEST_NO_GIT=1`: OK (39 skipped).
+- `tests/run-py39`: OK (41 skipped).
+- `claude plugin validate solution`: passed with warnings.
+- `./check`: All good.
+- Secret search over the 875 added lines: five scrubber hits, all made up. They are the env
+  variable names `SAY_ONCE_E2E_MODEL=sonnet` (in the docstring and in the audit's own gate notes),
+  the `UUID` constant name, and the audit's prose about them. No real value.
+- The merged tree: main is still 8d2061b, so the merge is a fast-forward. A clean archive of the
+  branch passed (646, OK), and a clean archive of main passed (628, OK).
+- Sonnet e2e: green (finding 9).
