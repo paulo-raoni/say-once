@@ -279,3 +279,69 @@ Revision 3, one `fix(guard)` commit.
 - **Open, not this lane's:** hiding the store's name from other tools (`rm -rf .say-o{nce,x}`,
   `rm -rf .say-$'once'`) is allowed on main too; for the hardening list. `find .say-once -name $'*.json'` (a
   read) is now refused, the safe side.
+
+## Landing review, fix round 2
+
+Reviewer: the same fresh context, on Opus 5.5 (claude-opus-5-5), against fe5abd0. Revision 3
+scopes this round to `$"…"`, the hidden store name for `find`, regressions and secret paths.
+Probes went through the real PreToolUse hook binary, and each residual was confirmed in real bash.
+
+**Verdict: rework.** All four repros are closed. But the fix finds a hidden name by the literal
+text `.say-`, so moving the same trick one character to the left still deletes the store through
+`find`.
+
+### Rework finding (blocks landing)
+
+1. **A hidden store name that splits `.say-` is still allowed,** and each of these deletes
+   `.say-once/` in bash:
+   - quoting:
+     - `find .say$'-once' -delete`;
+     - `find .say$"-once" -delete`;
+     - `find .sa$'y-once' -delete`;
+     - `find .$'say-once' -delete`;
+   - deep braces:
+     - `find .say{{{{{-,x},y},z},w},v}once -delete`;
+     - `find .s{{{{{a,x},y},z},w},v}y-once -delete`;
+     - `find .{{{{{say,x},y},z},w},v}-once -delete`;
+   - wide braces (70 alternatives):
+     - `find .say{x,…,-}once -delete`;
+     - `find .s{x,…,a}y-once -delete`.
+
+   Any fixed fragment can be split the same way. Two bounded options:
+   - (a) Strip the `$` from `$'…'` and `$"…"` before `shlex`, which is exact for text without
+     escapes. Then, in a `find` with a write action, treat an unresolved brace group or a hit
+     limit as naming the store.
+   - (b) Refuse any `find` that has a word the guard cannot resolve together with a write action,
+     whatever its path. This also refuses the rare `find . -name $'*.py' -delete`.
+
+   Choosing between them is the planner's call.
+
+### Findings
+
+- **The four repros are refused,** and so are these variants:
+  - `.say-$"once"`, `$'.say-once'`, `$".say-once"`;
+  - `.say-$'once'` with `-exec rm`, and `./.say-$'once'/rules`;
+  - a deep brace in the name together with `$'-delete'`;
+  - `.say-o{nce,x} $"-de"lete`;
+  - a backslash-newline in the name with `$'-delete'`.
+- **Read controls stay allowed:** `-exec cat {} \;`, `-exec cat {} +`, `-exec grep -l`,
+  `-name '*.{json,md}' -exec cat`, `-type f`.
+- **Controls outside the store stay allowed:**
+  - `-name $'*.py' -delete`, `-name $"*.log" -delete`, `*.{pyc,pyo}`, `-{name,iname}`;
+  - `$'a\tb'` with `-exec rm`, and a deep brace in `find .`;
+  - `$(git rev-parse …)`, `` `pwd` ``, and `-name '.say-*' -print`.
+- **No secret path** is touched: the change is confined to `find` handling in `guard.py` and its
+  tests.
+- **No regression.**
+
+### Gates
+
+- **Sorted `-v`:** 628 against main's 615. Exactly 13 lines are added, none removed, and every
+  test passes.
+- **Fast suite:** branch median 24.94 s (main 22.32 s in the last round).
+- **Other runs:** the no-git run is OK (39 skipped), and `tests/run-py39` is OK (41 skipped).
+- **Validation:** `claude plugin validate solution` passed with warnings, and `./check` gave
+  "All good".
+- **Secret search** over the added lines of fe5abd0: no credential shape.
+- **Merged tree:** main is still 03b86d6, the merge base, so the merge is a fast-forward.
+- **Main checkout:** `git status --short -- solution tests` is empty.
