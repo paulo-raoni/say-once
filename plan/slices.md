@@ -260,3 +260,12 @@ video's script.
   condition ("the backend team is done for the day" against "until the backend is done") can give
   one "may have ended" line. The reviewer showed that word matching cannot separate these from real
   ends. Live, Sonnet kept the rule. A stricter design would lose loosely phrased real ends.
+- **The cleanup lane's two calls.**
+  - After the plugin is turned on mid-session, the next SessionStart reports old secrets above the
+    project once, `~/.claude/CLAUDE.md` included. It never blocks, and it reports them only once.
+  - The Windows reparse-point code stays. It cannot run on macOS or Linux, but two tests pin it, and
+    it is harmless.
+- **The cleanup lane gets a second fix round.** The fix-round review found a regression against main
+  (a rule's reason redacted at recall) and a secret path the lane meant to close (common `.env`
+  passwords escaping the central pass into the SessionStart recall). The owner's standing order
+  allows another round for exactly these.

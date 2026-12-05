@@ -251,3 +251,25 @@ disagree, this revision wins.
 
 Gates: `./check` with no FAIL; `--help` for every command named; the unit suite. One new commit,
 `docs(readme): …`, with no attribution or trailer line. Push nothing.
+
+---
+
+## Revision 4: readme-2's fix round, from the judge's follow-up check
+
+The check is in `plan/s7/judges-read.md`, "## Follow-up check (readme-2)", in the main checkout.
+Where this revision and the text above disagree, this revision wins.
+
+1. **G1, required.** README:139-141 is false on main: the save-time hint reads only "once …" and
+   "after …" clauses. Replace it with the wording proposed in the check, and verify it against
+   `expire.py`.
+2. **G3 to G6, only if they fit within the line limit.** Replace words, do not add lines.
+   - **G3:** `backstop.json` also stores each scanned file's path.
+   - **G4:** the backstop reads `CLAUDE.local.md` above the project as well. For files outside the
+     project, it tells Claude not to edit them and to tell you instead.
+   - **G5:** in the retire nudge, "10 sessions" counts sessions since the rule was saved, and the
+     nudge waits until the set of unused rules changes.
+   - **G6:** the lost blank line at README:67-68, and wrapping lines 180 and 194.
+3. Add a line to the audit's `## Follow-up (readme-2)` with claim → file:line for each change.
+
+Gates: `./check` with no FAIL. One new commit, `docs(readme): …`, with no attribution or trailer
+line. Push nothing.

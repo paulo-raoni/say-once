@@ -1,4 +1,4 @@
-Verdict for the README: rework
+Verdict for the README: land
 
 # A judge's read of say-once: the README on docs/readme, and solution/
 
@@ -437,3 +437,185 @@ things:
   at README:181-182. One of the two can point to the other.
 
 None of these blocks landing. After F1 to F3, land.
+
+## Follow-up check (readme-2)
+
+Reviewer: the same judge context, on Opus 5.5 (claude-opus-5-5).
+- Checked README.md at 78d3193 on docs/readme (rebased on 480ac07, 250 lines).
+- I checked it against solution/ on main f881197. `git diff main -- solution tests` is empty.
+- From 8b32f57 to main, solution/ changed in eight files: backstop.py and usage.py are new;
+  expire.py, failures.py and guard.py changed a lot; main.py, scope.py and tidy.py changed a
+  little. So I re-read the README against those changes as well.
+- No live run was needed. One claim was checked in process, in a scratch project, which is now
+  deleted.
+
+**Verdict: rework, one sentence.** Every finding I asked for is done, and the backstop, usage
+nudge, extensions and module list are true. The rebase made one sentence of job 3 false (G1).
+Fix it and land; the rest is optional.
+
+### 1. F1 to F4
+
+- F1 is done (README:40-42), as proposed.
+- F2 is done (README:43-45), as proposed.
+- F3 is done (README:179-180).
+- F4 is done (README:188-189). It is true of guard.py on main: `on_PreToolUse` calls
+  `judge_text` for any command that names an instruction file.
+- The readability notes are done:
+  - the reviewer-style notes are replaced by "Start a new session after installing." (README:17);
+  - the watcher is described once, at README:83-86, with Secrets pointing to it (README:190);
+  - most long lines are wrapped.
+
+### 2. New and changed sentences
+
+**The backstop bullet (README:191-197), against backstop.py.** True:
+- It scans CLAUDE.md and CLAUDE.local.md at any depth, and `.claude/rules/**/*.md`
+  (backstop.py:77-99).
+- It scans the folders above the project and the config folder's CLAUDE.md, using
+  `$CLAUDE_CONFIG_DIR` or `~/.claude` (backstop.py:102-119).
+- It runs at SessionStart, after every tool that is not read-only (PostToolUse and
+  PostToolUseFailure), and at Stop (backstop.py:497-604).
+- It reports file and line, never the value (backstop.py:404-425).
+- At Stop it blocks only strong kinds (backstop.py:36-37, 598) and once per hit per session
+  through `bs_blocked` (backstop.py:597-603).
+- It writes only the data folder (backstop.py:234-266).
+
+Two small gaps, neither false:
+- above the project it also reads CLAUDE.local.md (backstop.py:111);
+- for a file outside the project, Claude is told *not* to edit it and to tell you instead
+  (backstop.py:419-421). The bullet says only "tells Claude to replace the secret".
+
+**The data files (README:96-99).**
+- `backstop.key`: true. It is created with `os.open(..., 0o600)` (backstop.py:250-266).
+- The baseline in the session file: true (`bs_base`, plus `bs_told` and `bs_blocked`;
+  backstop.py:45, 555-558).
+- `backstop.json`: true but incomplete. Besides stamps and hashes it stores each scanned file's
+  full path in plain text, including CLAUDE.md files above the project and in `~/.claude`
+  (backstop.py:229-231, 346). **Optional fix:** "file paths, stamps and hit hashes of the last
+  scan".
+
+**The retire nudge in job 5 (README:158-163), against usage.py and tidy.py.** True:
+- The session is counted at SessionStart by `tidy.on_SessionStart` calling `usage.record_session`
+  (tidy.py:422-435).
+- The thresholds are 10 sessions, 14 days, and 30 days with 10 sessions (usage.py:16-19,
+  140-165).
+- The nudge comes at most every 7 days (usage.py:20, 184-187).
+- Project-wide, blocked and struck rules are skipped (usage.py:134-137).
+- Claude is told to ask; nothing retires by itself (usage.py:214-222).
+- Use is counted per machine, in the data folder.
+
+Two precisions, optional:
+- the 10 sessions are counted *since the rule was saved* (usage.py:155-157), not 10 in total;
+- the nudge also waits until the set of unused rules changes (usage.py:193-195).
+
+A rule "comes up" when scope shows or refuses it, or a failure lesson refuses a command
+(scope.py:463-464, failures.py:637). The README's "never came up" fits that.
+
+**`usage.json` (README:96-97).** True: session start stamps, each with a 12-hex hash of the
+session id; per rule the last stamp and a count; the last nudge time and an ids hash
+(usage.py:39-57).
+
+**Extensions (README:224-232).** True:
+- The retire nudge asks and does not retire.
+- Failures are noticed from the PostToolUseFailure error or the PostToolUse output tail, and a
+  matching command is refused once (failures.py on main, PostToolUseFailure, PostToolUse and
+  PreToolUse).
+- The check is a PreToolUse refusal (enforce.py:437-480). The README states plainly that it is
+  "not a test or a lint rule", which is honest against the brief's wording ("such as a test or a
+  lint rule").
+
+**The module list (README:245-246).** True. It matches `main.MODULES` on main (main.py:18), which
+ends in `backstop`. `usage` is not a hook module: tidy, scope and failures import it. The README
+does not claim otherwise.
+
+**Network (README:49-58).** Still true after the rebase:
+- backstop.py imports only `hmac`, `binascii` and other standard-library modules, none of them
+  network modules;
+- the only new git call is expire's `git log --all --name-only` (expire.py `_history`). "log" is
+  already in the list, and `_git_alone` uses `_git_env`, so `GIT_OPTIONAL_LOCKS=0` still holds.
+
+### 3. Anything true before that is now false?
+
+- **G1. Job 3 (README:139-141) is now false.** It says: "If the text says 'until X is merged' and
+  no condition was saved, it can be read as a branch condition, and Claude is told to re-add it
+  with one."
+  - On main, the save-time hint reads only "once …" and "after …" clauses: `_ENDS_IN_TEXT` is
+    `(?:once|after)` (expire.py, `_ends_in_text`, and `on_PostToolUse`). The comment there says
+    "until" is left to the prompt hook.
+  - I checked it in process, in a scratch project. "… until the redesign branch is merged" and
+    "… until PR #42 is merged" got **no** re-add hint. "… after the release" got "says it ends
+    'the release' but has no end condition saved".
+  - The first half is still true: an "until" clause is read as a branch condition when it names
+    a local branch (`_condition_text`, `_text_branch`). An "until <event>" that `_is_end` accepts
+    is raised as a question (`_text_like`). Saying that the event happened brings a retire
+    nudge (`_nudges`).
+
+  **Fix:** "If the text says 'until the redesign branch is merged' and no condition was saved, it
+  is read as a branch condition when that branch exists here; another 'until' event (a PR, a
+  date) is asked about, and saying it happened brings a nudge to retire the rule. A rule saved as
+  'once …' or 'after …' an event gets a hint to re-add it with a condition."
+- **G2, optional. README:131-136, the CLAUDE.md dead-path check.** It is still true but narrower
+  on main: only paths that were once in the project, in git history or a rule's anchor, are
+  flagged (expire.py `_existed`). "paths in it that no longer exist" stays acceptable. Optional:
+  "paths in it that were in the project and are gone".
+- Everything else I listed as true in sections A and the fix-round check is unchanged:
+  - guard's behaviour is the same, through `judge_text`;
+  - store.py, remember.py, enforce.py, the hooks, the wrapper, the skill and the commands did
+    not change;
+  - job 4's "only the command's leading words are kept; the error text is never stored" is still
+    true, and is now stricter: the signature is also cut at words that may hold a secret
+    (failures.py `signature_words`).
+
+### 4. Readable at 250 lines?
+
+Yes. The structure is the same as before, and the new parts (backstop, nudge, extensions) are
+short and in the right places. 250 is exactly the `./check` cap, so G1's fix must replace words,
+not add lines. Small things, none blocking:
+- README:67-68 lost a blank line, so "Nothing else is written …" and "**Rule file fields:**" render
+  as one paragraph. The same happened under "## Network" (README:49-50), which still renders.
+- Two prose lines are still unwrapped: README:180 (127 characters) and README:194 (107).
+
+### Findings, one line each
+
+- G1: job 3's "Claude is told to re-add it" is false for "until" on main. Replace it with the fix
+  above (rework).
+- G2 (optional): the dead-path check flags only paths that were once in the project.
+- G3 (optional): `backstop.json` also stores file paths in plain text.
+- G4 (optional): the backstop also reads CLAUDE.local.md above the project, and for files outside
+  the project it tells Claude not to edit and to tell you.
+- G5 (optional): in the retire nudge, "10 sessions" means since the rule was saved, and the nudge
+  also waits for the set of unused rules to change.
+- G6 (optional): restore the blank line at README:67-68 and wrap README:180 and README:194.
+
+## Final check
+
+Reviewer: the same judge context, on Opus 5.5 (claude-opus-5-5). I read
+`git diff 78d3193 4b1ee6e -- README.md` (250 lines) against main f881197.
+
+**Verdict: land.**
+
+1. **G1 is true of main** (README:134-137).
+   - An "until <branch> is merged" text, saved with no condition, is read as a branch condition
+     when that branch exists here (expire.py `_condition_text`, `_text_branch`).
+   - Other "until" events are asked about, and saying one happened brings a retire nudge
+     (expire.py `_text_like`, `_nudges`). "Events" is right, because generic states such as
+     "until tests pass" are not asked about (`_is_end`).
+   - "Once" and "after" clauses get the re-add hint. This matches the scratch-project check I
+     ran in the follow-up check.
+2. **G3 to G6 are true.**
+   - G3 is at README:94.
+   - G4 is at README:190-193 (backstop.py:111, 419-421).
+   - G5 is at README:156-160 (usage.py:155-157, 193-195).
+   - G6: the blank line is restored (README:63-65), and the scrubber line is wrapped.
+   - G2 was optional and is not taken. Its sentence is still true.
+3. **Install is clear and correct.** The two inline lines name both forms, and "Start a new
+   session after installing" follows them. The shell form is checked against
+   `claude plugin install --help`. The slash form is the brief's own and still unrun. Only the
+   owner can confirm that the repo is public at hand-in.
+4. **No fact was lost in the shortening.**
+   - The Python bullets keep Linux PATH, the Homebrew paths, Apple's python3 with the Command Line
+     Tools, and that pyenv and conda are not used.
+   - "Without Python" keeps "exit 0" and the SessionStart line. "Nothing is saved" was dropped,
+     but "hooks and say-once do nothing" still implies it.
+   - "Reads" keeps the file kinds, the cap of 200, and "values stay in memory".
+5. **Nit, not blocking.** README:94 is 107 characters, and a few prose lines are 101. All of them
+   render fine.
