@@ -15,6 +15,8 @@ import re
 import shlex
 import sys
 
+from say_once import secrets
+
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
           "PostToolUseFailure", "Stop")
@@ -159,6 +161,7 @@ def dispatch(event, raw):
     payload = json.loads(raw) if raw.strip() else {}
     if not isinstance(payload, dict):
         return ""
+    secrets.clear_env_cache()
     ctx = build_ctx(True, payload)
     if event == "SessionStart":
         try:
@@ -206,6 +209,7 @@ def run_cli(argv):
     for name, mod in _modules():
         commands = getattr(mod, "COMMANDS", None) or {}
         if sub in commands:
+            secrets.clear_env_cache()
             ctx = build_ctx(False)
             try:
                 return commands[sub](argv[1:], ctx) or 0

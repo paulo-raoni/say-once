@@ -302,7 +302,24 @@ def _parse_env_value(raw):
     return raw.strip()
 
 
+# Values already read this run, by project root. A hook or a command runs once and exits, so the
+# project's .env files are read once, not once per module. main.dispatch and main.run_cli call
+# clear_env_cache() first, because a long-lived caller (the tests) edits .env between runs.
+_ENV_CACHE = {}
+
+
+def clear_env_cache():
+    _ENV_CACHE.clear()
+
+
 def load_env_values(root):
+    """The .env values for `root`, read once per run (see _ENV_CACHE). Returns a fresh list."""
+    if root not in _ENV_CACHE:
+        _ENV_CACHE[root] = tuple(_read_env_values(root))
+    return list(_ENV_CACHE[root])
+
+
+def _read_env_values(root):
     """Values from the project's .env files that must never be stored: in memory only.
 
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
