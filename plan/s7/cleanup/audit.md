@@ -1,0 +1,202 @@
+# Audit: lane "cleanup" (branch refactor/plain-code)
+
+Model: Sonnet 5.5 (claude-sonnet-5-5), run as the executor. Base: main at 8154acf (ext-retire
+and readme-2 already landed). The task file is TASK.md with its Revision 1, which wins.
+
+Where Revision 1 and the text above it disagree, I followed Revision 1. I found no conflict
+between the task file and the repo's CLAUDE.md. One item is blocked by the task's own rule: the
+Windows reparse-point code (see "Not done").
+
+## Commits (in order)
+
+1. `refactor(secrets)`: `.env` values read once per run (item 5).
+2. `fix(output)`: every printed line scrubbed in one place each (item 1).
+3. `fix(backstop)`: nothing above the project is recorded without a session baseline (item 3).
+4. `docs(code)`: plan codes out of comments, comments that lied (items 7, 8), and `learn` out of
+   `SAVE_WORDS` (item 6, first part).
+5. `refactor(secrets)`: one `_name_parts`, no and/or precedence, `TEXT_TOOLS` check gone (items 11, 6).
+6. `docs(code)`: dense regexes explained, `_PROSE` read by group name (item 10).
+7. `docs(code)`: why each shell splitter differs (item 12).
+8. `refactor(failures)`: scope's read-only git list is the only one (item 4, git lists).
+9. `refactor(state)`: one `atomic_write` (item 4, atomic write).
+10. `refactor(git)`: one git helper (item 2).
+
+## Files changed, one by one (boundary)
+
+Under `solution/lib/say_once/`: `backstop.py`, `enforce.py`, `expire.py`, `failures.py`,
+`gitrun.py` (new), `guard.py`, `main.py`, `remember.py`, `scope.py`, `secrets.py`, `state.py`,
+`store.py`, `tidy.py`. Nothing under `solution/bin/`. New tests: `tests/test_cleanup.py` only. No
+other test file, SKILL.md, command or README changed (`git diff main...HEAD --stat` shows 14
+files). The shared files the plan names (main.py, store.py, secrets.py, guard.py, state.py) are
+called out here as touched.
+
+## What changed in behaviour (items 1, 3, and the git environment)
+
+**Item 5, `.env` memo.** `secrets.load_env_values(root)` caches per root; `clear_env_cache()` runs
+at the start of every `main.dispatch` and `main.run_cli`, so `test_backstop`'s in-process `.env`
+edits still pass. It returns a fresh list each time.
+
+**Item 1, central scrub.**
+- `main.build_output(event, answers, root=None)` scrubs each answer string (context, deny, block)
+  before they are joined and before `_cap`. `dispatch` passes `ctx.root`. `.env` values are loaded
+  only when some answer has text. The per-module scrubs stay.
+- `remember.PROTOCOL` now reads "Never save a credential; save where it lives instead." The old
+  colon made the scrubber read it as an assignment (the critique's finding 1). Test: SessionStart
+  holds `PROTOCOL` verbatim, and every module-level string over 20 characters scrubs to itself.
+- The CLI prints through one `remember.say(ctx, text)`, which scrubs with the project's `.env`
+  values. `remember._say/_fail`, `enforce._say/_fail` and `tidy._say` became `remember.say` and
+  `remember.fail`. `enforce` no longer imports `sys`.
+- `tidy.Quoter` scrubs the whole line first, then cuts (the critique's tidy leak). The cut now
+  happens on scrubbed text, so a cut can land inside the word `[secret]`; it never holds a value.
+- The judge's A2 case is a test: a symlinked `.say-once`, a token-shaped `why`, SessionStart.
+  The context holds the rule and neither the token nor its first 12 characters.
+- Honest limit: the per-module scrubs already covered most CLI lines, so `say` is a second guard
+  that nothing was known to leak through. `test_say_scrubs_what_it_prints` calls it directly.
+
+**Item 3, backstop gap.** Without a `bs_base` (no SessionStart ran in the session):
+- Bash and PostToolUse tree scans use mode `tree` with `above=False`: entries above the project
+  that are in the book stay as they were, and none is added.
+- The Edit/Write route to a file above the project is not scanned or recorded. The book is still
+  saved, so it is marked as seen.
+- **Stop does the same** (`on_Stop` walks above the project only with a baseline). The task named
+  Bash and Edit/Write; Stop would otherwise record the same hits at the end of the session and
+  undo the fix. I added it for that reason.
+- Consequence, as the critique asked: after a mid-session turn-on, the next SessionStart reports
+  every existing hit above the project once, `~/.claude/CLAUDE.md` included, where a first run
+  used to baseline them silently. Then nothing more (same session, and a later session). The three
+  tests in `NoBaseline` pin this with a project folder and a config folder both holding a token.
+- Left out of scope, as the critique said: the "no data folder" gap from the same hardening row.
+- I made `_inside(path, root)` out of the three copies of "path is the root or under it".
+
+**Item 2, git helper.** New `gitrun.run(root, args, timeout, input_text=None, confined=False)`
+returns `(returncode, stdout)` or None.
+- Every call sets `GIT_OPTIONAL_LOCKS=0`. Before, only expire did.
+- Callers keep their own timeout: `remember.GIT_TIMEOUT = 5`, `enforce.GIT_TIMEOUT = 3`, and
+  expire's budget logic stays in expire (`min(GIT_TIMEOUT, remaining)`). I added a comment that
+  expire's `GIT_TIMEOUT = 3.0` is always cut by the 2 s budget; no value changed.
+- Search behaviour is kept: `confined=True` (expire only) keeps the ceiling, no-prompt and
+  dropped `GIT_DIR` variables. remember and enforce still find a repository above the project.
+  Test: a project inside a repository, unconfined call succeeds, confined call does not.
+- Two small differences for remember and enforce: git now runs with `cwd=root` instead of
+  `-C root` (the same), and stdin is `/dev/null` instead of inherited. I named them; neither
+  can change an answer from `rev-parse`, `config` or `ls-files`.
+- `expire.py` keeps `import subprocess` (marked noqa): `tests/test_expire.py:192` patches
+  `expire.subprocess.run`, and I may not edit that test. The calls themselves are in `gitrun`.
+
+## Refactor: what was done
+
+- **Item 7, lying comments.** Fixed: `is_save_command` (now `add|why|strike|forget`),
+  `store.watch` (the stamp holds ctime as well), the two `_applies` docstrings. They disagreed:
+  scope's treats any failure as "applies", failures' tolerates only a missing module and lets
+  any other error propagate (the dispatcher then skips failures). I kept each behaviour and now
+  say so in each docstring. Not merged (see below).
+- **Item 8, plan codes.** Removed "Job N", "S2..S5", "Revision N", "critique finding 8", "owner's
+  decision", "the slice plan", "the S4 lane". Grep after, over `solution/lib` and `solution/bin`
+  for `\bS[0-9]|Job [0-9]|\bR[0-9]|[Rr]evision|critique|slice|lane|finding|owner`: only
+  `tidy.py:196`, a section title "findings" that means tidy's findings.
+- **Item 11.** `_name_parts(name)` replaces four copies in `secrets.py`. The `and/or` in
+  `_only_weak_name` is an `if` plus a return; the `or ... and` in `_is_password_token` has
+  explicit parentheses. Same truth tables.
+- **Item 6, dead code, with proof.**
+  - `learn`: `grep -rn learn solution` finds no command, hook, skill or test using it as a
+    command word. Removing it changes `is_save_command("say-once learn ...")` to False; the
+    command does not exist, so this is unreachable in practice.
+  - `TEXT_TOOLS`: was the same tuple as `FILE_TOOLS` (`guard.py:9-10`), so
+    `tool in TEXT_TOOLS` was always true inside `if tool in FILE_TOOLS`. Removed the name and the
+    check. `grep -rn TEXT_TOOLS solution tests` is empty now. `FILE_TOOLS` stays (used by
+    backstop).
+- **Item 10.** One comment with an example on each of `_STORE_ONE_LINER`, `_ONE_LINER`,
+  `_ENV_REF`, `_VERSION`, `_CUES` (enforce's, "you did it again") and `_PROSE`. `_PROSE` has
+  named groups (`long`, `between`, `short`, `none`, `sep`, `connect`, `value`) and the code reads
+  them by name. Not merged, no `re.VERBOSE`. `remember._CUES` does not exist; the regexes there
+  are `_WEAK_CUES`/`_STRONG_CUES`, which already carry comments.
+- **Item 12, shell splitters.** Five splitters, listed here with how they differ; each now has a
+  comment saying why (`enforce._segments` and `enforce.cli_calls` borrow two of them):
+  1. `guard._SEGMENT_SPLIT`: regex on `&&`, `||`, `|`, `;`, `&`, newline; ignores quotes, so it
+     over-splits. Used to look for writes to the store, where a wrong split only refuses more.
+  2. `guard._quote_aware_segments`: a loop that respects quotes and escapes; `;`, `&`, `|`,
+     newline. Decides where a script one-liner's code ends.
+  3. `remember._split_segments`: regex on `&&`, `||`, `;`, `|`, newline; a lone `&` does not cut,
+     quotes are ignored. Finds a `say-once` call; enforce's `cli_calls` uses it.
+  4. `scope.split_segments`: shlex tokens with punctuation, drops heredoc bodies and `#`
+     comments, separators `&& || ; | & |& ;; ( )`; falls back to whitespace on a quote error.
+     Used by scope and by enforce's `_segments`.
+  5. `failures.segments`: shlex with `;&|<>` and newline; drops redirects and everything after a
+     heredoc; returns None when it cannot split; parentheses do not separate.
+  Not merged: it would change behaviour.
+- **Item 4, only the safe sub-items.**
+  - One git read-only list: `failures` uses `scope.GIT_READS` (`failures` now imports `scope`; no
+    cycle, scope imports neither failures nor expire at import time).
+  - One `say`/`fail` (above).
+  - One `state.atomic_write(path, text)`, used at all five places (store x3, state, backstop).
+    Kept: the `.tmp-*.json` name the store watcher deletes, `mkstemp`'s 0600 mode, and each
+    caller's own `makedirs`. Tests: content, mode 0600, no leftover, temp removed on a failed
+    rename with the old file kept.
+
+## Not done, and why
+
+- **Windows reparse-point code (item 6).** Blocked by the task's own rule. `store._REPARSE_POINT`,
+  the `st_file_attributes` check in `_is_link`, and the `rmdir` fallback in `_remove_link` cannot
+  run on macOS or Linux, but `tests/test_store_redteam.py` pins them
+  (`test_a_reparse_point_counts_as_a_link`, `test_folder_link_fallback_for_windows`), and no test
+  file but `test_cleanup.py` may change. Left as it was. To remove it, the owner must allow
+  those two tests to go.
+- `REFUSED` in scope: kept (it is read), as Revision 1 says. Only its comment was fixed.
+- `_who`, `_applies` import, merged command lists, merged one-liner regexes, item 9 (named
+  numbers): dropped by Revision 1.
+- `WRITE_TOOLS` is still defined in `enforce.py` and `scope.py` (and `FILE_TOOLS` in guard):
+  Revision 1's item 4 list does not include it. `_scrubbed`/`_answer` copies and store's two
+  system-field mechanisms: not touched (cut order).
+- Splitting long functions: not done.
+- For hardening, not this lane (from the task): `_ONE_LINER` misses `/usr/bin/python3 -c` naming
+  CLAUDE.md; `remember.py` hard-codes other modules' state keys (`COMPACT_RESETS`); store.py has
+  two system-field mechanisms.
+
+## Gates
+
+1. **Suite before and after.** Before (main): 524 tests, OK. After: 541 tests, OK. I compared
+   `-v` output of the whole suite: the sorted lists differ only by 17 new tests, all `ok`.
+   Timing, median of three runs: main 17.52 s; branch without the new tests 17.60 s (+0.5%, within
+   5%); branch with the new tests 18.93 s (+8%). The extra 1.4 s is the 17 new tests, several of
+   which run the real command. The lane's code is not slower.
+2. **No-git run** (`SAY_ONCE_TEST_NO_GIT=1`): 541 tests, OK, 32 skipped (main: 31 skipped; the
+   extra skip is my git-repository test).
+3. **`tests/run-py39`** (Docker, python:3.9-slim): 541 tests, OK, 34 skipped.
+4. **`claude plugin validate solution`**: passed, with the one warning that the `bin/` folder is
+   refused by claude.ai (it was there before this lane).
+5. **`./check`**: all good.
+6. **Secret search** over `git diff main...HEAD` (token shapes, PEM headers, URL credentials): no
+   hit. All secret-shaped test values are built at runtime.
+7. **Mutation, item 1, prediction written first.**
+   - Prediction: if `build_output` stops scrubbing (`text_of` returns the stripped text), exactly
+     four new tests fail: the symlink A2 case, the `.env` case, the deny/block case and the cut
+     case. The protocol test, the module-strings test, the tidy tests and the CLI test stay green.
+     The 524 old tests stay green, because the per-module scrubs remain.
+   - Result: exactly those four failed; 533 ran; nothing else. Reverted.
+   - Two more mutations: tidy cutting before scrubbing failed exactly the two tidy tests;
+     `remember.say` writing unscrubbed text failed exactly `test_say_scrubs_what_it_prints`.
+   - **Item 3 mutation:** `_has_baseline` forced to True. Prediction: the three `NoBaseline`
+     tests fail and nothing else. Result: exactly those three. Reverted.
+   - Each mutation was reverted by copying the saved file back; `git status` and the next full
+     run (OK) show nothing of it remains.
+8. **Red-team suites, `-v`, main vs branch** (`test_secrets_redteam` 23, `test_store_redteam` 42,
+   `test_backstop` 35 lines): the sorted lists are identical.
+9. **Full suite on the tree merged with main**, in a throwaway detached worktree (main had not
+   moved, so the merge was a no-op): 541 tests, OK. Both throwaway worktrees (one for main's
+   baseline, one for this merge) were removed; `git worktree list` shows only the two real ones.
+10. **Diff stat** (`git diff main...HEAD`): 14 files, 567 insertions, 246 deletions. Without
+    `tests/test_cleanup.py` (237 lines added): 330 added, 246 removed in `solution/`.
+
+## What only the owner can confirm
+
+- That the one-time report after a mid-session turn-on (old secrets above the project, once) is
+  the wanted trade. It is a visible change.
+- Whether the two Windows tests may go so the reparse-point code can be removed.
+- README line 134 ("every line the plugin prints goes through the scrubber") is now true for hook
+  output and for the CLI's `say`; I did not touch the README (readme lane).
+
+## Left behind
+
+Nothing running. Scratch files in
+`/tmp/claude-1000/s/822785692779/scratchpad/cleanup-exec/` (backups and test-name lists) are
+mine; they are removed at the end of this run.
