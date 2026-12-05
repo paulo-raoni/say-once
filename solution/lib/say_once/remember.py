@@ -160,6 +160,9 @@ def _block_report(store, root, rules=None, env=None):
     else:
         lines.append("Replace the say-once block in CLAUDE.md (start to end marker) with this, "
                      "using Edit:")
+    if secrets.SECRET in block:
+        lines.append("The %s marks in this block are deliberate: copy the block exactly as "
+                     "printed, marks included." % secrets.SECRET)
     lines.append(block)
     if left_out:
         lines.append("Not in CLAUDE.md, injected at start: "

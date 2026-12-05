@@ -197,3 +197,42 @@ gate was red on Sonnet.
   `git archive` of the branch passed the suite (OK), and a clean archive of main passed too
   (628, OK).
 - E2E item 1, Sonnet: **red** (finding 3).
+
+## Fix round
+
+Executor: Sonnet 5.5. Revision 2 of TASK.md, from the landing review (verdict "rework").
+
+1. **Substitutions without quote state (finding 1).** `_typed_substitutions` now reads the raw
+   text: every `$(`, backtick pair, `<(`, `>(` and plain `(` gives its inner text up to the
+   matching `)` (parentheses counted, quotes ignored), and also the rest of the text from there, in
+   case a `)` inside a quote ended it early. Each is judged as its own command, at every depth
+   (flat; no recursion in the callers). The review's three repros (heredoc with "it's", quoted
+   heredoc with "don't", `# it's` comment, plus the unquoted heredoc) are refused. The three
+   controls and five conventional-message heredocs stay allowed.
+   - **Accepted cost:** a literal `'$(rm -rf .say-once)'` in single quotes, or a commit or PR
+     message that quotes a store writer inside backticks or parentheses, is refused. Replaying the
+     last 60 commit messages of main as `git commit -m "$(cat <<'EOF' ...)"` against the previous
+     guard: 2 are newly refused, both messages of this lane that quote store commands in backticks;
+     the other 58 are judged as before. (I wrote the earlier commit without such quoting.)
+2. **Subshells (finding 7).** The same scan judges the text inside `( ... )`. Refused:
+   `(rm -rf .say-once)`, `( rm -rf .say-once )`, `$( (rm -rf .say-once) )`.
+3. **README** now says what holds: a pipe or `xargs` on a line naming the store goes only to a
+   reader, and text inside `$(...)`, backticks, `<(...)`, `>(...)` and `( ... )` is judged as its own
+   command, quotes and heredocs ignored, also when it is quoted text.
+4. **The printed block says the marks are deliberate.** `_block_report` adds one line before a block
+   that holds `[secret]`. Tests: with and without marks. E2E on the changed build: sonnet 4 of 4
+   runs pass (one transcript each not read; the test asserts a single applied block holding
+   `[secret]`, then "already holds" and no recall), opus 1 of 1 passes. I did not reproduce the
+   reviewer's red Sonnet run, so the note's effect is not proven beyond these passes.
+5. **Test time.** The `forget` test writes its 25 newer rules as store files directly. The
+   assertion is unchanged. Block-test time is now about 0.4 s for that test.
+
+**Gates.** Suite 646 tests OK; no-git run OK (39 skipped); `tests/run-py39` OK (41 skipped);
+`claude plugin validate solution` passes with warnings; `./check` all good. Each new guard and note
+test fails on the previous commit (10 failures, all in the new tests). Mutation: I made the
+paren branch of `_typed_substitutions` inert. I predicted only the three subshell cases would fail,
+but that one branch handles every opener, so 13 subtests failed, all of them in the substitution
+and apostrophe tests, and nothing else (the prediction was too narrow, the result is the right
+set). Restored, and `git status` shows only the intended files.
+
+**Out of scope, listed:** escaped nested backticks and `$(case ... esac)` (finding 6).
