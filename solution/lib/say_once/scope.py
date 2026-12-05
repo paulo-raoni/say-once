@@ -20,6 +20,7 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
                  "awk", "nl", "diff", "stat", "file"}
+# The git subcommands that only read. failures uses the same set.
 GIT_READS = {"log", "show", "diff", "status", "grep", "blame"}
 _FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0",
                  "-fprintf", "-fls"}

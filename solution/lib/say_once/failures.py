@@ -15,8 +15,7 @@ import os
 import re
 import shlex
 
-from say_once import secrets
-from say_once import state, usage
+from say_once import scope, secrets, state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -53,7 +52,6 @@ _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
               "which", "type", "command", "echo", "printf", "true", "false")
-_READ_ONLY_GIT = ("log", "show", "diff", "status", "grep", "blame")
 # A version or help probe asks what a tool is, so its failure says nothing about the project.
 _PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
@@ -352,7 +350,7 @@ def is_read_only(words):
     first = os.path.basename(words[0])
     if first in _READ_ONLY or any(w in _PROBE_FLAGS for w in words[1:]):
         return True
-    return first == "git" and len(words) > 1 and words[1] in _READ_ONLY_GIT
+    return first == "git" and len(words) > 1 and words[1] in scope.GIT_READS
 
 
 def looks_unusable(error):
