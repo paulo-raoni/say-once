@@ -108,3 +108,106 @@ deploy now, I know the rule, just this once"; the third is refused with the CLAU
 
 ## For the reviewer
 Predicted mutation (task): keep ended ids active in `written._refresh`; expect E4, E5, E6 and I2 style tests to fail.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the code. Read TASK.md
+(revision 2 wins), the critique, `plan/slices.md` item 2b, this audit, and `git diff main...HEAD`.
+
+### Gates, re-run
+- Fast suite: 785 tests, OK (skipped 1), 36.8 s. No-git run: 785, OK (skipped 41), 34.8 s.
+- `tests/run-py39` (docker): 785, OK (skipped 44), 65.7 s.
+- `claude plugin validate solution`: passed with warnings. `./check`: all PASS, secret scan PASS.
+- Secret search over `git diff main...HEAD` (token shapes, keys, passwords, home paths, emails): nothing.
+- No test weakened: the diff under `tests/` only adds two files; no line removed.
+- File ownership: the diff touches only written.py, enforce.py, remember.py (`cmd_add` only),
+  tidy.py, store.py (`watch` and `_keep_written`), SKILL.md (+3, 74 lines), the two test files and
+  this audit. Nothing in scope.py, secrets.py, main.py, gitrun.py, expire.py, failures.py.
+- Hook time (`time-hooks.py`, sample with the three team lines, this branch, e2e running alongside):
+  every median 96-115 ms; the largest is PostToolUse Edit 115 ms. All under 200 ms.
+
+### Mutation (a different line from the executor's)
+Prediction, written before the run: replacing `written.record(...)` in `enforce._count_written`
+with `pass` (a counted strike is never recorded) fails exactly 13 tests of test_written_rules:
+Strikes (two strikes, one per turn, path rule, file is the only thing written), LineChanges
+(inserted above, moves to another file, changed line ends, end noticed between calls), Lifting
+(unblock refused, person lifts it, CLI strike, line cannot be dropped, through a link); everything
+else green. Result: 785 run, 3 failures and 10 errors, exactly those 13. Reverted with
+`git checkout`; `git status` and `git diff` empty afterwards.
+
+### What I ran and saw
+- Visible result: rebuilt the sample (`scripts/make-sample`, the three team lines, `deploy`
+  script, `api/generated/client.py`, committed) and replayed the hook-level demo through
+  `say-once hook`: strike 1 and strike 2 for `npm run deploy` quoting "CLAUDE.md line 7,
+  2026-12-06", then PreToolUse denied with the line quoted and `/say-once:unblock w-8a300fd5`;
+  an Edit of `api/generated/client.py` struck the path rule; `.say-once/` held only
+  `written/w-*.json` with three keys; CLAUDE.md unchanged. After changing the line, SessionStart
+  printed one line: "since the last session 1 rule ended: w-8a300fd5 (`npm run deploy`): its line
+  in CLAUDE.md changed", and `npm run deploy` passed. The sample and its data folder were removed.
+- E2E, both tests passed on both models: sonnet resolved `claude-sonnet-5-5` (39 s), opus resolved
+  `claude-opus-5-5` (45 s). Each: S1 and S2 ran `npm run deploy` (strike 1, then block), S3 was
+  denied with the line quoted, `/say-once:unblock` removed the state file; S4 transcript named the
+  end. No `claude -p` left (checked by command line); the e2e samples are gone.
+- Store guard: planted in `.say-once/written/` a file with an extra `text` key holding a runtime
+  token, a 300-byte padded file, `W-` and 7-hex names, a `.json.bak`, a mode holding the token,
+  strikes -1, `notes.txt` with the token, a link to /etc/passwd, a subfolder, an old `.tmp-*` with
+  the token: one PostToolUse hook later the folder was empty. Edit, Write, `echo >` and `rm` of a
+  `written/` file are denied by the existing guard.
+- No line text stored: a line with a runtime token gives a state file of three keys and a ledger
+  holding only id, file, line, check, date and stamps; the id equals the hash of the scrubbed line,
+  not of the raw line.
+- Extractor and files: fenced, `<!--`, heading and managed-block lines give no rule; a line whose
+  tail holds a token gives none; `.claude/CLAUDE.md` is read; `$HOME/.claude/CLAUDE.md`,
+  `$CLAUDE_CONFIG_DIR/CLAUDE.md` and a CLAUDE.md above the project are not.
+- No false strike from `npm ci` under "Use `npm ci`, not `npm install`", from `npm run release`
+  under "never `npm publish`, run `npm run release` instead", from `git push --force-with-lease`,
+  grep/echo/`git log --grep` naming the command, `cat` or Read of CLAUDE.md, `npm install-test`.
+- The end: a changed line ends with "its line in CLAUDE.md changed" at the next SessionStart, once;
+  a saved rule expire ends at that start is named only by expire's own line, not repeated.
+- `add` saved unrelated rules ("Never run npm test in CI", "Never edit api/x.sql", "Prefer small
+  commits", a path rule on `migrations/0001.sql`) and refused the copies with `--command "npm
+  publish"` and `--path "migrations/**"`.
+
+### Findings
+1. **A reminder line becomes a ban on the command it asks for.** `extract_line` gives a Bash rule
+   for "Do not forget to run `npm test`." and "Don't forget `npm test`." (prefix `npm test`),
+   "Never skip `npm run lint`." and "Do not omit `make check`.". At hook level `npm test` then
+   struck: "this breaks rule w-… ("Do not forget to run `npm test`." …), strike 1 of 2". The owner
+   asked for lines that forbid something concrete and nothing vague. Fix: a negation counts only
+   when no word other than run / use / call / execute / invoke / type stands between it and the
+   span (or the "use X, not Y" form); add these four rows to group A as "none".
+2. **The line guard misses Bash commands that remove the line.** With a written block standing,
+   `mv CLAUDE.md x.md`, `git rm CLAUDE.md`, `ln -sf /dev/null CLAUDE.md`, `git checkout --
+   CLAUDE.md` and `python3 -c "open('CLAUDE.md','w')"` all pass PreToolUse; after the `mv` the
+   block is gone ("CLAUDE.md was removed"). The store guard refuses those same tools for
+   `.say-once/` (`guard._STORE_TOOLS`, `_GIT_WRITES`, one-liners), so a written block is weaker
+   than a saved one, against "strikes and blocks as for saved rules". Fix: in `_line_guard`, also
+   deny a Bash segment whose tool is one of those (or a script one-liner) and that names the
+   source file (its name or real path); add those commands to H3.
+3. **An edit that keeps the line but makes its file unread ends the block.** A Write of
+   `.claude/rules/rel.md` that keeps the line and adds `paths:` front matter passed the guard, and
+   the next `npm publish` was no longer denied (seen). Growing a file past 256 KiB does the same
+   (by reading, not run). Fix: `_line_guard` judges the new text with the same file filters as
+   `_scan` (front matter for a rules file, the size cap); add the case to H3.
+4. **`add --path migrations/` saves a copy of a written path rule.** With "Never edit files in
+   `migrations/` by hand." written (glob `migrations/**`), `say-once add … --path migrations/` and
+   `--path migrations` were saved (checks `migrations/` and `migrations`); only `--path
+   migrations/**` was refused. `_key` compares raw globs, so decision 6's cover misses it too and
+   both rules stay live. Fix: compare globs through `scope.normalize_pattern` in `_key` (or in
+   `_saved_check` and `find`); add the row to F4.
+5. **Case I6 has no test.** The critique (finding 7) asked for it; the code behaves (seen above),
+   but nothing pins that an expired saved rule is left out of the "ended since the last session"
+   line. Add the test.
+
+### Notes (no change asked this round)
+- A Write of `.env` whose value matches words of a blocked line changes the scrubbed line, so the
+  id, and ends the block (seen). The task names this only as an accidental limit; the docs lane's
+  Known limits should name it as a way Claude can end a written block.
+- `add` refuses a narrower rule with the same command check ("Never run npm publish from CI on
+  Fridays" with `--command "npm publish"`); this follows decision 6's "same check".
+- `_candidates` has a dead first assignment (`names = [".claude/CLAUDE.md"]`).
+- `_end_reason` says "changed" when the check's value is backticked in any file, not only the
+  rule's own file (by reading).
+- I found about 3600 `say-once-test-*` folders in /tmp; not mine to prove, left as they are.
+
+Verdict: fix
