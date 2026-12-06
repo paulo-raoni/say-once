@@ -286,11 +286,14 @@ class PipedNode(HookCase):
         self.assertIn("`npm test` failed here", text)
         self.assertIn('--fails "npm test"', text)
 
-    def test_the_banner_is_what_ties_it_to_npm(self):
-        self.assertIsNone(self.ran("node --test test/ 2>&1 | tail -40",
-                                   GRADER_NPM_TEST.split("Error:")[1]))
-        self.assertIsNone(self.ran("npm test 2>&1 | tail -40",
-                                   GRADER_NPM_TEST.split("Error:")[1]))
+    def test_a_cut_banner_still_ties_it_to_the_one_runner_segment(self):
+        # S8 jobs-2-3: the owner's "a piped failing test is noticed" reverses the old pin that
+        # a cut banner gave nothing (the point now lives in tests/test_s8_jobs23.py, case 14).
+        cut = GRADER_NPM_TEST.split("Error:")[1]
+        self.assertIn("`node test/` failed here",
+                      context(self.ran("node --test test/ 2>&1 | tail -40", cut)))
+        self.assertIn("`npm test` failed here",
+                      context(self.ran("npm test 2>&1 | tail -40", cut)))
 
     def test_a_script_run_through_yarn_and_run(self):
         out = GRADER_NPM_TEST.replace("> shop@1.0.0 test", "> shop@1.0.0 e2e")

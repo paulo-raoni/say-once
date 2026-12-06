@@ -6,7 +6,9 @@ Item I is at the `expire.on_UserPromptSubmit` hook, item III at `failures.on_Pos
 import unittest
 
 import test_expire
+from test_blind_b import GRADER_NPM_TEST, JEST_RED, MOCHA_RED
 from test_expire import ctx_text
+from test_failures import HookCase, context
 
 from say_once import expire
 from say_once import store as store_mod
@@ -127,6 +129,96 @@ class MergedPR(test_expire.ExpireCase):
         self.assertEqual(self.prompt("FYI the redesign is merged"), "")
         self.assertIn(rule["id"], self.prompt("the checkout redesign is merged"))
         self.assertEqual(self.status(rule), "active")
+
+
+# ---------------------------------------------------------------- item III
+
+def cut(text):
+    """The text with its first four lines (the npm banner) gone, as a tail window cuts it."""
+    return "\n".join(text.split("\n")[4:])
+
+
+CUT = cut(GRADER_NPM_TEST)
+LONG_FULL = GRADER_NPM_TEST.split("\n")[:4] + ["ok %d" % n for n in range(60)] + \
+    GRADER_NPM_TEST.split("\n")[4:]
+LONG = "\n".join(LONG_FULL[-20:])
+TS_ERROR = "src/app.ts(3,20): error TS2307: Cannot find module 'foo' or its corresponding " \
+           "type declarations.\n"
+
+
+class PipedTail(HookCase):
+    def test_11_npm_test_through_tail_banner_cut(self):
+        self.assertNotIn("shop@1.0.0", CUT)
+        text = context(self.ran("npm test 2>&1 | tail -20", CUT))
+        self.assertIn("`npm test` failed here", text)
+
+    def test_11_a_long_run_cut_to_its_last_twenty_lines(self):
+        self.assertEqual(len(LONG.split("\n")), 20)
+        self.assertNotIn("shop@1.0.0", LONG)
+        self.assertIn("`npm test` failed here",
+                      context(self.ran("npm test 2>&1 | tail -20", LONG)))
+
+    def test_12_other_runners(self):
+        for command in ("yarn test | tail", "pnpm test 2>&1 | tail -5",
+                        "node --test test/ 2>&1 | tail"):
+            text = context(self.ran(command, CUT))
+            self.assertIn("failed here", text, command)
+            self.assertIn(command.split()[0], text, command)
+
+    def test_13_after_a_cd(self):
+        self.assertIn("`npm test` failed here",
+                      context(self.ran("cd web && npm test 2>&1 | tail -20", CUT)))
+
+    # ---- 14: nothing
+
+    def test_14_a_red_test_with_its_banner_cut(self):
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40", cut(JEST_RED)))
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -40", cut(MOCHA_RED)))
+
+    def test_14_two_runner_segments(self):
+        self.assertIsNone(self.ran("npm test | tail; npm run lint | tail", CUT))
+
+    def test_14_a_probe(self):
+        self.assertIsNone(self.ran("npm --help 2>&1 | tail", CUT))
+
+    def test_14_not_an_npm_like_runner(self):
+        self.assertIsNone(self.ran("make test 2>&1 | tail", CUT))
+        self.assertIsNone(self.ran("cat build.log | tail", CUT))
+
+    def test_14_a_lesson_covers_it(self):
+        self.lesson("Use make test", "npm test")
+        self.assertIsNone(self.ran("npm test | tail", CUT))
+
+    def test_14_an_interrupted_response(self):
+        payload = {"tool_name": "Bash", "tool_input": {"command": "npm test 2>&1 | tail"},
+                   "tool_response": {"stdout": CUT, "stderr": "", "interrupted": True}}
+        self.assertIsNone(self.run_hook("PostToolUse", payload))
+
+    def test_14_a_typescript_error_is_a_code_error(self):
+        self.assertIsNone(self.ran("npx tsc --noEmit 2>&1 | tail", TS_ERROR))
+        self.assertIsNone(self.ran("npm run build 2>&1 | tail", TS_ERROR))
+
+    def test_14_a_passing_run_and_an_empty_grep(self):
+        self.assertIsNone(self.ran("npm test 2>&1 | tail -20", "ok 1\n# pass 2\n# fail 0\n"))
+        self.assertIsNone(self.ran("npm test 2>&1 | grep -i fail", ""))
+
+    # ---- 15: regressions that already pass
+
+    def test_15_regressions(self):
+        head = "\n".join(GRADER_NPM_TEST.split("\n")[:10])
+        self.assertIn("`npm test` failed here", context(self.ran("npm test 2>&1 | head", head)))
+
+    def test_15_pytest_missing(self):
+        self.assertIn("`pytest` failed here", context(
+            self.ran("pytest | tail -20", "bash: line 1: pytest: command not found\n")))
+
+    def test_15_python_module_missing(self):
+        self.assertIn("failed here", context(
+            self.ran("python3 -m pytest | tail -20", "/usr/bin/python3: No module named pytest\n")))
+
+    def test_15_a_collection_error_is_a_known_limit(self):
+        self.assertIsNone(self.ran("pytest | tail -20",
+                                   "E   ModuleNotFoundError: No module named 'app'\n"))
 
 
 if __name__ == "__main__":
