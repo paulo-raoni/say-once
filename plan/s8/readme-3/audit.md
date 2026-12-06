@@ -40,3 +40,61 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Branch `docs/s8-readme-3`. README.md o
 
 - `/say-once:status` permission behaviour in Manual mode or an interactive session.
 - The 40-minute aim and merge with origin/main: see below.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the README
+diff against main (d010a19) and checked each changed sentence against main's code, with scratch
+runs of `expire._evaluate` on a throwaway repository with tags and of `secrets.scrub` and
+`secrets.output_env_values`. The audit was read as a claim only.
+
+1. **Fix: the own-text sentence understates the leak.** README says a short `.env` value "equal to a
+   word of the plugin's own text" is not redacted outside rule fields. `output_env_values` drops any
+   value of 24 characters or fewer that is a substring of the joined own text, not only a whole
+   word: with `remember` loaded, `ule fi` and `ing sav` were dropped, `Qz81vX` was kept. Say "any
+   piece of the plugin's own text, even part of a word or phrase", which also matches the task's
+   wording ("a phrase").
+2. **Fix: the `DB_PASSWORD : value` example is wrong as written.** At top level it is scrubbed
+   (`DB_PASSWORD : Zk81mqTr0ub4x` -> `DB_PASSWORD : [secret]`). Only behind another name is it
+   kept: `cfg: DB_PASSWORD : v`, `cfg: DB_PASSWORD = v` and `cfg: DB_PASSWORD =v` all came out
+   unchanged. The example needs the prefix (`config: DB_PASSWORD : value`).
+3. **Fix: the "still kept" list misses two pinned nested leaks.** `tests/test_s8_fix_secret_nested.py`
+   `FixRoundKnownLimits` pins a quoted nested name (`cfg: "DB_PASSWORD"=v`) and a nested secret inside
+   a JSON-escaped string (`{"a": "{\"DB_PASSWORD\": \"v\"}"}`); both came out unchanged with the full
+   scrub (entropy and prose on). A list that names what is still kept should name these.
+4. **Checked, no change: the per-value cap.** It exists and bites: `x:` + `pin:in:` x 100 +
+   `DB_PASSWORD=<v>` keeps the value with entropy and prose off (10 repeats scrub it). With the full
+   scrub the prose pass still catches it at 100, 1000 and 5000 repeats. "Left to the earlier passes"
+   matches the code comment.
+5. **Checked, no change: `.lowpart99`.** `config: DB_PASSWORD=<24 high-entropy chars>.lowpart99`
+   gives `config: [secret].lowpart99`, as the README says. The same happens with a 13-character
+   front, so the `<24 ...>` is an example, not a threshold; harmless. `\tiger99` is kept as a tail
+   (also at top level), `redis://:<v>@host` and `sig=` are kept: true.
+6. **Minor, optional: git-tag phrasings and stop words are listed in part.** `TEXT_TAG` also takes
+   "X gets tagged" and "tag X is created / is pushed / gets created"; `TAG_STOP_WORDS` also holds
+   "branch", "this", "that". The README's lists are not false, only incomplete. Every listed
+   behaviour was reproduced: the three phrasings, the version-only "released/shipped/ships",
+   v-less/v-prefixed twin, "or" and "and", stop word, `canary`/`beta`/`main` ending a rule,
+   `Django 5.0 is released` ending on tag `5.0`, backticks and quotes not read, `#`/`=`/`é` glued
+   before a name looking up what follows, a rule with no `until` read from its text.
+7. **Minor: a branch limit is glued to the end of the git-tag bullet.** "A branch rule is not ended by
+   a squash or rebase merge alone..." now closes the tag-limits bullet; it reads as a tag limit. Move
+   it to its own line or back next to the branch line.
+8. **Checked, no change:** `--said-by` row and limit (`remember.py` lines 192-223, 277-279: only with
+   `--by person`, stripped, printable, at most 80, else git `user.name`); relative-import nudge
+   (`failures.py` `_UNUSABLE` matches both phrases, nudge once per session in `_nudge`); status
+   limits (`cmd_status`: no root-exists check, `store.list` counts only what it read, "yes" only from
+   `SAY_ONCE_PROJECT`, written rules not counted); `/say-once:status` line (`commands/status.md`
+   pre-approves `say-once status *` as `rules.md` does; the live run is status-cmd landing review
+   finding 7, `-p`, Sonnet, mode not stated, and the README says so); `storewatch.json` nit;
+   "Not built" trimmed truly.
+9. **Scope:** the diff against main touches only README.md and this audit; every README hunk maps to a
+   task item. `./check`: All good. Relative links and in-page anchors: 0 bad.
+10. **For the owner, not blocking:** the branch brings main in by a merge commit (da7024d), as the
+    task ordered ("merge origin/main in (never rebase)"). The standing contract says a one-writer
+    branch is rebased; the audit did not name the conflict. Main is unchanged since, so it costs
+    nothing here.
+
+**Verdict: fix.** Findings 1-3 are untrue or incomplete statements in the secrets limits, the part a
+reader relies on most; each is a one-line README edit. 6 and 7 are optional in the same round.
+Everything else is true against the code.
