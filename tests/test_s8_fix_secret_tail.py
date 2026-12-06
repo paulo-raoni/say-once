@@ -85,6 +85,52 @@ class TailScrubbedWhole(unittest.TestCase):
         self.assertNotEqual(lowdigits() + lowdigits() + lowdigits(), lowdigits() * 3)
 
 
+class LaterSecretStaysScrubbed(unittest.TestCase):
+    """A secret that main finds after a glued tail is still found (fix round, finding 1)."""
+
+    SEPS = [";", "&&", "|", "||", "&", ",", "`"]
+
+    def test_mysql_after_assign_tail(self):
+        for tool in ["mysql", "mysqldump", "mariadb"]:
+            for sep in self.SEPS:
+                pw, first = lowdigits(), lowdigits()
+                out = clean("DB_PASSWORD=%s%s%s -u root -p%s app" % (first, sep, tool, pw))
+                self.assertNotIn(pw, out, (tool, sep, out))
+                self.assertNotIn(first, out, (tool, sep, out))
+
+    def test_mysql_after_flag_tail(self):
+        for tool in ["mysql", "mysqldump", "mariadb"]:
+            for sep in self.SEPS:
+                if sep == ",":  # the flag value itself takes a comma, on main too
+                    continue
+                pw, first = lowdigits(), lowdigits()
+                out = clean("--token %s%s%s -u root -p%s app" % (first, sep, tool, pw))
+                self.assertNotIn(pw, out, (tool, sep, out))
+
+    def test_prose_after_assign_tail(self):
+        for sep in self.SEPS:
+            for words in ["password is", "token was"]:
+                pw, first = lowdigits(), lowdigits()
+                out = clean("DB_PASSWORD=%s%s%s %s" % (first, sep, words, pw))
+                self.assertNotIn(pw, out, (sep, words, out))
+
+
+class PunctuationHeads(unittest.TestCase):
+    """Fix round, finding 2: only a head of structural marks takes no tail."""
+
+    def test_other_heads_take_the_tail(self):
+        for text, secret in [("DB_PASSWORD=#&kd93JslQ", "kd93JslQ"),
+                             ("SECRET_KEY=%;Zx81kQpw", "Zx81kQpw"),
+                             ("export GITHUB_TOKEN=#&Zx81kQpw7", "Zx81kQpw7")]:
+            out = clean(text)
+            self.assertNotIn(secret, out, text)
+
+    def test_structural_heads_keep_the_text(self):
+        for text in ['{"v":1, "sessions":[[<stamp>, <sid hash 12 hex>], ...]}',
+                     "DB_PASSWORD=$<mixed case>"]:
+            self.assertEqual(clean(text), text)
+
+
 class KeepGreen(unittest.TestCase):
     """Quoted and prose forms were already whole on main; they must stay so."""
 
@@ -155,6 +201,17 @@ class AcceptedOverScrubbing(unittest.TestCase):
         self.assertEqual(clean("`KEY_FILE=keys/dev.pem|tee`"), "`KEY_FILE=" + SECRET + "`")
 
 
+class MoreAcceptedOverScrubbing(unittest.TestCase):
+    """Same family, accepted 2026-12-06."""
+
+    def test_more_shapes(self):
+        self.assertEqual(clean("For tests use PASSWORD=test1234;never in prod"),
+                         "For tests use PASSWORD=" + SECRET + " in prod")
+        self.assertEqual(clean("./rotate --key=current,next"), "./rotate --key=" + SECRET)
+        self.assertEqual(clean("password: required|optional per environment"),
+                         "password: " + SECRET + " per environment")
+
+
 class KnownLimits(unittest.TestCase):
     """Leaks the rule accepts, pinned as they stand on 2026-12-06 so a change is noticed."""
 
@@ -163,6 +220,9 @@ class KnownLimits(unittest.TestCase):
 
     def test_punctuation_after_separator(self):
         self.assertEqual(clean("PASSWORD=Tr0ub4|!x9"), "PASSWORD=" + SECRET + "|!x9")
+
+    def test_quoted_head_keeps_its_tail(self):
+        self.assertEqual(clean('DB_PASSWORD="Zk81mq"|Tt7r'), 'DB_PASSWORD="' + SECRET + '"|Tt7r')
 
     def test_quote_is_not_a_separator(self):
         self.assertEqual(clean('PASSWORD=Tr0ub4"dor9x'), "PASSWORD=" + SECRET + '"dor9x')

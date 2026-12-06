@@ -178,23 +178,36 @@ def _tail_end(text, pos):
         pos = m.end()
 
 
-def _sub_tail(pattern, text, fn):
-    """Like pattern.sub(fn, text), but `fn(m)` returns None to keep the match or a pair
-    (replacement, end): the match is replaced and the text up to `end` is consumed with it, so a
-    glued tail is never kept and never left unscanned on the keep path."""
-    out, copied, pos = [], 0, 0
+def _mark_for(text):
+    """A private-use character that `text` does not hold: it marks, between passes, a scrubbed
+    value whose glued tail is eaten last."""
+    code = 0xE000
+    while chr(code) in text:
+        code += 1
+    return chr(code)
+
+
+def _eat_tails(text, mark):
+    """Last step: after every `[secret]` followed by `mark`, eat the glued tail, up to a later
+    `[secret]` (a secret the other passes found stays found). Then drop every mark."""
+    out, pos = [], 0
     while True:
-        m = pattern.search(text, pos)
-        if not m:
+        i = text.find(mark, pos)
+        if i < 0:
             break
-        res = fn(m)
-        if res is None:
-            pos = m.end()
-            continue
-        out.append(text[copied:m.start()])
-        out.append(res[0])
-        copied = pos = res[1]
-    out.append(text[copied:])
+        out.append(text[pos:i])
+        end = i + 1
+        while True:
+            m = _TAIL_UNIT.match(text, end)
+            if not m:
+                break
+            hit = text.find(SECRET, m.start(), m.end())
+            if hit >= 0:
+                end = hit
+                break
+            end = m.end()
+        pos = end
+    out.append(text[pos:])
     return "".join(out)
 
 
@@ -774,6 +787,7 @@ def _weak_value_ok(word, value):
 
 
 def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
+    mark = _mark_for(text)
     text = _scrub_env(text, env_values, hits)
 
     for kind, pattern, repl in _TOKENS:
@@ -786,20 +800,20 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
         end = m.end() if quote else _tail_end(m.string, m.end())
-        if len(bare) < 4 and not any(c.isalnum() for c in bare):
-            end = m.end()  # a head of punctuation ("[[", "$") is no value to take a tail
+        if bare and not bare.strip("$[](){}"):
+            end = m.end()  # a head of structural marks only ("[[", "$") takes no tail
         if (not is_secret_name(name) or len(bare) + end - m.end() < 4 or bare.startswith(SECRET)
                 or _is_var_ref(value)):
-            return None
+            return m.group(0)
         if bare.lower() == "bearer" and _BEARER_TAIL.match(m.string, m.end()):
-            return None  # "Authorization: Bearer <token>": the word stays, the token is judged
+            return m.group(0)  # "Authorization: Bearer <token>": the word stays, the token is judged
         if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
-            return None
+            return m.group(0)
         if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
-            return None
+            return m.group(0)
         hits.add("secret assignment")
-        return m.group(1) + quote + SECRET + quote, end
-    text = _sub_tail(_ASSIGN, text, assign)
+        return m.group(1) + quote + SECRET + (mark if end > m.end() else "") + quote
+    text = _ASSIGN.sub(assign, text)
 
     def prose(m):
         value = m.group("value")
@@ -824,18 +838,19 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             value = m.group("value")
             bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
             if not bare or _FLAG_NOT_VALUE.match(bare):
-                return None
+                return m.group(0)
             # One closing mark of the sentence around a placeholder: "--token TOKEN." or
             # "(--token TOKEN)". Only an all-caps word or a short number is exempt that way, and
             # never "!" or "?": "--password Sunflower!" and "--pass 123!" are values.
             if bare[-1] in ".,;:)" and _FLAG_PLACEHOLDER.match(bare[:-1]):
-                return None
+                return m.group(0)
             hits.add("secret in a flag")
             quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
             end = m.end() if quote else _tail_end(m.string, m.end())
-            return (m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote, end)
-        text = _sub_tail(_FLAG_SECRET, text, flag)
-        text = _sub_tail(_MYSQL_P, text, flag)
+            tail = mark if end > m.end() else ""
+            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + tail + quote
+        text = _FLAG_SECRET.sub(flag, text)
+        text = _MYSQL_P.sub(flag, text)
 
     if use_entropy:
         def ent(m):
@@ -848,7 +863,7 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         text, found = _scrub_password_tokens(text)
         if found:
             hits.add("password-like string")
-    return text
+    return _eat_tails(text, mark)
 
 
 def scrub(text, env_values=(), max_len=None, use_entropy=True, use_prose=True):
