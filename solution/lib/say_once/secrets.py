@@ -145,7 +145,21 @@ _SHORT_VALUE = 4
 # The name is judged by is_secret_name.
 _ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`,}\\]+)")
+    r"(\"[^\"\n]*\"|'[^'\n]*'|\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|\"'<>`,}\\]*|"
+    r"[^\s;&|\"'<>`,}\\]+)")
+
+# A reference to an environment variable, not a value: $NAME or ${NAME} (capitals, digits and
+# underscore; braces both or neither), with one closing mark of the sentence after it. Anything
+# else that starts with "$" is a value: "$Tr0ub4dor", "${X:-default}", "$(cat t)". Known limit: an
+# all-capitals value such as $PA55W0RD is kept.
+_VAR_REF = re.compile(r"^\$(?:[A-Z_][A-Z0-9_]*|\{[A-Z_][A-Z0-9_]*\})[.,;:)]?$")
+
+
+def _is_var_ref(value):
+    """True when `value`, quotes aside, is a reference to an environment variable."""
+    if value[:1] in "\"'" and len(value) >= 2:
+        value = value[1:-1]
+    return bool(_VAR_REF.match(value))
 
 # Prose: "password is X", "the password for staging is X", "api key: X", "pw=X",
 # "password was X", "the token is now X", "password is set to X", 'password is "X"'.
@@ -715,7 +729,8 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     def assign(m):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        if not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET):
+        if (not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET)
+                or _is_var_ref(value)):
             return m.group(0)
         if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
             return m.group(0)
@@ -730,7 +745,7 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         value = m.group("value")
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         after_separator = m.string[m.end("sep"):]
-        if bare.startswith(SECRET) or _LOCATION.match(after_separator):
+        if bare.startswith(SECRET) or _LOCATION.match(after_separator) or _is_var_ref(value):
             return m.group(0)
         if m.group("sep").strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
