@@ -312,6 +312,75 @@ def prefix_matches(prefix, words):
     return bool(want) and words[:len(want)] == want
 
 
+_POSITIVE = frozenset(("use", "run", "with", "via", "always", "prefer"))
+_BEFORE_BAN = frozenset((
+    "never", "not", "no", "don't", "dont", "doesn't", "avoid", "without", "instead", "than",
+    "stop", "except", "nor", "before", "after", "until", "unless", "only", "if", "ask", "confirm",
+    "approval", "requires", "permission"))
+_AFTER_BAN = frozenset((
+    "forbidden", "banned", "prohibited", "disallowed", "deprecated", "wrong", "broken", "fails",
+    "never", "requires", "approval", "only", "before", "after", "until", "unless", "if"))
+_OPENERS = " `'\"("
+_WORD = re.compile(r"[a-z']+")
+_NEAREST = re.compile(r"([A-Za-z]+)$")
+
+
+def _words_of(text):
+    return _WORD.findall(text.lower().replace("\u2019", "'"))
+
+
+def _recommended_at(text, start, end):
+    """Whether the occurrence text[start:end] reads as a recommendation (A4 to A6)."""
+    before = text[:start]
+    nearest = _NEAREST.search(before.rstrip(_OPENERS))
+    if not nearest or nearest.group(1).lower() not in _POSITIVE:
+        return False
+    cut = max([before.rfind(ch) for ch in ";:!?"] + [before.rfind(". ") + 1 or -1])
+    if any(w in _BEFORE_BAN for w in _words_of(before[cut + 1:])):
+        return False
+    after = text[end:]
+    stops = [i for i, ch in enumerate(after) if ch in ",;:!?"]
+    stops.append(after.find(". ") if ". " in after else len(after))
+    return not any(w in _AFTER_BAN for w in _words_of(after[:min(stops)]))
+
+
+def recommends(text, prefix, words):
+    """Whether the rule `text` recommends exactly this command: the segment `words` is the rule's
+    own "use X" for the restricted `prefix` ("use X, not Y" allows X).
+
+    The owner's decision of 2026-12-05: a rule that names a command to use lets that command
+    through on its first use, shown as context; "npm publish requires approval" and every other
+    restricted command still refuse once. True only when all hold. The segment is strictly longer
+    than `prefix`. The text holds it whole, after a space, a backtick, a quote or "(", ending at
+    the text's end, before a backtick or a quote, before one of `,;:!?)`, or before ". ". The
+    nearest word before it is a positive one (use, run, with, via, always, prefer). No word
+    earlier in its sentence negates or conditions it (never, not, only, before, ask ...), and no
+    word after it in its clause bans it (wrong, banned, requires ...). Every such occurrence
+    passes. Words are lower-cased, a curly apostrophe read as a straight one."""
+    try:
+        want = shlex.split(prefix)
+    except ValueError:
+        want = prefix.split()
+    segment = " ".join(words)
+    if not segment or len(words) <= len(want):
+        return False
+    text = " ".join(text.split())
+    found = False
+    start = text.find(segment)
+    while start >= 0:
+        end = start + len(segment)
+        rest = text[end:end + 2]
+        opens = start == 0 or text[start - 1] in _OPENERS
+        closes = (not rest or rest[0] in "`'\",;:!?)"
+                  or (rest[0] == "." and (len(rest) == 1 or rest[1] == " ")))
+        if opens and closes:
+            if not _recommended_at(text, start, end):
+                return False
+            found = True
+        start = text.find(segment, start + 1)
+    return found
+
+
 def keyword_in(keyword, text):
     if not keyword or not isinstance(text, str):
         return False
@@ -433,7 +502,11 @@ def rules_for_call(payload, ctx):
                         hit = (pattern, kind)
             if words:
                 for prefix in rule["scope"].get("commands") or []:
-                    if prefix_matches(prefix, words) and (hit is None or hit[1] == "read"):
+                    if not prefix_matches(prefix, words):
+                        continue
+                    if recommends(rule["text"], prefix, words):
+                        hit = hit or (prefix, "read")
+                    elif hit is None or hit[1] == "read":
                         hit = (prefix, "write")
         if hit is not None:
             out.append((rule, hit[0], hit[1]))
