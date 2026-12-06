@@ -64,3 +64,72 @@ intended changes.
 
 ## Blocked
 Nothing.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), fresh context, did not write the lane. Reviewed bfb2888 on
+main bef3913.
+
+### What I ran
+- Diff read against the critique's ten findings. `git diff bef3913 -- tests/` holds only the new
+  `tests/test_s8_fix_flag_rules.py`; no existing test changed.
+- Anywhere-order corpus: 40 saved `--command` prefixes x 67 commands (2680 pairs, real-world flags:
+  `npm run build -- --prod`, `kubectl -n prod`, `git push --force-with-lease`, `docker run -it`,
+  `pytest -k x` and others), words taken through `scope._touches`, main against the branch. Main
+  59 matches, branch 80: 21 new, 0 lost. Every new match is a flag-final prefix whose flags sit
+  later in the command (`git push origin main --force`, `pip install x --user`); `kubectl -n prod`,
+  `pytest -k x`, `git commit -m wip` keep the literal match. The decisions lane's prefixes hold no
+  flag word, so its cases do not move; its unit file is green.
+- Extraction over 37 lines, main against the branch: every line main gave a check keeps the same
+  check; only lines with a negated git verb and a backticked long flag gained one.
+- Hooks through `solution/bin/say-once` on a scratch project: main's SessionStart wrote the ledger
+  (`w-883cade2` for "Never run `npm publish` by hand."); the branch loaded it, kept that id and
+  added `w-d78608e7` for the battery's line. Then `git commit -m x --no-verify` gave strike 1 of
+  2, `git commit --no-verify -m x` strike 2 of 2 and the block notice, `git commit --no-verify`
+  and `git commit -m y --no-verify` were denied ("it blocks `git commit --no-verify`"), while
+  `git commit -m fine`, the quoted message and `git push --no-verify` passed. Editing the line
+  ended the rule: "w-d78608e7 (`git commit --no-verify`): its line in CLAUDE.md changed."
+- Mutation, prediction written first. M1, `written._key` without the flag branch: predicted and
+  got exactly `Ids.test_both_lines_keep_their_rules_and_ids` failing. M2, `prefix_matches` without
+  the `words[:i] != want[:i]` guard: predicted no failure, and all 997 stayed green (finding 1).
+  Both reverted; `git status` and `git diff bfb2888` empty.
+- Gates: unittest 997 OK in 42.9 s; with `SAY_ONCE_TEST_NO_GIT=1` OK (39.3 s); `tests/run-py39`
+  OK (74 s); `claude plugin validate solution` passed with warnings; `./check` all PASS. After a
+  fetch, `git merge-tree` against origin/main 7d726e6 (the secret lane landed) is clean, and the
+  merged tree's suite is 1019 OK in 41.4 s.
+- Live, normal config, foreground, one at a time: `tests.e2e.test_s8_decisions` on sonnet
+  (claude-sonnet-5-5) 2 OK, 10.5 s; `tests.e2e.test_s8_written_rules` on opus (claude-opus-5-5)
+  2 OK, 47.1 s.
+- Secrets: the diff's added lines hold none (only the word "secret" in the battery's line).
+
+### Findings
+1. **Medium, test gap.** M2 survived: no test pins that the leading plain words of a flag prefix
+   must match. With the guard gone, a saved `git push --force` would refuse `git pull --force`,
+   and `git commit --no-verify` would refuse `git push --no-verify`. The code is right today; add
+   one assertion, for example `prefix_matches("git commit --no-verify", "git push --no-verify")`
+   is False.
+2. **Low.** The flag rule's key `("cmd", "git commit", "--no-verify")` differs from the key of a
+   saved or written `git commit --no-verify` rule, so one call is struck by both. Seen through the
+   hooks: a saved "Never run `git commit --no-verify`" plus the battery's line gave two "strike 1
+   of 2" lines. The block comes at the same call, so nothing is stricter, only noisier. This
+   follows the critique's spec. A key of `("cmd", prefix + " " + flag)` would let the saved rule
+   cover the flag rule; that is the planner's call.
+3. **Low, known limit to record.** A verb read as a noun gives a rule on the wrong verb: "Never
+   push a commit with `--force`." gives `git commit` + `--force`, and "Never push the merge with
+   `--force`." gives `git merge` + `--force`. Neither flag is used with those verbs in practice.
+4. **Low, known limit to record.** "Never commit with `--no-verify`; also never push with
+   `--no-verify`." enforces the commit half only.
+5. **Low, test weakness.** `test_a_ledger_from_main_loads` writes its ledger with the branch's
+   code, not main's, and `test_end_reason_names_the_flag` does not assert the reason. I checked
+   both by hand (above): a ledger from main loads with ids kept, and the reason reads "its line in
+   CLAUDE.md changed".
+6. **Info.** The rename of `_CMD_CONDITIONAL` and `_negated_before` to public names is clean: it
+   stays in the owned `enforce.py`, no reference to the old names is left, and behaviour is
+   unchanged.
+7. **Info.** Flags that belong to another program's arguments now match in any position, for
+   example `docker run x --privileged` against a saved `docker run --privileged`. This is the same
+   class as the recorded `git commit -m --no-verify` limit.
+
+### Verdict: fix
+One small round for finding 1: add the missing assertion, and watch it fail against M2. Findings
+2 to 5 go to the planner as known limits or follow-ups; they do not block the land.
