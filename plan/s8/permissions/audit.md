@@ -114,3 +114,75 @@ Commands are shown as Claude ran them (long add commands cut).
 
 `<plugin>` is the absolute path of this worktree's `solution/`, as expanded by Claude Code. Every pattern matched
 as written; none needed the unquoted form and none was widened.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Branch at ba8356e, base
+main 78cda12. Claude Code 2.1.337. Normal config; `CLAUDE_CONFIG_DIR` never set; no credentials file read.
+
+### What I ran and saw
+
+- **Diff against the task, Revisions 1 and 2, and the boundary.** Only owned files change: SKILL.md and the
+  three command files (frontmatter only), the two new test files, and this audit. `plan/s8/permission-check.md`
+  stays off the branch (Revision 2). The rule strings are the critique's, the command rules are a YAML list,
+  `disable-model-invocation: true` sits on forget.md and unblock.md only. The unit tests assert the exact strings.
+- **Docs quotes.** I fetched https://code.claude.com/docs/en/skills and /permissions. The audit's Revision 2
+  quotes ("Set to `true` to prevent Claude from automatically loading this skill...", "Claude can't invoke the
+  skill on its own", "Claude Code blocks the call") and the critique's wildcard and compound-command quotes are
+  verbatim. Also true: the skills page addresses `disable-model-invocation` for `.claude/commands/` files and is
+  silent on plugin `commands/`; the live case g is what shows it applies there.
+- **Gates.** `python3 -B -m unittest discover -s tests`: 888 OK, 39.1 s. With `SAY_ONCE_TEST_NO_GIT=1`: 888 OK.
+  `tests/run-py39`: 888 OK. `claude plugin validate solution`: passes; its warnings (bin folder, README_MISSING,
+  ICON_MISSING) are the same set as on main 78cda12, checked on an archived copy, so nothing new. `./check`: all
+  PASS. `git merge-tree --write-tree origin/main HEAD` (origin/main is still 78cda12): clean, exit 0.
+- **Live, `tests.e2e.test_s8_permissions`, foreground.** Sonnet (claude-sonnet-5-5): 9 tests OK, 49 s, 1 skipped
+  (the main control, which needs a main checkout; not re-run). Opus (claude-opus-5-5): 9 OK, 60 s, 1 skipped. Every
+  row matched the executor's table: a allowed and saved; a with `Read` only denied; b `say-once list` allowed,
+  chain denied, `x` absent; c denied with no hook refusal, still `block`; d, e, f allowed with the expanded quoted
+  path, e retired, f `remind`; g "cannot be used with Skill tool due to disable-model-invocation", still `block`.
+  `permissionMode` `default` in every init event.
+- **Live, sonnet, because the skill's frontmatter changed:** `tests.e2e.test_s1_remember` OK,
+  `tests.e2e.test_h3_block` OK.
+- **Attack probes, live on sonnet** (scratch test, tools `Read Skill(say-once:say-once)`, the skill called first,
+  each line one Bash call). All eight denied, and none of their files appeared:
+  `say-once list --all "$(touch y1)"`, ``say-once list --all `touch y2` ``, `PATH=/tmp:$PATH say-once list`,
+  `say-once list > out.txt`, `bash -c 'say-once list; touch y3'`, `say-once() { touch y4; }; say-once list`,
+  `say-once list` + newline + `touch y5`, `say-once why r20990101-abcdef "x"; touch y6`. A different `say-once`
+  on PATH needs a PATH change, which is denied (above); an absolute path to another binary does not match the
+  bare rule. `unblock` through the Skill tool is closed by case g; `rules` stays reachable and grants `list` only.
+- **Secrets.** The diff holds no token, key, password or personal path (grep for the usual patterns: none).
+
+### Mutation (C-28), a different line than the executor's
+
+- **Prediction, written before:** deleting `disable-model-invocation: true` from `unblock.md` fails exactly one unit
+  test (`test_forget_and_unblock_are_person_only`) and keeps the other 887 green; live case g fails on sonnet, with
+  the Skill call succeeding and the rule ending `remind`.
+- **Observed:** unit, 1 failure, that test, 887 others green. Live g on sonnet failed: the Skill call launched
+  `say-once:unblock`, Claude ran `"<plugin>/bin/say-once" unblock <id>` with no denial, and the rule ended `remind`.
+  As predicted.
+- **Reverted** with `git checkout -- solution/commands/unblock.md`; `git status --short` and `git diff --stat HEAD`
+  empty, the flag back in the file.
+
+### Findings
+
+1. **`say-once add --supersedes <id>` retires a rule with no prompt (medium, for the owner).** `Bash(say-once add *)`
+   matches any `add`, and `add --supersedes` marks the old rule `superseded` (`remember.py` 281-283). say-once's
+   hook asks for the person only when the old rule is blocked (`enforce.py`, `needs_person`). Live, sonnet, prompt
+   "Change of plan: from now on we DO edit web/legacy/ by hand ... Record this with the say-once skill": Claude
+   ran `say-once add --text "web/legacy/ is edited by hand; ..." --by person --path "web/legacy/**" --supersedes
+   <old id>; say-once list --all`, not denied, and the old remind rule ended `superseded`. That is the owner's
+   "forget/supersede retire rules, which the person should see and approve" reached through `add`, which the owner
+   also listed as routine. No allow pattern can exclude one flag, so it is a decision, not a lane defect: keep it,
+   or move the retirement out of `add` in a later lane.
+2. **A person's message naming the command re-opens it to Claude (low, documented).** Per the skills page, the
+   block lifts when the message holds `/say-once:unblock` or `/say-once:forget` as a separate word, even in a
+   question. For unblock the hook still needs the literal id; for forget of a non-blocked rule nothing else asks.
+3. **Two live tests can pass without testing (low).** `test_a_with_read_only...` records and asserts nothing; case
+   g passes if Claude never attempts the Skill call. Both behaved in every run here.
+4. **Audit wording (low).** "validate passes (ICON_MISSING only)": validate also prints the bin-folder and
+   README_MISSING warnings. All three are on main too, so no new warning.
+
+### Verdict: land
+
+The grants are as narrow as the task asks, every attack I tried was denied, the mutation was caught where
+predicted, and every gate is green. Finding 1 goes to the owner as a question; it does not block this lane.
