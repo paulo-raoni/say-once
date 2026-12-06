@@ -164,7 +164,7 @@ class NoBuildEnv(PerfCase):
 
 
 READ_ONLY = ["ls -la", "git status", "grep -rn x src", "cat a | wc -l", "ls 2>/dev/null",
-             "git log --oneline -5", "find . -name x", "sort a", "sed -n 1,5p a", "echo hi"]
+             "git log --oneline -5", "find . -name x", "echo hi"]
 WRITES = ["npm test", "make", "./run.sh", "git checkout -- CLAUDE.md",
           "sed -i s/a/b/ CLAUDE.md", "rm x", "echo $(touch CLAUDE.md)", "echo x > CLAUDE.md",
           "cp a CLAUDE.md", "ln -s a b", "mv a b", "python3 -c 'print(1)'", "bash -c 'ls'",
@@ -174,7 +174,10 @@ ATTACKS = ["grep x f > out", "ls >> out", "git status; echo k > f", "git status 
            "cat f | tee out", "ls $(touch f)", "cat <<EOF > f\nbody\nEOF", "find . -delete",
            "find . -exec rm {} +", "ls >& f", "sed -n 'w f' x", "git branch -D x",
            "git -c alias.status=!x status", "cat a | xargs rm", "FOO=1 ls", "ls `touch f`",
-           "git status\ntouch f", "rg --pre sh x", "echo x >| f"]
+           "git status\ntouch f", "rg --pre sh x", "echo x >| f",
+           "sort --o=CLAUDE.md x", "sort --outp=CLAUDE.md x", "sort --comp=PROG x",
+           "sed s/a/b/ CLAUDE.md --in-pl", "sed s/a/b/ CLAUDE.md --i", "ls >&1/../CLAUDE.md",
+           "file --comp x", "file -C x"]
 
 
 class BackstopWalk(PerfCase):

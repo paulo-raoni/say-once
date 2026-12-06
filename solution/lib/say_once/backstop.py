@@ -551,18 +551,16 @@ def _touched(payload, ctx):
 
 # A Bash command that can write no file needs no walk after it (an allow-list: anything not
 # named here walks, and so does a command that does not parse plainly).
-_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "which", "file", "stat",
+_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "which", "stat",
                   "echo", "printf"}
-_CHECKED_PROGRAMS = {"git", "find", "sed", "sort"}  # listed, but only with the right arguments
+_CHECKED_PROGRAMS = {"git", "find"}  # listed, but only with the right arguments
 _GIT_READ = {"status", "log", "diff", "show"}
 _GIT_BRANCH_OK = {"-a", "-r", "-v", "-vv", "--list", "-l", "--show-current", "--all",
                   "--remotes", "--verbose"}
 _FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir"}
-_SED_FLAGS = {"-n", "-E", "-r", "--quiet", "--silent", "--regexp-extended"}
-_SED_SCRIPT = re.compile(
-    r"^\s*(?:(?:\d+|\$)(?:,(?:\d+|\$))?|/[^/\\]*/)?\s*(?:[pdq=]|s/[^/\\]*/[^/\\]*/[gpiI0-9]*)\s*$")
 # Redirects that write nothing: to /dev/null, or to another file descriptor.
-_NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])|\d*>&(?:\d+|-)")
+_NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])"
+                            r"|\d*>&(?:\d+|-)(?=$|[\s;&|])")
 # Anything that makes the text more than plain words, pipes and `;`/`&&`: substitutions, a
 # subshell or group, a heredoc, a continued line.
 _NOT_PLAIN = re.compile(r"`|\$\(|[<>]\(|[(){}]|<<|\\\n")
@@ -581,28 +579,8 @@ def _args_read_only(prog, args):
             a.startswith(("--output", "--ext-diff", "--textconv")) for a in rest)
     if prog == "find":
         return not any(a in _FIND_ACTIONS or a.startswith(("-fprint", "-fls")) for a in args)
-    if prog == "sed":
-        script, i = None, 0
-        while i < len(args):
-            a = args[i]
-            if a in _SED_FLAGS:
-                i += 1
-            elif script is None and not a.startswith("-"):
-                script, i = a, i + 1
-            elif script is not None:
-                break  # the files it reads
-            else:
-                return False  # -i, -e, -f, -s ...: not judged
-        return script is not None and bool(_SED_SCRIPT.match(script))
-    if prog == "sort":
-        return not any(a.startswith("--output") or a.startswith("--compress")
-                       or (a.startswith("-") and not a.startswith("--") and "o" in a)
-                       for a in args)
     if prog == "rg":
         return not any(a.startswith(("--pre", "--hostname-bin")) for a in args)
-    if prog == "file":
-        return not any(a == "--compile" or (a.startswith("-") and not a.startswith("--")
-                                            and "C" in a) for a in args)
     return True
 
 

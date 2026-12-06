@@ -201,3 +201,18 @@ revisions, the critique, this audit, and `git diff 78cda12..HEAD`.
 **Fix.** Findings 1-3 are commands that the allow-list calls read-only and that do write an instruction file, which
 revision 1 says to take off the list. Add each as an attack test (watched failing first), then this lane can land.
 Everything else (the walk counts, lazy loading, the shared skip set, gates, e2e) holds up.
+
+## Fix round (Revision 3)
+
+Model: Sonnet 5.5. Reviewer's commands added as attack tests (all eight were wrongly read-only before the fix;
+checked against the previous commit):
+`sort --o=CLAUDE.md x`, `sort --outp=CLAUDE.md x`, `sort --comp=PROG x`, `sed s/a/b/ CLAUDE.md --in-pl`,
+`sed s/a/b/ CLAUDE.md --i`, `ls >&1/../CLAUDE.md`, `file --comp x`, `file -C x`. The test loop stops at its first
+failure; on the old code the first (`sort --o=...`) failed in the real test, the rest were checked in a probe.
+
+- `sort`, `sed` and `file` are off the list: they always walk. (GNU accepts unique prefixes of long options and
+  reads options after file names.) The sed script whitelist is removed.
+- `>&` is a no-write redirect only as `>&N` or `>&-` followed by the end of the word; `>&1/../x` is a write.
+- Known limit (accepted): a git config driver, `core.fsmonitor` or an alias in `.git/config` can make a listed
+  `git` command run a program; that needs an earlier write to `.git/config`, and Stop still catches the result.
+- Gates again: unittest 894 OK; no-git OK; run-py39 OK; plugin validate passed; ./check all PASS.
