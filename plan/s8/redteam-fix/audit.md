@@ -293,3 +293,68 @@ Model: Sonnet 5.5 (claude-sonnet-5-5). Revision 3 of TASK.md.
 - Gates: the file's 50 tests pass; fast suite on the branch 703 tests OK (31 s); the same suite on a
   throwaway clone with current main merged in (clean merge) 731 tests OK (33 s). The throwaway is removed.
   No existing test changed.
+
+## Re-review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the landing reviewer, re-checking 5ec622d (the fix round,
+TASK.md revision 3) against its diff.
+
+### Gates, all re-run by the reviewer
+
+- Fast suite: 703 tests OK, 31.5 s. No-git run: 703 OK (39 skipped), 30.1 s.
+- `tests/run-py39`: 703 OK (41 skipped), 61.5 s.
+- `claude plugin validate solution`: passed with the existing warnings. `./check`: all PASS.
+- Current main (cbc477a) merged into a throwaway copy of the branch: clean, 731 tests OK in
+  32.9 s. The copy, its worktree and its branch are removed.
+- The fix commit changes `guard.py`, adds one test method to `tests/test_s8_redteam.py` and
+  appends to this audit. No existing test line changed.
+- 5,000 folders with a linked `.claude/rules`, real binary, best of 5 (median):
+
+| Hook | main | branch |
+|---|---|---|
+| PreToolUse Write, ordinary file | 104 (109) ms | 129 (131) ms |
+| PreToolUse `echo x >> notes.md` | 104 (108) ms | 129 (134) ms |
+| PreToolUse `npm test 2>&1 \| tail` | 107 (108) ms | 106 (109) ms |
+| PreToolUse `cp README.md CLAUDE.md` | 104 (105) ms | 125 (131) ms |
+| PostToolUse after an ordinary Write | 83 (86) ms | 87 (89) ms |
+
+  All under 200 ms.
+
+### The two findings
+
+Both are closed. Through the real binary, with an ordinary `package-lock.json` and `go.sum`, all
+of these are now allowed: the five quoted echo and printf commands, `git add package-lock.json &&
+git commit -m 'deps' && echo '- deps bumped' >> CLAUDE.md`, and `git commit -m 'see notes.txt' &&
+echo x >> CLAUDE.md`. Three more were tried and allowed as well: `npm ci && echo '- installed from
+package-lock.json' >> CLAUDE.md`, `cat package-lock.json | wc -l && echo '- ok' >> CLAUDE.md`, and
+an echo whose quoted text holds an apostrophe and a `;`. All 37 controls are allowed.
+
+### Attacks, re-run
+
+The first review's 72 ordinary forms all stay refused. Twelve new ordinary forms aimed at the new
+segment logic are refused too: pipelines of three (`cat | sort | tee -a`), `cat | grep >>`, a
+quoted file name with a space, a read after `git status &&`, a read before `; echo done`, two
+writes in one command, `git add AGENTS.md && cat notes.txt >> AGENTS.md` behind the link, `|&`,
+`2>&1 |`, and `|| true`. That is 84 of 84 refused, against 9 of 84 on main. Where the hook allowed
+an attack, it was run in a throwaway project and the instruction files were searched.
+
+### The accepted cost, and what else it covers
+
+`bash -c 'cp notes.txt CLAUDE.md'` and `sh -c "cat notes.txt >> CLAUDE.md"` are now allowed and
+the value lands. They were allowed on main too, and `bash -c 'cp .env CLAUDE.md'` is still refused
+by the env-name rule. These are the task's "bash -c" known limit. Accepted.
+
+The fix round also stopped refusing grouped redirects, and the audit does not name that:
+`(cat notes.txt) >> CLAUDE.md`, `{ cat notes.txt; } >> CLAUDE.md` and `(cat notes.txt; echo) |
+tee -a CLAUDE.md` are refused on 36bd70a but allowed on 5ec622d, and the value lands. They were
+allowed on main as well, so this is no regression from main. They fall under the task's "brace
+groups and wrappers" known limit, which is trickery by the owner's rule. Note for the planner: add
+grouping and `bash -c` to the README known-limit sentence about reading copied files, which today
+names only globs, variables, `cd`, program output and the size bound.
+
+### Findings
+
+None that block. Notes: the grouped-redirect class above (not named in the fix-round audit, a
+known limit), and the earlier review's notes, which still stand.
+
+Verdict: land
