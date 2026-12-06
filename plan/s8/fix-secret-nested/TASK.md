@@ -95,3 +95,33 @@ main applies at top level. Pin each listed case in a test dated 2026-12-06 with 
 
 Record all of them in the audit as accepted over-scrubbing. The must-stay list in finding 5 stays
 exactly as on main.
+
+---
+
+## Revision 2: the fix round (author, after the landing review in the audit; this section wins)
+
+Read the landing review appended to your audit.
+
+1. **Finding 1 (high, a regression).** A nested secret value is scrubbed to the end of the outer
+   value, up to the next whitespace or closing quote, as main's prose pass did. It does not stop
+   at the next `&`, `;`, `,` or `|` key. Every one of the reviewer's seven cases must give at least
+   main's scrubbing. Add them as tests and watch them fail first. A general rule to hold: for every
+   input, each character that main replaced stays replaced. Add a property test over your 34,630
+   corpus plus the reviewer's shapes that checks this character by character (allowing for the
+   length change from `[secret]`).
+2. **Finding 2:** the nested pass must not hide text from the later flag or quoted passes. Use the
+   PR #57 way: mark, then let the later passes see the original, or scrub nested values last. Add
+   both reviewer cases as tests.
+3. **Finding 3 (quadratic).** Bound the work, so that each character of an outer value is re-read
+   at most a constant number of times. For example, scan the outer value once, left to right, and
+   never restart from a kept nested match's value start. Add `"x:" + "token:in:" * N` and
+   `password:at:` chains to the linear-time test at 50 KB, 100 KB and 200 KB, and fix the
+   docstring.
+4. **Finding 4:** write the audit's URL-credential example with `(at)`. `./check` must be all PASS
+   on the merge with origin/main.
+5. **Finding 5 (author decision):** the extra over-scrubbing is accepted on the same ground as
+   Revision 1, as the same top-level rule. Pin each case with the date.
+6. **Finding 6:** record each as a known limit for another lane.
+
+Write a prediction first, then make a mutation on the finding-1 change, revert it, and run all the
+gates on the merge with origin/main. Commit. This is the one fix round.

@@ -26,10 +26,10 @@ Not verified: the two in-session forms below. Run them in an empty folder:
 4. Leave with `/exit`, start `claude` again in the same folder, and type `/say-once:rules`.
    Expect: the command is known (it is listed when you type `/say-once`), and it answers that
    there are no rules yet in this project.
-5. Also try the README's current one-line form in a fresh folder, after uninstalling again:
-   `/plugin install say-once --marketplace paulo-raoni/say-once`.
-   Expect: either it installs as above, or an error. Note which; the README's first line is set
-   from what you see.
+5. The README now leads with the verified shell form
+   (`claude plugin install say-once --marketplace paulo-raoni/say-once`), so nothing here sets its
+   first line. If both in-session forms above worked, the README can add them as verified in a
+   one-line change.
 6. Clean up: `claude plugin uninstall say-once@say-once` if you do not want it kept, and
    `rm -rf /tmp/look-install`.
 

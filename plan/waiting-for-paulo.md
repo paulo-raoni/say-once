@@ -171,3 +171,17 @@ Also open:
   an append to a file with no final newline joins the blocked line and ends its block.
 - **The short-Bearer leak.** A 16-character Bearer token was not scrubbed on main. The author
   treats it as a blocker, and it is fixed in the secret lane as its own commit.
+
+## The nested-secret lane used its one fix round and still says fix (2026-12-06, about 11:40 UTC)
+
+**The lane:** `fix/s8-secret-nested` closes a leak that main has: `config: DB_PASSWORD=...`,
+`env:GITHUB_TOKEN=...` and tokens inside URLs are kept whole today. The re-review after the one fix
+round says fix, with two medium findings:
+- **Quadratic time on weak names.** `"x:" + "pin:in:" * N` takes 6 s at 200 KB, where main takes
+  0.02 s.
+- **A rare entropy slip.** A short leftover is no longer caught, where main's entropy pass caught
+  the whole run. That happened in 75 of 40,000 fuzzed strings, all short or contrived values.
+
+**The question for the owner:** allow a second fix round for this lane (the author recommends it,
+because it closes a whole-secret leak), or drop it and list the leak in the README's known limits.
+The branch stays unmerged until then.
