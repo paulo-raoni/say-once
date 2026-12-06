@@ -231,3 +231,53 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 3, findings 1-5, nothing else
 - Gates: fast suite 790 OK (36 s); no-git run OK (skipped 41); `tests/run-py39` OK (skipped 44);
   `claude plugin validate` passed with warnings; `./check` all PASS. Not re-run: e2e and hook timing (no
   hot-path change beyond a few regex checks). Nothing pushed; no process of mine left.
+
+## Re-review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the landing reviewer, on c8750be (fix round, TASK.md
+revision 3). The fix touches only written.py, enforce.py (`_line_guard`, `_real`,
+`_shell_removals`), the unit tests and this audit; no test line was removed.
+
+### Each finding, checked with my own probes
+1. Closed. The four reminder lines give no rule. So do "Don't fail to run `npm test`" and "Never
+   neglect `npm audit`". Real bans still give their rule: "Never run", "Don't ever run", "Avoid
+   `yarn`", "Use `pnpm`, not `npm`", "Never `git push --force`", "Never call … directly" and
+   "Use `npm ci` instead of `npm install`".
+2. Closed for the five commands named. While a block stands, PreToolUse refuses `mv CLAUDE.md
+   x.md`, `git rm -q CLAUDE.md`, `ln -sf /dev/null CLAUDE.md`, `git checkout -- CLAUDE.md` and
+   `python3 -c "open('CLAUDE.md','w')"`, as well as `rm`, `sed -i`, `mv ./CLAUDE.md /tmp/` and
+   `cd sub/.. && mv`. These stay allowed: `git status`, `cat`, `grep`, `git diff`, `git log -p`,
+   `cp CLAUDE.md backup.md`, `ls`, `python3 -c 'print(1)'`, an Edit or Write that keeps the line,
+   and an Edit of another file.
+3. Closed. A Write that adds `paths:` front matter to the rules file is refused; other front matter
+   that keeps the line is allowed. A Write that keeps the line but grows CLAUDE.md past 256 KiB is
+   refused.
+4. Closed. With `migrations/` present, `add --path migrations/`, `--path migrations` and
+   `--path migrations/**` are all refused as copies of the written rule (`--path migrations`
+   counts as the folder only when it exists, as `scope.normalize_pattern` says). `--path api/` is
+   still saved.
+5. Closed. The test `SessionLine.test_a_rule_expire_ended_is_named_once_by_expire` exists.
+   Prediction: removing the line that skips `expired` fails exactly that test. Result: exactly
+   that test failed (59 run). I reverted it and `git status` and `git diff` are empty.
+
+### Gates
+- Fast suite: 790 tests, OK (skipped 1), 37.3 s.
+- `./check`: all PASS, secret scan PASS.
+- Secret search over the fix diff: nothing.
+- Hook time on a fresh sample with the three team lines: every median 98-130 ms, the largest at
+  SessionStart; all under 200 ms.
+- E2E on sonnet (resolved `claude-sonnet-5-5`): both tests OK in 38 s. Strike, block, deny with
+  the line quoted, unblock, and the end named in S4. No `claude -p` is left and no e2e sample is
+  left; my sample and scratch files are removed.
+
+### Notes (known limits; one fix round stands)
+- Bash forms the line guard still lets through, all checked: `git -C . rm CLAUDE.md`,
+  `bash -c 'mv CLAUDE.md x'`, `sudo mv CLAUDE.md x`, `find . -name CLAUDE.md -delete`,
+  `rsync /dev/null CLAUDE.md`. These belong in the docs lane's Known limits.
+- One false refusal remains, and only while a block stands: `ln -s CLAUDE.md AGENTS.md` (a link
+  that points at the file) is refused.
+- "Avoid running `npm audit fix --force`" now gives no rule ("running" is not one of the direct
+  verbs). This is narrower, not wrong.
+- The `.env` lift path from the landing review stays a note for Known limits.
+
+Verdict: land
