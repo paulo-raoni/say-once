@@ -786,6 +786,115 @@ def _weak_value_ok(word, value):
     return False
 
 
+# A separator, to find an assignment nested in a value that the outer match kept.
+_SEP = re.compile(r"[:=]")
+_NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+_NAME_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
+
+
+def _next_name(text, scan, end):
+    """The next assignment name in text[scan:end]: (start, name, end of the name part), where the
+    name part is _ASSIGN's group 1, or None. It walks back from each `:` or `=`, so a long run of
+    name characters is read once (a search with _ASSIGN's own name pattern is quadratic on
+    "a.a.a.a. ..." with no separator). The same names are found as by that pattern."""
+    pos = scan
+    while True:
+        m = _SEP.search(text, pos, end)
+        if not m:
+            return None
+        pos = m.end()
+        j = m.start()
+        while j > scan and text[j - 1] in " \t":
+            j -= 1
+        quote = ""
+        if j > scan and text[j - 1] in "\"'":
+            quote = text[j - 1]
+            j -= 1
+        stop = j
+        while j > scan and text[j - 1] in _NAME_CHARS:
+            j -= 1
+        k = j
+        if quote:
+            if k - 1 < scan or text[k - 1] != quote:
+                continue
+            k = j if text[j:j + 1] in _NAME_START else stop
+        else:
+            while k < stop and not (text[k] in _NAME_START and (k == 0 or text[k - 1] not in _WORD_CHARS)):
+                k += 1
+        if k >= stop or text[k] not in _NAME_START:
+            continue
+        start = k - len(quote)
+        if start < scan or (start and text[start - 1] in _WORD_CHARS):
+            continue
+        tail = m.end()
+        while tail < end and text[tail] in " \t":
+            tail += 1
+        return start, text[k:stop], tail
+
+
+_NESTED_CAP = 256
+# Work the nested scan may spend on matches it keeps, per outer value: a constant plus a multiple of
+# the value's length. Past it the rest of that value is left to the passes that already ran, as on
+# main, so no input makes the scan quadratic.
+_NESTED_BASE, _NESTED_PER_CHAR = 2000, 8
+
+
+def _sub_assign(text, assign, nested=False):
+    """Like _ASSIGN.sub, with `assign` returning None to keep a match or the replacement. With
+    `nested`, a kept match (its name is not secret) is looked into: its value is scanned once, left
+    to right, for an assignment, which is judged on its own name ("config: DB_PASSWORD=x",
+    "https://h/p?access_token=x"). It reads the whole text, so a glued tail past the outer value is
+    seen. The scan never goes back. A nested name that is not secret costs its own name. A nested
+    match is first read through a window of _NESTED_CAP characters; one that scrubs is read whole
+    once and the scan continues after it (it makes progress). Reading that does not make progress
+    (a kept match, a weak name or a quoted value read whole) is charged to a budget of
+    _NESTED_BASE + _NESTED_PER_CHAR per character of the outer value; when it is spent, the scan of
+    that value stops."""
+    out, cur, pos = [], 0, 0
+    while True:
+        m = _ASSIGN.search(text, pos)
+        if not m:
+            break
+        r = assign(m)
+        if r is not None:
+            out.append(text[cur:m.start()])
+            out.append(r)
+            cur = pos = m.end()
+            continue
+        span_end, scan = m.end(), m.end(1)
+        budget = _NESTED_BASE + _NESTED_PER_CHAR * (span_end - scan)
+        while nested and budget > 0:
+            nm = _next_name(text, scan, span_end)
+            if not nm:
+                break
+            start, name, scan = nm
+            if text.startswith(SECRET, scan) or not is_secret_name(name):
+                continue
+            cap = scan + _NESTED_CAP
+            inner = _ASSIGN.match(text, start, cap)
+            r = assign(inner) if inner else None
+            long_value = (inner is None or inner.end() >= cap) and cap < len(text)
+            if r is None and long_value and (inner is None or _only_weak_name(name)):
+                inner = _ASSIGN.match(text, start)  # a value longer than the window
+                r = assign(inner) if inner else None
+                budget -= max(span_end, inner.end() if inner else 0) - start
+            elif r is not None and long_value:
+                inner = _ASSIGN.match(text, start)
+                r = assign(inner)
+            elif r is None:
+                budget -= (inner.end() if inner else cap) - start
+            if r is None:
+                continue
+            out.append(text[cur:start])
+            out.append(r)
+            cur = scan = inner.end()
+            span_end = max(span_end, cur)
+        pos = span_end
+    out.append(text[cur:])
+    return "".join(out)
+
+
 def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     mark = _mark_for(text)
     text = _scrub_env(text, env_values, hits)
@@ -804,16 +913,16 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             end = m.end()  # a head of structural marks only ("[[", "$") takes no tail
         if (not is_secret_name(name) or len(bare) + end - m.end() < 4 or bare.startswith(SECRET)
                 or _is_var_ref(value)):
-            return m.group(0)
+            return None
         if bare.lower() == "bearer" and _BEARER_TAIL.match(m.string, m.end()):
-            return m.group(0)  # "Authorization: Bearer <token>": the word stays, the token is judged
+            return None  # "Authorization: Bearer <token>": the word stays, the token is judged
         if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
-            return m.group(0)
+            return None
         if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
-            return m.group(0)
+            return None
         hits.add("secret assignment")
         return m.group(1) + quote + SECRET + (mark if end > m.end() else "") + quote
-    text = _ASSIGN.sub(assign, text)
+    text = _sub_assign(text, assign)  # nested assignments wait until the passes below have run
 
     def prose(m):
         value = m.group("value")
@@ -829,7 +938,8 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+        tail = mark if not quote and _tail_end(m.string, m.end()) > m.end() else ""
+        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + tail + quote
     if use_prose:
         text = _PROSE.sub(prose, text)
 
@@ -863,6 +973,10 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         text, found = _scrub_password_tokens(text)
         if found:
             hits.add("password-like string")
+    # A value hidden behind another name, after every pass main has: the prose, flag and entropy
+    # passes see the text as main gives it them, so a keyword value keeps the extent they gave it
+    # and nothing they replaced is split by a nested [secret]. This pass only adds.
+    text = _sub_assign(text, assign, nested=True)
     return _eat_tails(text, mark)
 
 
