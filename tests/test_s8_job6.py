@@ -1,15 +1,20 @@
 """S8 job 6: a break is counted without anyone complaining, and nothing leads to a CLAUDE.md
 outside the project."""
 
+import ast
 import contextlib
+import glob
+import hashlib
 import io
 import json
 import os
+import re
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
-from support import UUID, ProjectCase, clean_env, needs_git
+from support import LIB, REPO, UUID, ProjectCase, clean_env, needs_git
 
 from say_once import enforce, main
 
@@ -272,6 +277,194 @@ class ComplaintLine(HookBase):
         self.assertIn("%s (never run npm publish by hand) is already blocked: no strike is "
                       "needed" % rid, line)
         self.assertIn("nothing for a rule that is already blocked", line)
+
+
+# ---------------------------------------------------------------- G: nothing leads outside the project
+
+_OUTSIDE = re.compile(
+    r"~/\.claude/|\$HOME/\.claude|\bglobal\s+CLAUDE\.md|\buser(?:'s)?\s+CLAUDE\.md|"
+    r"\byour\s+CLAUDE\.md|global.{0,40}CLAUDE\.md|CLAUDE\.md.{0,40}global", re.I | re.S)
+_DENIAL = re.compile(r"\b(?:never|not)\b", re.I)
+
+
+def flagged(text):
+    """The sentences of `text` that lead to a CLAUDE.md outside the project: they name the person's
+    own or a global one, and do not say never or not."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
+        if _OUTSIDE.search(sentence) and not _DENIAL.search(sentence):
+            out.append(sentence)
+    return out
+
+
+def _docstring_nodes(tree):
+    skip = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = getattr(node, "body", [])
+            if body and isinstance(body[0], ast.Expr) and isinstance(
+                    getattr(body[0], "value", None), ast.Constant) \
+                    and isinstance(body[0].value.value, str):
+                skip.add(id(body[0].value))
+    return skip
+
+
+def module_strings(path):
+    """Every string constant of a module that is not a docstring, in source order."""
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    skip = _docstring_nodes(tree)
+    found = [n for n in ast.walk(tree) if isinstance(n, ast.Constant)
+             and isinstance(n.value, str) and id(n) not in skip]
+    found.sort(key=lambda n: (n.lineno, n.col_offset))
+    return [n.value for n in found]
+
+
+def plugin_texts():
+    """(name, text) of everything the plugin can put in front of Claude."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(LIB, "say_once", "*.py"))):
+        strings = module_strings(path)
+        out += [(os.path.basename(path), t) for t in strings]
+        out.append((os.path.basename(path) + " (joined)", " ".join(strings)))
+    solution = os.path.join(REPO, "solution")
+    for path in [os.path.join(solution, "skills", "say-once", "SKILL.md")] \
+            + sorted(glob.glob(os.path.join(solution, "commands", "*.md"))):
+        with open(path, encoding="utf-8") as f:
+            out.append((os.path.relpath(path, solution), f.read()))
+    return out
+
+
+class OutsideMatcher(unittest.TestCase):
+    PLANTED = ("Add this rule to ~/.claude/CLAUDE.md.",
+               "This rule is global, so it belongs in CLAUDE.md.",
+               "Write it in your global CLAUDE.md.",
+               "Put it in $HOME/.claude/CLAUDE.md.",
+               "Edit the user CLAUDE.md.")
+
+    def test_the_matcher_flags_planted_strings(self):
+        for text in self.PLANTED:
+            with self.subTest(text=text):
+                self.assertTrue(flagged(text))
+
+    def test_it_passes_a_denial(self):
+        self.assertEqual(flagged("Never write ~/.claude/CLAUDE.md."), [])
+        self.assertEqual(flagged("This is not the global CLAUDE.md."), [])
+
+    def test_a_sentence_cut_in_two_constants_is_still_found(self):
+        path = os.path.join(tempfile.mkdtemp(prefix="say-once-test-"), "m.py")
+        with open(path, "w") as f:
+            f.write('"""doc: global CLAUDE.md."""\nX = "This rule is global, " + "so it belongs '
+                    'in CLAUDE.md."\n')
+        strings = module_strings(path)
+        self.assertEqual(len(strings), 2)  # the docstring is not read
+        self.assertEqual(flagged(strings[0]), [])
+        self.assertTrue(flagged(" ".join(strings)))
+
+    def test_no_string_of_the_plugin_leads_outside_the_project(self):
+        hits = [(name, s) for name, text in plugin_texts() for s in flagged(text)]
+        self.assertEqual(hits, [])
+
+
+class ProjectsOwnClaudeMd(HookBase):
+    WRITE_LINES = ("create it with Write", "Append this block", "Replace the say-once block")
+
+    def lines_after_add(self):
+        out = self.fast("add", "--text", "Use make test", "--why", "w", "--quote", "q",
+                        "--by", "person").stdout
+        return out.splitlines()
+
+    def assert_project_only(self, lines):
+        said = [l for l in lines if any(w in l for w in self.WRITE_LINES)]
+        self.assertEqual(len(said), 1, lines)
+        self.assertIn("project's own CLAUDE.md", said[0])
+        self.assertIn("project root", said[0])
+
+    def test_no_claude_md_in_the_project(self):
+        lines = self.lines_after_add()
+        self.assert_project_only(lines)
+        self.assertTrue(any("belongs in the project's own CLAUDE.md at the project root" in l
+                            for l in lines), lines)
+
+    def test_a_claude_md_without_the_block(self):
+        self.write("CLAUDE.md", "# P\n")
+        self.assert_project_only(self.lines_after_add())
+
+    def test_a_claude_md_with_an_old_block(self):
+        self.write("CLAUDE.md", "# P\n\n<!-- say-once:start -->\n## Agreed rules\n\n- old\n"
+                   "<!-- say-once:end -->\n")
+        self.lines_after_add()
+        self.assert_project_only(self.fast("block").stdout.splitlines())
+
+    def test_the_skill_and_the_commands_say_it(self):
+        texts = dict(plugin_texts())
+        skill = " ".join(texts[os.path.join("skills", "say-once", "SKILL.md")].split())
+        self.assertIn("Every CLAUDE.md that say-once names is the project's own", skill)
+        self.assertIn("a line in any other CLAUDE.md is never edited", skill)
+        self.assertIn("never write `~/.claude/CLAUDE.md`", skill.replace("Never", "never"))
+        for name in ("forget.md", "unblock.md"):
+            self.assertIn("project's own CLAUDE.md",
+                          " ".join(texts[os.path.join("commands", name)].split()))
+
+    def test_tidy_names_the_projects_claude_md(self):
+        self.write("CLAUDE.md", "# P\n\nUse npm for installs.\n")
+        self.fast("add", "--text", "Use pnpm, never npm, for installs", "--why", "w",
+                  "--quote", "q", "--by", "person")
+        out = self.fast("tidy").stdout
+        self.assertIn("propose removing line 3 of CLAUDE.md; rule", out)
+        self.assertIn("(the project's own CLAUDE.md)", out)
+
+
+class Sandbox(HookBase):
+    """With a CLAUDE.md in the person's config folder and in the folder above the project, no
+    command and no hook touches either, and no printed line names either path."""
+
+    def test_nothing_outside_the_project_is_read_or_written(self):
+        home = tempfile.mkdtemp(prefix="say-once-home-")
+        self.addCleanup(__import__("shutil").rmtree, home, True)
+        mine = os.path.join(home, ".claude", "CLAUDE.md")
+        above = os.path.join(self.tmp, "CLAUDE.md")
+        for path, text in ((mine, "# mine\nI like tabs.\n"), (above, "# above\nUse yarn.\n")):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        def digest():
+            return [hashlib.sha256(open(p, "rb").read()).hexdigest() for p in (mine, above)]
+
+        before = digest()
+        env = {"HOME": home, "CLAUDE_CONFIG_DIR": os.path.join(home, ".claude")}
+        seen = []
+
+        def take(r):
+            seen.append(r.stdout + r.stderr)
+            return r
+
+        add = take(self.cli("add", "--text", "Use make test", "--why", "w", "--quote", "q",
+                            "--by", "person", **env))
+        rid = add.stdout.split()[1]
+        take(self.cli("add", "--text", "never run npm publish by hand", "--why", "w",
+                      "--quote", "q", "--by", "person", "--command", "npm publish", **env))
+        scoped = [f for f in self.rule_files() if rid not in f][0]
+        sid = os.path.basename(scoped)[:-5]
+        take(self.cli("block", **env))
+        take(self.cli("strike", sid, "--command", "npm publish", "--why", "x", **env))
+        take(self.cli("list", **env))
+        take(self.cli("tidy", **env))
+        take(self.hook("SessionStart", {"source": "startup"}, **env))
+        take(self.hook("UserPromptSubmit", {"prompt": COMPLAINT}, **env))
+        take(self.hook("PreToolUse", {"tool_name": "Bash",
+                                      "tool_input": {"command": "npm publish"}}, **env))
+        take(self.hook("PostToolUse", {"tool_name": "Bash",
+                                       "tool_input": {"command": "npm publish"}}, **env))
+        take(self.hook("Stop", {"stop_hook_active": False}, **env))
+        take(self.cli("forget", rid, **env))
+        take(self.cli("forget", sid, **env))
+        self.assertEqual(digest(), before)
+        everything = "\n".join(seen)
+        self.assertGreater(len(everything), 500)
+        for named in (home, above, mine):
+            self.assertNotIn(named, everything)
 
 
 if __name__ == "__main__":
