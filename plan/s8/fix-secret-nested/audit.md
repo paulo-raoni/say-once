@@ -88,3 +88,115 @@ KnownLimits, Linear. Result: exactly those 6 failed. Reverted with `git checkout
 ## Cleanup
 
 Scratch only under the lane's scratch folder; no process left; no `__pycache__` left in the worktree.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read TASK.md with
+Revision 1, the critique, this audit and the diff `f8e4c37..HEAD`. Main moved past f8e4c37 with docs
+only; `git merge-tree origin/main HEAD` merges clean, and every gate below ran on that merged tree.
+Probes compared main's and the branch's `secrets.py` side by side in a scratch folder, now deleted.
+
+### What I ran
+
+- **Diff:** `git diff f8e4c37 -- tests/` shows only `tests/test_s8_fix_secret_nested.py`. The
+  protected suites are unchanged and green.
+- **Attack:** about 75 hand-built nested forms: JSON in JSON, YAML, URL fragments, several nested
+  levels, quoted nested values, nested names behind a non-secret name with tails glued on, and a
+  later `-p`, flag or prose secret after a nested tail. Then two grammar fuzzers (75,000 strings,
+  default scrub, prose off and entropy off) that compared main and the branch on unique value
+  tokens.
+- **`_next_name`:** a differential test against `_ASSIGN`'s name part, searched over
+  `[scan, end)`, on 400,000 random strings: 0 differences. Timing on 50 KB strings: the
+  executor's shapes plus 17 new ones.
+- **Corpus:** 172 hand-written rule texts (URLs, OAuth, signed links, webhooks, configs, .env,
+  docker, k8s, connection strings, CLI), each with an 8- and a 10-character value: 344 texts, and 108
+  outputs differ. Findings 1 and 5 list the differences. The rest are more scrubbing, or a
+  secret-named key back in front of `[secret]` (finding 4 of the critique).
+- **Mark and idempotence fuzz:** 120,000 runs, with `max_len` and with inputs that already hold
+  U+E000. No private-use character reached any output. On the same input, `scrub(scrub(x)) == scrub(x)`
+  fails 1,524 times on the branch and 2,779 times on main, so the branch is no worse.
+- **Fail-first:** the new file run against main fails 7 of 11 tests, as the audit says.
+- **Mutation (the prose backslash tail, which the executor did not mutate).** Prediction, written
+  first: with `tail = ""` in `prose()`, exactly 2 tests fail, `MustChange.test_prose_backslash_tail`
+  and `AcceptedOverScrubbing.test_pinned`, and everything else stays green. Result: those 2 failed
+  and nothing else (1057 tests). Reverted with `git checkout`. `git diff --exit-code` is clean, and
+  `MUTATION` occurs 0 times in the file.
+- **Gates on the merged tree:**
+  - the suite: 1057 tests OK in 41.5 s;
+  - `SAY_ONCE_TEST_NO_GIT=1`: OK in 39.7 s;
+  - `tests/run-py39`: OK in 72.0 s (the slower interpreter);
+  - `claude plugin validate solution`: passed with warnings;
+  - `./check`: 1 FAIL (finding 4).
+- **Secrets:** I searched the added lines for provider keys, private keys, URL credentials, bearer
+  tokens, JWTs and long base64. No real secret. One placeholder trips `./check` (finding 4).
+
+### Findings
+
+1. **High (fix): secrets that main scrubbed reach storage on the branch.** In a kept outer value,
+   the re-scan now scrubs a nested `token=`, `password=` or `api_key=`. Its PR #57 tail stops before a
+   separator that opens a new name. The prose pass then sees `[secret]` and stops. On main, the prose
+   pass caught the same keyword, and its value ran up to the next space, over the following key's
+   value. Each of these is fully scrubbed on main, and the branch keeps the part after the separator
+   (`<w>`):
+   - `curl https://x.io/?token=<v>&sig=<w>`: a signed download link; `sig=<w>` is kept;
+   - `url: https://x.io/?api_key=<v>&hash=<w>`;
+   - `export URL=https://x.io/?token=<v>;q=<w>`;
+   - `cfg: password=<v>;q=<w>`, `  db: password=<v>&q=<w>`, `cfg: api_key=<v>,q:<w>` and
+     `cfg: token=<v>|q=<w>`.
+
+   The audit's comparison ("54 outputs differ, all more scrubbing") did not include this shape. A
+   possible direction, for the author to choose: at a nested position the prose pass would catch,
+   leave the match to the prose pass when it is on, or give the nested scrub the prose value's
+   extent. Each shape above should become a must-change test.
+2. **Low (fix, or the author pins it): a nested scrub can remove the anchor of a later pass.**
+   - `env: AUTH_TOKEN=--token <w>`: main gives `--token [secret]`, the branch gives `[secret] <w>`;
+   - `DB_PASSWORD=apiKey:"<w>"` behind another name: the quoted value is kept.
+
+   Main does the same at top level (`AUTH_TOKEN=--token <w>` leaks on main), and the shapes are
+   contrived. Still, main scrubbed them in nested position.
+3. **Medium (fix): the re-scan is quadratic on a new shape.** The shape is a nested secret name that
+   `assign` keeps, here by the `_LOCATION` rule: `"x:" + "token:in:" * N`.
+
+   | Size | Main | Branch |
+   |---|---|---|
+   | 25 KB | 0.002 s | 0.081 s |
+   | 50 KB | 0.003 s | 0.290 s |
+   | 100 KB | 0.007 s | 1.127 s |
+   | 200 KB | 0.016 s | 4.474 s |
+
+   `"x:" + "password:at:" * N` behaves the same (3.2 s at 200 KB). Each kept nested match runs
+   `_ASSIGN.match`, and its value runs to the end of the outer value: about 0.9 s of 1.1 s at 100 KB
+   is spent in `re.match`. So the `_sub_assign` docstring ("reads each character of a value a
+   bounded number of times") is not true, and the `Linear` test lacks this shape. The critique's
+   target was under 0.05 s per 50 KB string. Every other shape I timed stayed within it: 16 new
+   ones, among them the `[secret]` chains, quoted chains, weak `pin` chains, `Bearer` chains,
+   `$VAR` chains, backslash and tail runs.
+4. **Low (fix, gate): `./check` fails on the merged tree.** "no secrets" flags this audit. Line 33
+   holds a URL-credential placeholder (scheme, user, colon, value, at sign) in the executor's text.
+   Write it with `(at)`, as main did in PR #58.
+5. **Low (author decision): over-scrubbing that Revision 1 does not list.**
+   - `mongodb://h1:27017/db?authSource=admin` gives `authSource=[secret]`;
+   - `?auth=none`;
+   - `?token_type_hint=access_token` (in critique finding 5, but not named in Revision 1);
+   - `config: TOKEN_EXPIRY=3600`;
+   - `valueFrom: secretKeyRef: key=password` gives `secretKeyRef: [secret]`.
+
+   The audit records the first two as "seen beyond the list" without the author's acceptance.
+6. **Info: leaks on both main and the branch** (not regressions, another lane):
+   - `cfg: DB_PASSWORD = <v>`, `DB_PASSWORD =<v>`, `DB_PASSWORD :<v>`: a space before the
+     separator puts it outside the outer value;
+   - `cfg: "DB_PASSWORD"=<v>`;
+   - escaped JSON inside JSON (`{"a": "{\"DB_PASSWORD\": \"<v>\"}"}`);
+   - `config: password=mysql -u r -p<w>`.
+7. **Info: verified.**
+   - `_next_name` matches the regex it replaces.
+   - No mark leaks, and idempotence is no worse than on main.
+   - The executor's timings and the 7-of-11 fail-first reproduce.
+   - The words that come back in the corpus are either secret-named keys (accepted by critique
+     finding 4) or harmless query keys main had swallowed (`format=json`, `channel=C1`).
+   - The comment at line 142 of the tail test is stale, as the audit says.
+
+### Verdict: fix
+
+Findings 1 and 3 block the landing: finding 1 is a secret that main scrubbed and the branch keeps.
+Finding 4 blocks the hand-in gate. Findings 2 and 5 need the author's decision in the fix round.
