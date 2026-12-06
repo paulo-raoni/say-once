@@ -18,6 +18,10 @@ import os
 import sys
 import unittest
 
+# This module imports say_once without `support`, so it sets the flag itself: run alone and without -B
+# it would write solution/lib/say_once/__pycache__.
+sys.dont_write_bytecode = True
+
 LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "solution", "lib", "say_once")
 
 # The cycles that are kept on purpose. Each is a lazy import or an importlib load. Breaking one would

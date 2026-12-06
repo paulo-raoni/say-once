@@ -140,7 +140,8 @@ class E2EScenario(object):
         """Run `claude -p` in the sample with try-plugin's flags; returns a Result."""
         env = {k: v for k, v in os.environ.items()
                if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_PLUGIN_DIRS")}
-        env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
+        env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false",
+                   PYTHONDONTWRITEBYTECODE="1")
         cmd = ["claude", "-p", "--setting-sources", "project,local", "--plugin-dir", SOLUTION,
                "--model", self.alias, "--allowedTools", tools or self.TOOLS,
                "--output-format", self.OUTPUT]
