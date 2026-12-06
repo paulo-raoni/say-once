@@ -77,3 +77,15 @@ Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lan
 ### Verdict: fix
 Finding 1 is a small change inside the lane's own file plus one test; land after it, with the
 review of that fix only.
+
+## Fix round
+
+Executor model: Sonnet 5.5 (claude-sonnet-5-5). Fixes landing-review finding 1.
+- `remember.py`: `--said-by` holding any character where `not c.isprintable()` is refused with a
+  plain error, exit non-zero, nothing saved. The check runs after trimming and before the store
+  opens.
+- New test `test_non_printable_characters_are_refused`: embedded newline, CR, ESC, tab and BEL.
+  Failed on the reviewed code (6 failures counting the subtests), passes after the fix.
+- Gates: unittest 1055 tests OK (about 47 s); `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK
+  (1055 tests, skipped 78); `claude plugin validate solution` passed with warnings (pre-existing);
+  `./check` All good. No existing test changed.

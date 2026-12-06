@@ -215,6 +215,9 @@ def cmd_add(argv, ctx):
         said_by_name = a.said_by_name.strip()
         if not said_by_name:
             return fail("--said-by needs a name")
+        if not said_by_name.isprintable():
+            return fail("--said-by is a name on one line, with no control characters; "
+                        "nothing saved")
         if len(said_by_name) > SAID_BY_MAX:
             return fail("--said-by is a name, at most %d characters; nothing saved" % SAID_BY_MAX)
 
