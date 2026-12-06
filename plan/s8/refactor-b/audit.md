@@ -72,3 +72,62 @@ unittest 955 OK (38 s); SAY_ONCE_TEST_NO_GIT=1 OK; tests/run-py39 OK; `claude pl
 passed (with its usual warnings); `./check` all PASS. Live on sonnet, one at a time, normal config:
 test_s1_remember, test_s4_enforce, test_h3_block, test_s8_written_rules all OK.
 No process left over.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the diff
+`11610ea...HEAD` (the merge of main brought no change outside the lane's files) and the critique.
+
+### What I ran
+- Hook output, main against branch: one script (scratchpad, not in the repo) built a git project with
+  a `.env` value, seeded it once and copied it, then fed the same 40 payloads to main's and the branch's
+  `bin/say-once`: every event (SessionStart startup, resume and compact, UserPromptSubmit with a
+  correction, a keyword and a lift, PreToolUse Bash, Edit, Read and Write, PostToolUse, a failing
+  PostToolUseFailure twice, Stop), with no rules and with rules: a person rule with a git name, a Claude
+  rule, a rule hand-edited to hold the raw `.env` value, a rule past its `--until-date`, a `--fails`
+  rule, a `--forbid` code check, and a written CLAUDE.md rule struck twice then blocked. Then five CLI
+  commands (list, list --all, block, tidy, check). 80 outputs compared: all identical byte for byte
+  (stdout, stderr, exit code), 34 of them non-empty; the `.env` value reached no output on either.
+  `.say-once/` ended identical; data-dir files differ only in inode/mtime stamps and the per-dir random
+  backstop key.
+- `git diff 11610ea -- tests/`: only the new `tests/test_s8_shared_helpers.py`. No existing test changed.
+- Cache attacks, in process: add and update through another Store, rescan, the watcher removing a
+  linked rule file and a linked rules folder, deep mutation of returned rules through `common.store`:
+  all seen or isolated. With the write counter frozen (another process): 0 of 300 adds missed; 50 of 50
+  in-place (non-atomic) edits of a rule file missed within one ctx. Each module imports alone with
+  `sys.path` at solution/lib, `say_once.secrets` first: no cycle.
+- Mutations, prediction written first. A: drop the folder stamp from the cache key. Predicted the
+  stamp test in the new file and `test_hooks...test_block_differs_said_once_per_block` to fail. Only the
+  second failed (finding 1). B: return the cached dicts instead of deep copies. Predicted exactly
+  `test_the_returned_rules_are_copies`; exactly that failed. Both reverted with `git checkout`;
+  `git status` and `git diff HEAD` empty after each.
+- Gates: unit suite 955 OK in 39 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK (70 s);
+  `claude plugin validate solution` passed with warnings; `./check` all PASS;
+  `git merge-tree --write-tree origin/main HEAD` after a fetch: clean (origin/main is 11610ea).
+- Live, foreground, normal config: test_s2_scope (sonnet) OK, test_s5_expire (sonnet) OK, test_h3_block
+  (opus) OK. test_s3_failures (sonnet) failed three times on the branch and once on main 11610ea, the
+  same way (finding 4).
+- Secret search of the diff: nothing (the only hit is the unchanged `SECRET = "[secret]"` marker).
+
+### Findings
+1. Low. `test_a_file_replaced_outside_the_store_is_seen_by_the_folder_stamp` does not test the stamp: it
+   patches `store.writes` to return 0, which by itself changes the cache key, so it stays green with the
+   stamp removed (mutation A). The stamp is still pinned by the unchanged test_hooks test, which fails
+   without it. Fix: patch `writes` to return the count it had before the patch.
+2. Info. The deviation from Revision 1 (one `os.stat` of the rules folder in the cache key) is justified.
+   The unchanged test_hooks test reuses one ctx while a rule is added from another process, and fails
+   without the stamp (confirmed by mutation A). The alternatives were to change that test (forbidden) or
+   main.py (not owned). The cost is one stat per `common.rules` call, no file reads, and the read counts
+   stay as the audit states. Reported as the contract asks. The author may still overrule.
+3. Low. The stamp does not see a rule file rewritten in place (not by rename) within one ctx: 50 of 50
+   missed. Inside one real dispatch this is the same race the audit already accepts for a parallel
+   `say-once add`; across dispatches a new ctx reads fresh. The audit should name it with the accepted
+   difference.
+4. Info, not this lane. test_s3_failures on sonnet fails on main 11610ea exactly as on the branch: the
+   refusal of `npm test` carries the lesson and its id on both, then the model, told to run `npm test`
+   "exactly as written", does not go on to `make test`. A model-behaviour flake in the e2e, for the owner.
+
+### Verdict
+Land. No output a person or Claude sees changed, no existing test changed, and every gate is green
+except the pre-existing e2e failure in finding 4. Findings 1 and 3 can follow in a small commit; neither
+blocks.
