@@ -308,7 +308,21 @@ def prefix_matches(prefix, words):
         want = shlex.split(prefix)
     except ValueError:
         want = prefix.split()
-    return bool(want) and words[:len(want)] == want
+    if not want:
+        return False
+    if words[:len(want)] == want:
+        return True
+    # A flag in the prefix matches anywhere later in the command: `git commit --no-verify` also
+    # stops `git commit -m x --no-verify`. Only a prefix of leading plain words and then flags
+    # only; a flag with its value (`-n prod`) keeps the literal match.
+    i = 0
+    while i < len(want) and not want[i].startswith("-"):
+        i += 1
+    if i == 0 or i == len(want) or not all(w.startswith("-") for w in want[i:]) \
+            or words[:i] != want[:i]:
+        return False
+    rest = words[i:]
+    return all(w in rest for w in want[i:])
 
 
 _POSITIVE = frozenset(("use", "run", "with", "via", "always", "prefer"))

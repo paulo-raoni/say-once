@@ -84,6 +84,8 @@ def _has_state(ctx):
 
 def _check_text(rule):
     check = rule["check"] or {}
+    if check.get("prefix") and check.get("flag"):
+        return "%s %s" % (check["prefix"], check["flag"])
     return check.get("prefix") or check.get("glob") or ""
 
 
@@ -296,7 +298,7 @@ def derive_check(rule):
 NEGATIONS = frozenset(("never", "don't", "dont", "not", "no", "avoid", "stop", "cannot", "can't",
                         "shouldn't", "mustn't"))
 _INSTEAD_OF = _Lazy(r"\binstead\s+of$", re.I)
-_CMD_CONDITIONAL = _Lazy(
+CMD_CONDITIONAL = _Lazy(
     r"\b(?:without|unless|except|before|after|until|if|ask|asking|confirm|approval|approve|"
     r"permission|requires?)\b", re.I)
 CLAUSE_END = _Lazy(r"[,;:!?]|\.(?:\s|$)")
@@ -322,7 +324,7 @@ def plain_words(text):
     return re.sub(r"[`\"]|(?<!\w)'|'(?!\w)", " ", text.replace("\u2019", "'"))
 
 
-def _negated_before(clause_before):
+def negated_before(clause_before):
     words = clause_before.lower().split()[-4:]
     if any(w.strip(".()") in NEGATIONS for w in words):
         return True
@@ -332,7 +334,7 @@ def _negated_before(clause_before):
 def forbids_command(text, prefix):
     """True when every whole-word mention of `prefix` in `text` is negated, there is one, and the
     text holds no condition. `pnpm` holds no mention of `npm`."""
-    if not prefix.split() or _CMD_CONDITIONAL.search(text):
+    if not prefix.split() or CMD_CONDITIONAL.search(text):
         return False
     pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
     found = False
@@ -342,7 +344,7 @@ def forbids_command(text, prefix):
             start = c.end()
         end = CLAUSE_END.search(text, m.end())
         after = text[m.end():end.start() if end else len(text)]
-        if not (_negated_before(text[start:m.start()]) or BANNED_AFTER.search(after)):
+        if not (negated_before(text[start:m.start()]) or BANNED_AFTER.search(after)):
             return False
         found = True
     return found
@@ -536,7 +538,7 @@ def breaks(rule, tool, tool_input, root, cwd, response=None, post=False):
         return None
     if check.get("forbid"):
         return _code_breaks(check, tool, tool_input, root, cwd, response, post)
-    glob, prefix = check.get("glob"), check.get("prefix")
+    glob, prefix, flag = check.get("glob"), check.get("prefix"), check.get("flag")
     derived = check.get("tool") == "Edit"
     if tool in WRITE_TOOLS:
         if not glob:
@@ -552,7 +554,7 @@ def breaks(rule, tool, tool_input, root, cwd, response=None, post=False):
         if words and _cli_name(words[0]):
             # The CLI's own words are exempt; where it writes its output is not.
             words = []
-        if prefix and scope.prefix_matches(prefix, words):
+        if prefix and scope.prefix_matches(prefix, words) and (not flag or flag in words):
             return "sure"
         if glob and any(_in_glob(glob, p, root, seg_cwd, derived)
                         for p in _written_paths(words, targets)):
