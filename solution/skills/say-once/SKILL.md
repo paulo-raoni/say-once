@@ -56,6 +56,8 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   project's own CLAUDE.md that the new rule contradicts is replaced in the same turn, not kept beside it;
   a line in any other CLAUDE.md is never edited: tell the person which file and line. Then apply
   the printed block, so CLAUDE.md holds one line, not two.
+- When `supersede` or `add --supersedes` retires a rule, tell the person in the same reply which rule it
+  replaced: its text and its id.
 - If it prints a **block** for CLAUDE.md, apply it with Edit to the project's CLAUDE.md (or Write when it does not
   exist), replacing everything from `<!-- say-once:start -->` to `<!-- say-once:end -->`.
   The person sees and accepts that change. say-once never writes CLAUDE.md itself.
