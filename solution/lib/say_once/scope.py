@@ -13,7 +13,7 @@ import os
 import re
 import shlex
 
-from say_once import secrets, state, usage
+from say_once import common, secrets, state, usage
 from say_once import store as store_mod
 
 READ_TOOLS = ("Read", "Glob", "Grep")
@@ -401,7 +401,7 @@ def _applies(rule, ctx):
 
 
 def _rules(ctx):
-    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
+    rules = common.rules(ctx, "active")
     return [r for r in rules if not store_mod.is_global(r) and _applies(r, ctx)]
 
 
@@ -513,12 +513,6 @@ def rules_for_call(payload, ctx):
     return out
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return "the person" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
-    return "Claude" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
-
-
 def _plain(text):
     return text
 
@@ -529,7 +523,7 @@ def _body(rule, scrub=_plain):
     the fields first passes the line on without the prose pass."""
     return "%s (why: %s; %s, %s; id %s)" % (
         scrub(" ".join(rule["text"].split())), scrub(" ".join(rule["why"].split())),
-        scrub(_who(rule)), rule["said_at"][:10], rule["id"])
+        scrub(common.who_labeled(rule)), rule["said_at"][:10], rule["id"])
 
 
 def refusal_line(rule, scope, scrub=_plain):
@@ -568,24 +562,6 @@ def field_scrubber(ctx):
     return scrub
 
 
-def _scrubbed(ctx, text):
-    """A line whose fields were scrubbed one by one: the rest of the checks, without the prose
-    pass that would read "(why: ..." as part of the rule's text."""
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root), use_prose=False)
-    return clean
-
-
-def _answer(ctx, contexts, denies):
-    out = {}
-    if contexts:
-        out["context"] = _scrubbed(ctx, "\n".join(contexts))
-    if denies:
-        out["deny"] = _scrubbed(ctx, "\n".join(denies))
-    if out:
-        out["fields_scrubbed"] = True
-    return out or None
-
-
 # ---------------------------------------------------------------- hooks
 
 def on_PreToolUse(payload, ctx):
@@ -607,7 +583,7 @@ def on_PreToolUse(payload, ctx):
         if denies and contexts:
             # A denied call may not carry its context to Claude: put every rule in the reason.
             denies, contexts = denies + contexts, []
-        return _answer(ctx, contexts, denies)
+        return common.answer(ctx, contexts, denies, fields_scrubbed=True)
     except Exception:
         return None
 
@@ -626,6 +602,6 @@ def on_UserPromptSubmit(payload, ctx):
                         _mark_shown(ctx, rule["id"])
                         contexts.append(context_line(rule, kw, scrub))
                     break
-        return _answer(ctx, contexts, [])
+        return common.answer(ctx, contexts, [], fields_scrubbed=True)
     except Exception:
         return None

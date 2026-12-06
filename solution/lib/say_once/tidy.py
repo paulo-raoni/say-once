@@ -12,7 +12,7 @@ ids go into the session state. Hooks fail open: any error means no output.
 import os
 import re
 
-from say_once import remember, secrets, state, usage
+from say_once import common, remember, secrets, state, usage
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -348,7 +348,7 @@ def cmd_tidy(argv, ctx):
     p = Parser(prog="say-once tidy", allow_abbrev=False,
                description="Duplicates, contradictions and repeated CLAUDE.md lines to merge.")
     p.parse_args(argv)
-    store = store_mod.Store(ctx.root, now=ctx.now)
+    store = common.store(ctx)
     for line in report(ctx.root, store.list()):
         remember.say(ctx, line)
     return 0
@@ -364,7 +364,7 @@ def cmd_supersede(argv, ctx):
         return remember.fail("supersede takes rule ids, r<YYYYMMDD>-<6 hex>")
     if a.old == a.by:
         return remember.fail("a rule cannot supersede itself")
-    store = store_mod.Store(ctx.root, now=ctx.now)
+    store = common.store(ctx)
     old, new = store.get(a.old), store.get(a.by)
     if old is None or new is None:
         return remember.fail("no rule with that id in this project")
@@ -411,7 +411,7 @@ def on_PostToolUse(payload, ctx):
         rule_id = _saved_id(payload.get("tool_response"))
         if rule_id is None:
             return None
-        lines, contra = new_rule_hits(ctx.root, store_mod.Store(ctx.root, now=ctx.now), rule_id)
+        lines, contra = new_rule_hits(ctx.root, common.store(ctx), rule_id)
         if contra:
             state.set(ctx, PENDING, rule_id)
         if not lines:
@@ -427,7 +427,7 @@ def on_SessionStart(payload, ctx):
         if not getattr(ctx, "data_dir", None):
             return None
         usage.record_session(ctx)
-        store = store_mod.Store(ctx.root, now=ctx.now)
+        store = common.store(ctx)
         items = usage.due_nudge(ctx, lambda: store.list("active"))
         if not items:
             return None
@@ -455,7 +455,7 @@ def on_Stop(payload, ctx):
         state.reset(ctx, PENDING)
         if payload.get("stop_hook_active") or not store_mod.ID_RE.match(str(rule_id)):
             return None
-        lines, contra = new_rule_hits(ctx.root, store_mod.Store(ctx.root, now=ctx.now), rule_id)
+        lines, contra = new_rule_hits(ctx.root, common.store(ctx), rule_id)
         if not contra:
             return None
         return {"block": "The rule just saved may replace an older one, so the instructions "
