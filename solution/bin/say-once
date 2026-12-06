@@ -37,6 +37,10 @@ if [ -z "$py" ] || [ -z "$root" ] || [ ! -f "$root/lib/say_once_run.py" ]; then
   if [ "${1-}" = hook ] && [ "${2-}" = SessionStart ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"say-once is off: Python 3.9+ not found"}}'
   fi
+  # Only when Python is what is missing, and only for `status`: stdout, exit 0, never a failure.
+  if [ -z "$py" ] && [ "${1-}" = status ]; then
+    printf '%s\n' 'say-once is off: Python 3.9+ not found. See Troubleshooting in the README.'
+  fi
   exit 0
 fi
 
