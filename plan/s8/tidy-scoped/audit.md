@@ -196,3 +196,61 @@ Live (normal config), all 4 OK, all scoped, hook proof True every run:
 - opus, commands [npm,pnpm] keyword install, "Use pnpm for installs, not npm.": tidy True, kept.
 No run failed, so finding 2 (the model not superseding the npm rule) did not show this round; it
 stays recorded, not chased.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer, on the diff 37d15e2..8899229
+against Revision 4.
+
+### What I ran
+- CLI probes (`say-once add`, then `say-once tidy`, in a scratch project) for findings 1 and 3, the
+  owner's cases, other negations ("never", "don't", "no", "avoid", "rather than", "in place of", a
+  word between "not" and the tool), and agreeing lines.
+- The unscoped pairs (eleven, the earlier ten plus one) through main's `solution/` (origin/main)
+  and through the branch: output identical (`diff` empty).
+- Mutation, prediction written first: in `_members`, drop the "instead of" rejection, keeping only
+  the "not" window. Predicted exactly two failures, `test_instead_of_is_a_contradiction_not_a_repeat`
+  and `test_the_tool_an_instead_of_rule_chooses_is_not_flagged`, and everything else green. Result:
+  exactly those two failed (932 run). Reverted with `git checkout`; `cmp` against the saved copy
+  identical, and `git diff HEAD --quiet` clean.
+- Gates: unit 932 OK in 38.3 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `claude plugin validate solution` passed with warnings; `./check` all PASS;
+  `git merge-tree --write-tree origin/main HEAD` clean after `git fetch`. Secrets search of the
+  added lines: nothing.
+- Live, normal config, `test_s6_tidy` on sonnet: OK. Scoped (commands [npm, pnpm]), "Use pnpm, not
+  npm, for installs and package commands"; hook proof and tidy proof both True; the npm rule was
+  superseded; the line was kept and its removal proposed.
+
+### Findings
+1. **Closed: earlier finding 1.** "Run pnpm -r build in CI.", "Never use npm for installs." against
+   "Use pnpm, not npm" and "Use pnpm for installs." against "Use pnpm instead of npm" (all scoped to
+   pnpm) now report nothing. "Don't use npm for installs." and "No npm in this repo." also report
+   nothing.
+2. **Closed: earlier finding 3.** "Make sure to npm run lint before pushing." `--command "npm run"`
+   no longer flags "Run npm run build in CI.".
+3. **Closed: earlier finding 4.** The log label now reads "say-once hook answers, all events", and
+   `hook_hints` says so.
+4. **Owner's cases pass.** Flagged: "pnpm instead of npm" (with and without "for installs"),
+   "Use pnpm, not npm" scoped to npm or to pnpm, the three wordings the models used live, "Never use
+   npm; use pnpm.", "Don't use npm, use pnpm." and "Use pnpm, not the old npm client.". Not
+   flagged: "Use pnpm for the docs site.", "Use npm ci in CI." and the unrelated linter line.
+5. **Low, residual false positives, not in the owner's examples.** Against "Use pnpm, not npm"
+   scoped to pnpm, the shared-command check still flags the agreeing lines "Avoid npm for
+   installs." and "Use pnpm rather than npm for installs.", because only "not" and "instead of"
+   count as rejecting. "Use pnpm instead of npm for installs." and "pnpm only; never the npm client"
+   are flagged by the Revision 1 `contradicts()` path. Main flags those two the same way for an
+   unscoped rule, so that is consistent with today's tidy.
+6. **Low, residual false negatives, not in the owner's examples.** These rules flag nothing against
+   "Use npm for installs.": "Avoid npm, use pnpm.", "Use pnpm rather than npm.", "Use pnpm in place
+   of npm.", "Use pnpm and do not ever run the npm client." (the "not" is more than three words
+   before the tool), and "No npm: use pnpm." (the three-word window also marks the chosen pnpm as
+   rejected). Against "Use pnpm, not npm", the line "Do not forget npm ci for installs." is not
+   flagged, because its "not" is read as rejecting npm.
+7. **Info.** Earlier finding 2 (the model sometimes not superseding the npm rule) did not show in
+   this run. It stays recorded.
+
+### Verdict
+**Land.** Findings 1, 3 and 4 are closed, every owner case passes, unscoped output is identical to
+main, the new mutation was caught as predicted, and every gate is green. Findings 5 and 6 are
+wordings outside the owner's examples. Each one only adds a "may contradict" report or misses one;
+tidy never edits a file.
