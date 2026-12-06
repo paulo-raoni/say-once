@@ -189,6 +189,14 @@ def dispatch(event, raw):
         return ""
     secrets.clear_env_cache()
     ctx = build_ctx(True, payload)
+    secrets.set_project_root(ctx.root)
+    try:
+        return _dispatch(event, payload, ctx)
+    finally:
+        secrets.set_project_root(None)
+
+
+def _dispatch(event, payload, ctx):
     if event == "SessionStart":
         try:
             _append_env_file(ctx)
@@ -241,6 +249,7 @@ def run_cli(argv):
         if sub in commands:
             secrets.clear_env_cache()
             ctx = build_ctx(False)
+            secrets.set_project_root(ctx.root)
             try:
                 return commands[sub](argv[1:], ctx) or 0
             except SystemExit:
@@ -248,6 +257,8 @@ def run_cli(argv):
             except Exception as e:
                 err(name, e)
                 return 1
+            finally:
+                secrets.set_project_root(None)
     sys.stderr.write("say-once: unknown command (see say-once --help)\n")
     return 2
 

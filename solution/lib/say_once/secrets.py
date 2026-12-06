@@ -11,7 +11,10 @@ import math
 import os
 import re
 import sys
+import time
 from urllib.parse import quote, quote_plus
+
+from say_once import gitrun
 
 SECRET = "[secret]"
 
@@ -250,6 +253,112 @@ def _looks_entropic(s):
             and not _is_wordy(s) and entropy(s) >= 3.5)
 
 
+# ---------------------------------------------------------------- commit hashes
+#
+# The owner's decision of 2026-12-05: a long hex string is still redacted, except a hash that git
+# confirms is a commit of this project's repository. Only the entropy pass asks (see _scrub_once):
+# the .env values, token shapes, assignments, prose, flags and the password-token pass run first
+# and are not changed, so a hash inside "the token is <hash>" or "--token <hash>" is gone before
+# it is ever looked at.
+
+_HEX_RUN = re.compile(r"[0-9a-f]{7,64}\Z")
+_HEX_FULL = re.compile(r"[0-9a-f]{40}\Z")
+_GIT_CALLS_MAX = 8        # git calls one hook or command may make
+_GIT_SECONDS_MAX = 1.5    # and the time all of them together may take
+_GIT_TIMEOUT = 1.0        # for one call
+_ENV_SUBSTRING_MIN = 7    # a shorter .env value is not matched inside a hash
+_PARTIAL_KEYS = r"^(extensions\.partialclone|remote\..*\.promisor)$"
+_now = time.monotonic
+_GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {}}
+
+
+def set_project_root(root):
+    """Set the project folder where a commit hash is checked, and reset the per-hook cache, the
+    git call count and the time spent. None means unknown: then every candidate is redacted.
+
+    Where the root comes from: main.dispatch (hooks) and main.run_cli (commands) call this with
+    the process's project root, found by main.project_root() (CLAUDE_PROJECT_DIR, else
+    SAY_ONCE_PROJECT, else the working folder, walking up to the first folder that holds
+    .say-once/ or .git), right after they build their context, and call it with None when the
+    work ends. Every secrets.scrub call in a hook or a command runs between the two. Any call
+    outside them (a unit test, any other caller of the library) has no root set: every
+    candidate is redacted, exactly as before this check existed."""
+    _GIT.update(root=root, calls=0, spent=0.0, stopped=False, partial=None, cache={})
+
+
+def _git(args):
+    """One confined git call in the project root, counted and timed; None once the cap, the time
+    budget or a missing answer (git missing, a timeout) has stopped them."""
+    if _GIT["stopped"] or _GIT["calls"] >= _GIT_CALLS_MAX or _GIT["spent"] >= _GIT_SECONDS_MAX:
+        return None
+    _GIT["calls"] += 1
+    started = _now()
+    result = gitrun.run(_GIT["root"], args, _GIT_TIMEOUT, confined=True)
+    _GIT["spent"] += max(0.0, _now() - started)
+    if result is None:
+        _GIT["stopped"] = True
+    return result
+
+
+def _env_collides(candidate, root):
+    for value in load_env_values(root):
+        if candidate == value:
+            return True
+        if len(value) >= _ENV_SUBSTRING_MIN and (value in candidate or candidate in value):
+            return True
+    return False
+
+
+def _commit_check(candidate):
+    """Whether `candidate` (pure lowercase hex, checked again here) names a commit of the project.
+    Only this string is ever passed to git, and it cannot start with "-". A full 40-hex hash is
+    never resolved as a ref name by git, so `cat-file -e <hash>^{commit}` is exact. Any other
+    length could be read as a branch or tag name, so it is looked up as an object prefix
+    (`rev-parse --disambiguate`) that must list exactly one object, which must be a commit."""
+    if not _HEX_RUN.match(candidate):
+        return False
+    if _GIT["partial"] is None:
+        # A partial clone fetches missing objects from its remote (git before 2.45 ignores
+        # GIT_NO_LAZY_FETCH): never ask one.
+        # Current git marks one with remote.<name>.promisor too. Any answer but "no such key"
+        # (exit 1) counts as partial.
+        probe = _git(["config", "--get-regexp", _PARTIAL_KEYS])
+        _GIT["partial"] = probe is None or probe[0] != 1
+        if _GIT["partial"]:
+            _GIT["stopped"] = True
+    if _GIT["partial"]:
+        return False
+    if _HEX_FULL.match(candidate):
+        result = _git(["cat-file", "-e", candidate + "^{commit}"])
+        return result is not None and result[0] == 0
+    listed = _git(["rev-parse", "--disambiguate=" + candidate])
+    if listed is None or listed[0] != 0:
+        return False
+    names = listed[1].split()
+    if len(names) != 1 or not re.match(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z", names[0]):
+        return False
+    kind = _git(["cat-file", "-t", names[0]])
+    return kind is not None and kind[0] == 0 and kind[1].strip() == "commit"
+
+
+def _is_commit(candidate):
+    """True only for a full-match lowercase hex string that git confirms is a commit here."""
+    root = _GIT["root"]
+    if not root or not _HEX_RUN.match(candidate):
+        return False
+    cache = _GIT["cache"]
+    if candidate not in cache:
+        try:
+            cache[candidate] = (not _env_collides(candidate, root)) and _commit_check(candidate)
+        except Exception:  # never let a check break the scrubber: redact
+            cache[candidate] = False
+    return cache[candidate]
+
+
+def _redacted(seg):
+    return _looks_entropic(seg) and not _is_commit(seg)
+
+
 def _entropic_run(run, before):
     """Return the run with high-entropy parts replaced, and whether any were."""
     if "/" in run:
@@ -257,9 +366,9 @@ def _entropic_run(run, before):
         path_shape = (run.startswith("/") or before in (".", "~")
                       or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg))
         if path_shape:
-            out = [SECRET if _looks_entropic(seg) else seg for seg in segments]
+            out = [SECRET if _redacted(seg) else seg for seg in segments]
             return "/".join(out), out != segments
-    if _looks_entropic(run):
+    if _redacted(run):
         return SECRET, True
     return run, False
 
