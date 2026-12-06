@@ -38,3 +38,24 @@ Read each PR's diff and audit before writing anything about it:
 - Relative links resolve.
 - Conventional Commit, no attribution, a clean tree, and no push.
 - Aim for 40 minutes: the freeze is 22:00 UTC.
+
+---
+
+## Revision 1: the fix round (author, after the landing review in the audit; this section wins)
+
+README wording only. Use the truth the reviewer gives for each finding:
+1. The own-text sentence: a `.env` value of 24 characters or fewer that appears anywhere in the
+   plugin's text is left unredacted, even when it is only part of a word or phrase.
+2. Write the kept `NAME : value` case behind another name (`config: DB_PASSWORD : value`).
+3. Add the two pinned leaks to the "still kept" list:
+   - a quoted name behind another name (`config: "DB_PASSWORD"=value`);
+   - a nested secret inside a JSON-escaped string.
+4. Complete the two git-tag lists from finding 6: "gets tagged", "tag X is created/is pushed", and
+   the stop words "branch", "this" and "that".
+5. Move the squash/rebase branch sentence back to the branch limit (finding 7).
+
+On finding 10: the owner's rule for this project is that branches are never rebased. The merge
+stands, and nothing changes for it.
+
+Check each changed sentence against the code yourself, run `./check`, append "## Fix round" to the
+audit, and commit. Do not push. This is the one fix round. Aim for 15 minutes.

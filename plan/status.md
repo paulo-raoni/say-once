@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 16:35 UTC (17:35 CET)
+# Status: Sunday 6 December, about 17:55 UTC (18:55 CET)
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -21,10 +21,20 @@ The feature freeze is Sunday 22:00 UTC (23:00 CET).
 | #54, #57 | Secret scrubbing: `$NAME` references kept, short Bearer tokens scrubbed, glued separator tails scrubbed. |
 | #55 | Written rules with a banned flag after a git verb (`git push --force`). |
 | #59, #60 | The hand-in README, the MIT license and the dated ADR update notes. Every sentence checked against the code by a fresh reviewer. |
+| #64 | "Marta" credit: `add --said-by "<name>"` for a rule the person attributes to someone else. |
+| #65 | Secrets: the nested pass runs last, after all of main's checks, with a linear cap; a fixed-seed test keeps "nothing main redacts is kept". |
+| #67 | ImportError learning: a relative-import failure gives a one-time nudge. 8b (a recommended command on first use) was cut after its fix round; its branch is kept. |
+| #68 | Git-tag end: "until v2.0 is tagged" ends when that tag exists. |
+| #69, #70 | `say-once status` and `/say-once:status`. |
+| #72 | README brought up to #64-#70. |
+| #73 | Renamed-file rules: a rule anchors up to 3 files its text names; a rename on the default branch marks it stale with a likely new place. |
+| #74 | Splitter comments: the "N of 5" numbering removed (4d as cut). |
+| #75 | Fix found in review of #73: a rename never lifts a block or a stored check. |
+| #76 | README: auto anchors, the rename protection and its one accepted limit. |
 
-Plan PRs #31-34, #37 and #39 carry the plan records.
+Plan PRs #31-34, #37, #39, #61-63 and #71 carry the plan records.
 
-**State of main (fcc7719):** about 902 fast tests pass, in about 39 s, within the 60 s budget.
+**State of main (8e7b457):** 1131 fast tests pass, in about 49 s, within the 60 s budget.
 `./check` is all PASS, and `tests/run-py39` passes.
 
 ## Install, verified
@@ -43,6 +53,13 @@ is public.
 - vhs recordings (hero GIF, rules PNG, optional MP4) after 23:00 CET or Monday morning; installs need the owner's OK first.
 - Monday, after the owner's look: the README restructure into a short README plus `docs/`.
 - macOS fixes allowed until Tuesday's freeze.
+
+## Outcome of the timeline (17:55 UTC)
+
+Everything in the owner's order has landed, about four hours before the freeze, except 8b (cut, listed
+in the README) and CI (draft PR #66, held for the owner's macOS answer). Grading finding 3 was
+already fixed by #55; its `-n` and `git -C` misses are in the README's known limits. One lane went
+past one fix round: readme-4 took a second, one-word round so a false sentence did not land.
 
 ## Timeline to the freeze (owner's order, 2026-12-06 about 16:25 UTC; times UTC)
 
