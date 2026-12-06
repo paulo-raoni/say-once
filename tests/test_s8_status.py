@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import unittest
 
-from support import BIN, SOLUTION, UUID, ProjectCase, clean_env
+from support import BIN, SOLUTION, UUID, ProjectCase, clean_env, scrubbed
 
 from say_once import remember
 from say_once import store as store_mod
@@ -99,8 +99,8 @@ class Screen(Fixture):
         self.assertEqual(lines[0], "say-once status")
         self.assertTrue(lines[1].startswith("Hooks ran this session: yes"))
         self.assertRegex(lines[2], r"^Python: /\S+ 3\.\d+\.\d+$")
-        self.assertEqual(lines[3], "Project root: " + self.proj)
-        self.assertEqual(lines[4], "Rules folder: " + os.path.join(self.proj, ".say-once"))
+        self.assertEqual(lines[3], scrubbed("Project root: " + self.proj))
+        self.assertEqual(lines[4], scrubbed("Rules folder: " + os.path.join(self.proj, ".say-once")))
         self.assertIn("known only to the hooks", lines[5])
         self.assertTrue(lines[6].startswith("Active rules: 2 "))
         self.assertTrue(lines[7].startswith("  scoped: 1 "))
@@ -171,7 +171,8 @@ class NoPython(unittest.TestCase):
     def run_wrapper(self, wrapper, *args):
         return subprocess.run(["/bin/sh", wrapper] + list(args), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env={"PATH": self.bin}, cwd=self.tmp)
+                              universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"},
+                              cwd=self.tmp)
 
     def test_status_says_python_is_missing(self):
         r = self.run_wrapper(BIN, "status")

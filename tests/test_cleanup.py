@@ -15,7 +15,7 @@ import sys
 import unittest
 
 import support  # noqa: F401
-from support import ProjectCase, gh_token
+from support import ProjectCase, gh_token, scrubbed
 
 from say_once import gitrun, main, remember, secrets, state, tidy
 
@@ -313,7 +313,7 @@ class NoBaseline(ProjectCase):
     def check_one_report_then_none(self):
         r = self.sub("SessionStart", {"source": "startup"})
         text = context_of(r)
-        self.assertIn(self.above + " line 2", text)
+        self.assertIn(scrubbed(self.above, 120) + " line 2", text)
         self.assertIn("~/CLAUDE.md line 2", text)
         self.assertNotIn(gh_token(), r.stdout)
         # The same session again, and a later session: nothing more.

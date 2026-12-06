@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 import support  # noqa: F401
-from support import UUID, ProjectCase
+from support import UUID, ProjectCase, scrubbed
 
 from say_once import backstop, guard, main
 
@@ -299,7 +299,7 @@ class Rules(Base):
             f.write("# Above\npw %s\n" % token())
         r = self.bash("cp notes.txt ../CLAUDE.md")
         text = ctx_of(r)
-        self.assertIn(above + " line 2 holds what looks like a .env value", text)
+        self.assertIn(scrubbed(above, 120) + " line 2 holds what looks like a .env value", text)
         self.assertIn("Do not edit it yourself; tell the person which file and line, and that it "
                       "is loaded into every session.", text)
         self.assertNotIn(token(), r.stdout)
