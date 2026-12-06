@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -366,7 +367,9 @@ class OutsideMatcher(unittest.TestCase):
         self.assertEqual(flagged("This is not the global CLAUDE.md."), [])
 
     def test_a_sentence_cut_in_two_constants_is_still_found(self):
-        path = os.path.join(tempfile.mkdtemp(prefix="say-once-test-"), "m.py")
+        tmp = tempfile.mkdtemp(prefix="say-once-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, "m.py")
         with open(path, "w") as f:
             f.write('"""doc: global CLAUDE.md."""\nX = "This rule is global, " + "so it belongs '
                     'in CLAUDE.md."\n')

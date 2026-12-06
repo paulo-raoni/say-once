@@ -119,6 +119,12 @@ class E2EScenario(object):
         subprocess.run([os.path.join(REPO, "scripts", "make-sample"), self.sample], check=True,
                        stdout=subprocess.DEVNULL)
         self.assertEqual(project_root(self.sample), self.sample)
+        # The person's global CLAUDE.md must not reach the run (language, style): exclude it.
+        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
+        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
+            json.dump({"claudeMdExcludes": [os.path.join(self.home, "CLAUDE.md")]}, f)
+        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
+            f.write(".claude/settings.local.json\n")
 
     def _cleanup(self):
         for path, parent in self._owned:

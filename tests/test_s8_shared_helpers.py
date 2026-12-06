@@ -28,7 +28,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(common.who(CLAUDE_ANON), "Claude")
 
     def test_who_labeled_form(self):
-        # scope._who on main (and enforce, through scope._body)
+        # scope._who on main (and enforce, through scope.body)
         self.assertEqual(common.who_labeled(PERSON), "the person (Ana)")
         self.assertEqual(common.who_labeled(PERSON_ANON), "the person")
         self.assertEqual(common.who_labeled(CLAUDE), "Claude (X)")
@@ -37,7 +37,7 @@ class Helpers(unittest.TestCase):
     def test_scope_body_keeps_the_long_form(self):
         rule = dict(PERSON, text="Use pnpm", why="the lockfile", said_at="2026-12-01T10:00:00Z",
                     id="r20261201-aaaaaa")
-        self.assertEqual(scope._body(rule),
+        self.assertEqual(scope.body(rule),
                          "Use pnpm (why: the lockfile; the person (Ana), 2026-12-01; "
                          "id r20261201-aaaaaa)")
 
@@ -195,7 +195,8 @@ class Cache(ProjectCase):
     def test_a_file_replaced_outside_the_store_is_seen_by_the_folder_stamp(self):
         ctx = self.ctx()
         common.rules(ctx)
-        with mock.patch.object(store_mod, "writes", lambda: 0):
+        n = store_mod.writes()
+        with mock.patch.object(store_mod, "writes", lambda: n):
             path = os.path.join(self.proj, ".say-once", "rules", self.rule["id"] + ".json")
             os.replace(path, path + ".moved")
             os.replace(path + ".moved", path)

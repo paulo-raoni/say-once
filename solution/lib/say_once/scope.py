@@ -8,15 +8,13 @@ Only rule ids go into the session state; nothing from a tool's input or a prompt
 Every outgoing string is scrubbed again, so a rule file edited by hand is never echoed raw.
 """
 
-import importlib
 import os
 import re
 import shlex
 
-from say_once import common, secrets, state, usage
+from say_once import common, expire, secrets, state, usage
 from say_once import store as store_mod
 
-READ_TOOLS = ("Read", "Glob", "Grep")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
                  "awk", "nl", "diff", "stat", "file"}
@@ -390,14 +388,9 @@ def keyword_in(keyword, text):
 # ---------------------------------------------------------------- rules
 
 def applies(rule, ctx):
-    """`expire.applies(rule, ctx)`, loaded at call time. Any failure, a missing module included,
-    means the rule applies: a broken expiry check must never hide a rule."""
-    try:
-        mod = importlib.import_module("say_once.expire")
-        fn = getattr(mod, "applies", None)
-        return fn is None or fn(rule, ctx) is not False
-    except Exception:
-        return True
+    """`expire.applies(rule, ctx)`. Errors in a rule's own data are tolerated there (the rule
+    applies); a missing or broken expire module is an error, not a silent pass."""
+    return expire.applies(rule, ctx) is not False
 
 
 def _rules(ctx):
@@ -525,10 +518,6 @@ def body(rule, scrub=plain):
     return "%s (why: %s; %s, %s; id %s)" % (
         scrub(" ".join(rule["text"].split())), scrub(" ".join(rule["why"].split())),
         scrub(common.who_labeled(rule)), rule["said_at"][:10], rule["id"])
-
-
-# The old private name, kept for a test that still calls it (S8 item 4e removes it).
-_body = body
 
 
 def refusal_line(rule, scope, scrub=plain):

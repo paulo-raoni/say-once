@@ -371,7 +371,7 @@ class Noise(Base):
     def hits(self, text):
         with open(self.md, "w") as f:
             f.write(text)
-        return backstop._judge_file(text, [])
+        return backstop.judge_file(text, [])
 
     def test_this_repos_own_claude_md(self):
         with open(os.path.join(support.REPO, "CLAUDE.md")) as f:

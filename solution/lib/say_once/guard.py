@@ -39,7 +39,6 @@ _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|
 # xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
 _FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
                  "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
-_FIND_ACTION_WORD = re.compile(r"-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)")
 _FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}

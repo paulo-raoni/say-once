@@ -252,16 +252,18 @@ class Hooks(ScopeCase):
 
     def test_expire_applies_hook(self):
         self.rule(paths=["api/**"])
-        fake = mock.Mock(applies=lambda rule, ctx: False)
-        with mock.patch.dict("sys.modules", {"say_once.expire": fake}):
+        with mock.patch.object(scope.expire, "applies", lambda rule, ctx: False):
             self.assertEqual(self.pre("Read", file_path=os.path.join(self.proj, "api", "a.py")),
                              {})
 
         def boom(rule, ctx):
             raise RuntimeError("bug")
-        with mock.patch.dict("sys.modules", {"say_once.expire": mock.Mock(applies=boom)}):
+        with mock.patch.object(scope.expire, "applies", boom):
+            with self.assertRaises(RuntimeError):
+                scope.applies({}, None)
             out = self.pre("Read", file_path=os.path.join(self.proj, "api", "a.py"))
-        self.assertIn("validate_payload", out.get("additionalContext", ""))
+        # The handler's own catch-all takes it, as for any other error in it: no rule is shown.
+        self.assertNotIn("validate_payload", out.get("additionalContext", ""))
 
     def test_no_data_dir_never_denies(self):
         self.rule(paths=["api/**"])

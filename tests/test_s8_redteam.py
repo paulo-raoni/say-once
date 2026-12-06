@@ -482,10 +482,10 @@ class BL4(Case):
               "vite-env.d.ts", "app.env.ts"]
         for name in yes:
             with self.subTest(name=name, expect="yes"):
-                self.assertTrue(secrets._is_env_file(name))
+                self.assertTrue(secrets.is_env_file(name))
         for name in no:
             with self.subTest(name=name, expect="no"):
-                self.assertFalse(secrets._is_env_file(name))
+                self.assertFalse(secrets.is_env_file(name))
 
 
 class Binary(ProjectCase):

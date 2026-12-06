@@ -37,11 +37,9 @@ KEPT_CYCLES = {
 }
 
 # Private names another module may still reach. The splitters: item 4d merges them, and renaming
-# them now is churn 4d redoes. The aliases: old private names kept for a test that still calls them
-# (item 4e removes them); no module under lib/ reaches them.
+# them now is churn 4d redoes.
 KEPT_PRIVATE = {
     "_split_segments", "_split_redirects",
-    "_body", "_is_env_file", "_judge_file",
 }
 
 
@@ -118,19 +116,33 @@ def analyse(sources):
                     elif (isinstance(sub, ast.Return) and isinstance(sub.value, ast.Name)
                           and sub.value.id in alias):
                         getters[node.name] = alias[sub.value.id]
-        # `x = _enforce()`: x stands for that module.
+        # `x = _enforce()`: x stands for that module. So do `s = secrets` (a plain local alias)
+        # and `m = importlib.import_module("say_once.x")`.
         for node in ast.walk(tree):
-            if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-                    and isinstance(node.value.func, ast.Name) and node.value.func.id in getters):
+            if not isinstance(node, ast.Assign):
+                continue
+            dst = None
+            if (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id in getters):
+                dst = getters[node.value.func.id]
+            elif isinstance(node.value, ast.Call) and _is_import_module(node.value):
+                dst = _target(node.value.args[0].value, modules)
+            elif isinstance(node.value, ast.Name):
+                dst = alias.get(node.value.id)
+            if dst:
                 for t in node.targets:
                     if isinstance(t, ast.Name):
-                        alias[t.id] = getters[node.value.func.id]
+                        alias[t.id] = dst
 
         def module_of(expr):
             if isinstance(expr, ast.Name):
                 return alias.get(expr.id)
             if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
                 return getters.get(expr.func.id)
+            # `say_once.secrets._x`, after `import say_once.secrets`.
+            if (isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name)
+                    and expr.value.id == "say_once" and expr.attr in modules):
+                return expr.attr
             return None
 
         for node in ast.walk(tree):
@@ -237,6 +249,18 @@ class CliAndCyclesTest(unittest.TestCase):
     def test_a_private_reference_through_a_local_module_name_fails(self):
         found = self.planted("store", "def _g():\n    import importlib\n    return importlib.import_module('say_once.secrets')\n"
                                       "def _x():\n    s = _g()\n    return s._read_env_values")
+        self.assertTrue(any(l.startswith("store reaches secrets._read_env_values") for l in found), found)
+
+    def test_a_private_reference_through_a_plain_local_alias_fails(self):
+        found = self.planted("store", "from say_once import secrets\ndef _x():\n    s = secrets\n    return s._read_env_values")
+        self.assertTrue(any(l.startswith("store reaches secrets._read_env_values") for l in found), found)
+
+    def test_a_dotted_private_reference_after_import_fails(self):
+        found = self.planted("store", "import say_once.secrets\ndef _x():\n    return say_once.secrets._read_env_values")
+        self.assertTrue(any(l.startswith("store reaches secrets._read_env_values") for l in found), found)
+
+    def test_a_private_reference_through_an_import_module_assignment_fails(self):
+        found = self.planted("store", "import importlib\ndef _x():\n    m = importlib.import_module('say_once.secrets')\n    return m._read_env_values")
         self.assertTrue(any(l.startswith("store reaches secrets._read_env_values") for l in found), found)
 
     def test_a_comment_and_an_object_attribute_are_not_references(self):
