@@ -4,6 +4,7 @@
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB)
 ![No network](https://img.shields.io/badge/network-none-2EA44F)
 ![MIT license](https://img.shields.io/badge/license-MIT-blue)
+[![tests](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml)
 
 You say a decision once ("from now on we use pnpm, because the lockfile is shared") and Claude keeps
 it: say-once saves the rule with who said it, when and why, brings it back where it applies, and
@@ -43,7 +44,7 @@ then `/plugin install say-once@say-once`, and `/plugin install say-once --market
 paulo-raoni/say-once`). They need a signed-in interactive session, so the owner tests them on
 Monday; use the shell forms until then.
 
-Start a new session after installing. Built for macOS and Linux; run on Linux (WSL2) only. It needs
+Start a new session after installing. Built for macOS and Linux; the tests run on both in CI, and live runs were on Linux (WSL2). It needs
 Python 3.9 or later; details and the other requirements are in [Troubleshooting](#troubleshooting).
 
 To try it without installing, clone this repo and run `./try-plugin <folder>`: Claude starts in that
@@ -441,8 +442,9 @@ runs, in milliseconds. "Before" is main at 78cda12; "after" is the PR's branch (
 |---|---|---|
 | Claude Code | Shell install forms on 2.1.336 and 2.1.337; permission behaviour in `claude -p` on 2.1.337 | The in-session `/plugin` install forms; permission behaviour in an interactive session; any other version |
 | Models | Live end-to-end tests on Sonnet 5.5 (`claude-sonnet-5-5`) and Opus 5.5 (`claude-opus-5-5`); two blind gradings (below) | Other models |
-| Python | 3.9 (the `python:3.9-slim` image, through `tests/run-py39`) and the system Python on the dev machine (3.14) | 3.10 to 3.13 as separate runs |
-| Operating system | Linux (WSL2) | macOS: not run. Native Windows: not supported (it needs `fcntl`) |
+| Python | 3.9 to 3.13, the fast suite, in CI; also 3.9 (the `python:3.9-slim` image, through `tests/run-py39`) and the system Python on the dev machine (3.14) | Live tests on any Python other than the dev machine's |
+| Operating system | Ubuntu and macOS: the fast suite passes in CI. Linux in WSL2, which is how it runs on Windows, including the live runs | Live tests on macOS (CI never runs them). Native Windows: not supported (it needs `fcntl`); CI runs it for information and it fails; a native attempt is in progress on its own branch |
+| Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu and macOS, Python 3.9 to 3.13, the fast suite (`python -B -m unittest discover -s tests`) | No live tests in CI (`SAY_ONCE_E2E` is never set) |
 
 Blind gradings, by a fresh Opus 5.5 agent that never saw the plugin's code, out of 18 points
 (`plan/s7/blind-grading.md`, `plan/s8/blind-grading-2.md`). The second used harder moments and was
@@ -455,7 +457,7 @@ run before the fixes of PRs #53 to #57; neither was run again.
 
 The secrets check passed on both models in both gradings.
 
-Tests: about 1,046 fast tests run in about 40 seconds
+Tests: 1,146 fast tests run in about 50 seconds
 (`python3 -B -m unittest discover -s tests`). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and
 #49. `tests.e2e.test_s3_failures` fails on Sonnet on main: after the refusal of `npm test`, the
@@ -491,8 +493,12 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   time, not a refusal.
 - Parallel tool calls can race between "is it shown" and "mark it shown", so a rule may show twice
   or be refused twice.
-- Paths through other worktrees or symlinks never match, and patterns are relative to the project
-  root. Bash commands are parsed, not run.
+- Paths through other worktrees never match, and patterns are relative to the project root. A path that
+  reaches the project through a link counts as inside (`/var` and `/private/var` on macOS), but a link
+  inside the project that points to another folder inside it is matched by its own name, not its
+  target. Bash commands are parsed, not run.
+- A random-looking folder name in a path say-once shows (such as a macOS temp folder) is redacted as
+  `[secret]`.
 
 **Written rules and flag rules**
 - A wrapped list item is read line by line. A nested CLAUDE.md, a `.claude/rules/` subfolder, a rules
