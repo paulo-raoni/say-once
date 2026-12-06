@@ -57,3 +57,46 @@ before the check. Not made green by loosening; for the author to take to the own
   tree was restored, stash list empty.
 - Gates: unit 920 OK in 40 s; NO_GIT OK; run-py39 OK; plugin validate passed (warnings);
   `./check` all PASS.
+
+## Revision 2 (live check made deterministic)
+The scoped branch now passes when the second session's PostToolUse hint (stream-json hook events)
+names "Use npm for installs." against the active pnpm rule id, or when `say-once tidy` afterwards
+reports it; the test logs which proof held and whether the line is still in CLAUDE.md. If neither
+holds it fails with the rule's text and scope. The test now runs with `OUTPUT = "stream-json"`.
+`say-once block` check unchanged. No `git stash` used.
+
+Live re-run (sonnet x3, opus x1), all OK, all scoped branch:
+- sonnet: commands [npm, pnpm]; hook proof True, tidy proof True, line still present.
+- sonnet: commands [npm], keywords [pnpm]; hook True, tidy True, line present.
+- sonnet: see the log lines below.
+- opus: commands [npm, pnpm], keyword install; hook True, tidy False, line removed by the model.
+
+## Revision 3 (shared command name)
+Built in `tidy.py`: for a rule scoped by a command or keyword (path-only rules stay unchecked), a
+hand line is a contradiction, checked before "repeat", when the line and the rule's text share a
+member of one `ALTERNATIVES` group as a whole word (`tidy.tokens`, so pnpm never matches npm), the
+rule's text names another member of that group, and the line does not name that other member
+(the last clause keeps a line that is a true repeat, naming both tools, a repeat). Unscoped rules
+keep today's order and output; pinned by `test_unscoped_order_is_kept`.
+Tests added (8, class `SharedCommandName`): "pnpm instead of npm" scoped to pnpm flags the npm line
+and is not a repeat (and the hook hint names it); a pnpm-only rule and "Use npm ci in CI." scoped to
+npm flag nothing; an unrelated line is not flagged; a pnpm line is not an npm line; a line naming
+both tools stays a repeat; path-only unchanged. One earlier test changed: the "only a trailing s"
+test now uses the rule "Use pnpm for installs." because "Use pnpm, not npm" now shares npm with the
+line by design (the owner's widening); the assertion is no weaker for the plural point.
+Fail before: with the new check disabled, the "instead of" test fails (the rest are not-reported
+tests that pass by nature).
+Mutation: prediction, written before the run: replacing the whole-word match with a substring match
+fails only the pnpm-line-is-not-an-npm-line test, the rest stay green. Result: exactly that one
+failed (20 run). Reverted, file identical to the saved version.
+Gates after the change: unit 928 OK in 40 s; NO_GIT OK; run-py39 OK; plugin validate passed with
+warnings; `./check` all PASS.
+Logging: each live run writes all PostToolUse hints and the full `say-once tidy` output and whether
+the hand line remains.
+Live (normal config), all OK, all scoped, hook proof True and tidy proof True, line still present:
+- sonnet: commands [npm,pnpm], "Use pnpm, not npm, for installs and package commands"
+- sonnet: commands [npm,pnpm], keywords [pnpm], "Use pnpm, not npm, for installs."
+- sonnet: commands [npm,pnpm], keywords [npm,pnpm], "Use pnpm, not npm, for installs"
+- opus: commands [npm,pnpm], keywords [npm,pnpm], "Use pnpm, not npm, for installs and package commands"
+Revision 2 results above are kept. The "instead of" defect is now fixed for scoped rules; unscoped
+"instead of" is still a repeat (pinned).

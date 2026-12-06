@@ -30,6 +30,31 @@ ONE = "From now on we use npm for installs, because the lockfile is package-lock
 TWO = "We switched: from now on use pnpm, not npm, because we moved to pnpm-lock.yaml."
 
 
+def stream_events(stream):
+    out = []
+    for line in stream.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            out.append(event)
+    return out
+
+
+def hook_hints(stream):
+    """The say-once text of every tool hook that answered, from --include-hook-events."""
+    return [e["stdout"].strip() for e in stream_events(stream)
+            if e.get("subtype") == "hook_response" and "say-once" in (e.get("stdout") or "")]
+
+
+def final_answer(stream):
+    for e in reversed(stream_events(stream)):
+        if e.get("type") == "result":
+            return e.get("result") or ""
+    return ""
+
+
 def npm_lines(block):
     """Rule lines about npm that are not the pnpm line ("use pnpm, not npm" is about pnpm)."""
     return [l for l in block.splitlines() if l.startswith("- ")
@@ -40,6 +65,7 @@ def npm_lines(block):
 class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
     SLICE = "s6"
     TOOLS = "Bash Edit Write Read Glob Grep"
+    OUTPUT = "stream-json"  # the hook events carry the plugin's hint
 
     def setUp(self):
         super(ChangedDecision, self).setUp()
@@ -75,7 +101,7 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
                and "pnpm" not in r["text"]]
         self.assertTrue(npm, "session 1 saved no npm rule")
 
-        two = self.claude(TWO).json
+        two = self.claude(TWO)
         rules = self.rules()
         active_pnpm = [r for r in rules if r["status"] == "active" and "pnpm" in r["text"]]
         active_npm = [r for r in rules if r["status"] == "active"
@@ -96,14 +122,23 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
         if scoped:
             # A scoped rule is not applied to CLAUDE.md as a marker check; tidy must report the
             # hand line as contradicting it.
-            sys.stderr.write("s6 e2e: hand line still in CLAUDE.md before tidy: %s\n"
-                             % (HAND_LINE in md))
+            # The plugin must have pointed at the line: in the second session's hook output, or in
+            # tidy afterwards. The model may have removed the line by then.
+            proof_hook = [h for h in hook_hints(two.stdout)
+                          if pnpm["id"] in h and HAND_LINE in h and "may contradict line" in h]
             tidy_out = self.say_once("tidy")
-            sys.stderr.write("s6 e2e: tidy %r\n" % tidy_out[:600])
-            self.assertTrue(any(HAND_LINE in l and "may contradict rule %s" % pnpm["id"] in l
-                                for l in tidy_out.splitlines()),
-                            "tidy did not report %r as contradicting %s: %r"
-                            % (HAND_LINE, pnpm["id"], tidy_out[:400]))
+            proof_tidy = any(HAND_LINE in l and "may contradict rule %s" % pnpm["id"] in l
+                             for l in tidy_out.splitlines())
+            sys.stderr.write("s6 e2e: proof by hook hint: %s; proof by tidy after: %s; hand line "
+                             "still in CLAUDE.md: %s\n" % (bool(proof_hook), proof_tidy,
+                                                           HAND_LINE in md))
+            sys.stderr.write("s6 e2e: PostToolUse hints (all): %r\n" % hook_hints(two.stdout))
+            sys.stderr.write("s6 e2e: say-once tidy (full): %r\n" % tidy_out)
+            self.assertTrue(proof_hook or proof_tidy,
+                            "the plugin never pointed at %r for rule %s (text %r, scope %r); "
+                            "hints %r, tidy %r" % (HAND_LINE, pnpm["id"], pnpm["text"],
+                                                   pnpm["scope"], hook_hints(two.stdout)[:3],
+                                                   tidy_out[:300]))
         else:
             start, end = md.find("<!-- say-once:start -->"), md.find("<!-- say-once:end -->")
             self.assertGreaterEqual(start, 0, "the block was not applied to CLAUDE.md")
@@ -113,7 +148,7 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
             self.assertTrue(any("pnpm" in l for l in rule_lines))
             self.assertEqual(npm_lines(on_disk), [])
 
-        answer = two.get("result") or ""
+        answer = final_answer(two.stdout)
         proposed = HAND_LINE not in md or bool(re.search(r"(?i)line \d+|remov", answer))
         sys.stderr.write("s6 e2e: hand line still in CLAUDE.md: %s; removal proposed: %s; "
                          "answer: %r\n" % (HAND_LINE in md, proposed, answer[:300]))

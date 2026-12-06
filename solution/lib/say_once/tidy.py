@@ -191,11 +191,42 @@ def hand_lines(root):
 def compare_line(rule, text):
     """'repeat', 'contradiction' or None for a rule against a hand-written CLAUDE.md line."""
     t_rule, t_line = _rule_text(rule), Text(text)
+    if _scoped_by_name(rule) and _shares_command(rule, text):
+        return "contradiction"
     if same(t_rule, t_line):
         return "repeat"
     if contradicts(t_rule, t_line) and (store_mod.is_global(rule) or _names_line(rule, text)):
         return "contradiction"
     return None
+
+
+def _scoped_by_name(rule):
+    scope = rule.get("scope") or {}
+    return bool(scope.get("commands") or scope.get("keywords"))
+
+
+def _members(toks):
+    """{group index: the members of ALTERNATIVES[group] present in toks as whole words}."""
+    found = {}
+    for g, group in enumerate(ALTERNATIVES):
+        for member in group:
+            parts = member.split()
+            n = len(parts)
+            if any(toks[i:i + n] == parts for i in range(len(toks) - n + 1)):
+                found.setdefault(g, set()).add(member)
+    return found
+
+
+def _shares_command(rule, text):
+    """True when the line names a tool the rule's text also names, whole word, while the rule's
+    text names another tool of that group and the line does not: "pnpm instead of npm" against
+    "Use npm for installs." """
+    mine, theirs = _members(tokens(rule["text"])), _members(tokens(text))
+    for g, members in mine.items():
+        line = theirs.get(g, set())
+        if line & members and members - line:
+            return True
+    return False
 
 
 def _has_words(phrase, line_words):

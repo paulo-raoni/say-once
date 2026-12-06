@@ -91,6 +91,53 @@ class Reported(Base):
         self.assertIn("may contradict rule %s" % scoped, self.report())
 
 
+class SharedCommandName(Base):
+    """A scoped rule whose text names two tools of one group flags a line that names only one."""
+
+    def test_instead_of_is_a_contradiction_not_a_repeat(self):
+        new = self.rule("Use pnpm instead of npm for installs.", commands=["pnpm"])
+        self.claude_md(NPM_LINE)
+        out = self.report()
+        self.assertIn('line 3 "Use npm for installs." may contradict rule %s' % new, out)
+        self.assertNotIn("repeats", out)
+        self.assertIn("may contradict line 3 of CLAUDE.md", self.hint(new))
+
+    def test_rule_naming_pnpm_only_flags_no_npm_line(self):
+        self.rule("Use pnpm for the docs site.", commands=["pnpm"])
+        self.claude_md(NPM_LINE)
+        self.assertEqual(self.report(), "nothing to tidy\n")
+
+    def test_rule_naming_npm_only_flags_no_npm_line(self):
+        self.rule("Use npm ci in CI.", commands=["npm"])
+        self.claude_md(NPM_LINE)
+        self.assertEqual(self.report(), "nothing to tidy\n")
+
+    def test_unrelated_line_is_not_flagged(self):
+        self.rule("Use pnpm instead of npm for installs.", commands=["pnpm"])
+        self.claude_md("Run the linter before commits.")
+        self.assertEqual(self.report(), "nothing to tidy\n")
+
+    def test_pnpm_line_is_not_an_npm_line(self):
+        self.rule("Use yarn instead of npm for installs.", commands=["yarn"])
+        self.claude_md("Use pnpm for installs.")
+        self.assertNotIn("contradict", self.report().replace("pnpm", "p"))
+
+    def test_a_line_naming_both_tools_is_a_repeat(self):
+        new = self.rule("Use pnpm instead of npm for installs.", commands=["pnpm"])
+        self.claude_md("Use pnpm instead of npm for installs.")
+        self.assertIn("repeats rule %s" % new, self.report())
+
+    def test_path_only_rule_still_never_checked(self):
+        self.rule("Use pnpm instead of npm for installs.", paths=["web/**"])
+        self.claude_md(NPM_LINE)
+        self.assertNotIn("may contradict", self.report())
+
+    def test_unscoped_order_is_kept(self):
+        new = self.rule("Use pnpm instead of npm for installs.")
+        self.claude_md(NPM_LINE)
+        self.assertIn("repeats rule %s" % new, self.report())
+
+
 class NotReported(Base):
     def test_unrelated_tool_line_for_a_command_rule(self):
         self.rule("Use pnpm, not npm", commands=["npm"])
@@ -113,7 +160,7 @@ class NotReported(Base):
         self.assertIsNone(state.get(self.ctx, tidy.PENDING))
 
     def test_only_a_trailing_s_is_accepted(self):
-        self.rule("Use pnpm, not npm", keywords=["install"])
+        self.rule("Use pnpm for installs.", keywords=["install"])
         self.claude_md("Use npm for installation.")
         self.assertEqual(self.report(), "nothing to tidy\n")
 
