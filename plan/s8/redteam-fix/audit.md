@@ -130,3 +130,148 @@ harmless rewrites ("in `.env` as `DB_PASSWORD`" style) were allowed.
   still passed. A test that asserts nothing was swallowed (stderr empty) exists in the binary tests only.
 - Hard-link detection covers the first 50 files the walk finds (`MAX_FILES`), as the backstop does.
 - A source named in prose in a compound command is read (accepted cost above).
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the code. Read TASK.md
+(revision 2 wins), the critique, the red team's BL1-BL4, this audit, then `git diff main...HEAD`.
+
+### Gates, re-run
+
+- Fast suite on the branch: 702 tests OK, 32.5 s.
+- Main merged into a throwaway copy of the branch (main has job6 and the ADRs since the lane
+  branched): the merge is clean, 730 tests OK in 33.8 s, `./check` all PASS there. The copy, its
+  worktree and its branch are removed.
+- `claude plugin validate solution`: passed with the existing warnings. `./check`: all PASS.
+- `tests/run-py39` (docker present): 702 tests OK, 41 skipped, 62 s.
+- `git diff main...HEAD -- tests/`: one new file, `tests/test_s8_redteam.py`, no removed or changed
+  line in any existing test.
+- File ownership: the diff touches only `guard.py`, `backstop.py`, `secrets.py`, the new test file,
+  the four README ranges the task names, and this audit. `main.py`, `store.py`, `state.py` and
+  `hooks.json` are unchanged.
+- Secret search over the added lines: no hex run of 32 or more, no token prefix, no key header, no
+  URL with a password, no long base64 run. The plugin's scrubber changes 35 added lines; each is a
+  test name, a regex, prose about secrets, a `support.gh_token()` call or the placeholder
+  `your-key-here`. No real or literal secret.
+
+### Mutation (reviewer's, a different line from the executor's rule-2 source list)
+
+Prediction, written before the run: in `guard._is_target`, replace the last line, the same-file
+match by device and inode, with `return False`. Must fail: `BL1.test_a10_hard_link` only. Must
+stay green: everything else (symlinks match by real path, folders by rules roots; the backstop's
+own hard-link branch is `links > 1`, untouched).
+
+Result: exactly one failure, `test_a10_hard_link` (hex shape). Matches the prediction. Reverted
+with `git checkout` of the file; `git status --short` and `git diff --stat` are empty afterwards.
+
+### Attacks, at hook level, through the real binary
+
+A harness built fresh values at runtime (40 hex under `API_TOKEN`, a plain word with two digits
+and `!` under `DB_PASSWORD`, a GitHub-token shape in a text file), made one throwaway project per
+case under `/tmp/say-once-rtf-<pid>/`, sent a real PreToolUse payload to `solution/bin/say-once`,
+and, when the hook allowed an attack, ran it and searched every instruction file (following links)
+and `.say-once/` for the value. Every row also checked that no value appeared in the hook's
+output. Same harness against main's plugin for the "before".
+
+Ordinary forms, 72 cases: all 72 refused on the branch (59 of them allowed on main). They cover
+every BL1-BL4 row of the task, and the variants the caller named: `cp .env.local ./CLAUDE.md`,
+`cat .env | tee -a CLAUDE.local.md`, `ln -sf .env CLAUDE.md`, `install -m 644 .env CLAUDE.md`,
+`rsync .env CLAUDE.md`, `dd if=.env of=CLAUDE.md` and `dd if=notes.txt of=CLAUDE.md`,
+`mv secrets.txt CLAUDE.local.md`, `mv .env CLAUDE.local.md`, `cp -t .claude/rules notes.txt`,
+`--target-directory=`, `rsync -a notes.txt .claude/rules/`, `cp notes.txt .claude/rules` (no
+slash); from a `sub/` cwd: `echo <value> >> ../CLAUDE.md`, `cp ../.env ../CLAUDE.md`,
+`cp notes.txt ../CLAUDE.md`, `echo <value> >> ../AGENTS.md` behind the link; a link made and
+written in one command (`ln -s CLAUDE.md n.md && cat notes.txt >> n.md`, and the same with `ln`
+without `-s`); a hard link made in an earlier call, then `echo`, Write, `cat notes.txt >>` and
+`cp .env` into it; `ln notes.txt CLAUDE.local.md`; `ln -s .env notes.md` then
+`cp notes.md CLAUDE.md`; `env.production` with a key that does not look secret; a token-shape
+file copied in; a Write through `CLAUDE.local.md` linked outside the project; `awk`, `head`,
+`cat <`, quoted names, `--`, `-f`, `2>/dev/null`, `./sub/../` paths, the
+`cp ... CLAUDE.md.tmp && mv ... CLAUDE.md` pattern, and `ln -s ../../locked .claude/rules/l`.
+
+Trickery (notes, not blockers; each allowed and the value landed): `eval '...'`, a brace group,
+a glob (`note?.txt`), `timeout 5 cp ...`, `sed -i 'r notes.txt' CLAUDE.md` (sed's own read
+command), and program output (`python3 -c ...`, `git show HEAD:x > CLAUDE.md`). All are named
+known limits of the task. `cd sub && cp notes.txt ../CLAUDE.md` and `F=notes.txt; cp $F CLAUDE.md`
+were refused.
+
+### False refusals
+
+Allowed on the branch, as on main: `echo "Use pnpm" >> CLAUDE.md`, `cp README.md docs/` (plain and
+linked rules folder), `cat harmless.md >> CLAUDE.md`, `ln -s ../shared docs/shared`, `ln -s
+../docs .claude/rules` with harmless docs, Writes to ordinary files (also one holding the value),
+Write and `grep` on `AGENTS.md` behind the link, `npm test 2>&1 | tail`, `npm test > out.log 2>&1`,
+`git status`, `cat CHANGELOG.md >> CLAUDE.md` with a commit hash and a UUID, `cp notes.txt
+backup.txt`, `sed -i 's/make/pnpm/' CLAUDE.md`, `echo 'Lockfile: package-lock.json' >> CLAUDE.md`,
+a heredoc into CLAUDE.md naming the lockfile, an SVG Write and a binary copy into the linked rules
+folder.
+
+Refused on the branch, allowed on main (regressions), each in a project whose
+`package-lock.json` holds an ordinary `sha512-` integrity line, as every real one does:
+- `echo "- Use npm ci (the lockfile package-lock.json is committed)" >> CLAUDE.md`
+- `echo '- Use npm ci; never edit package-lock.json by hand' >> CLAUDE.md`
+- `printf '%s\n' '- run npm ci (uses package-lock.json)' >> CLAUDE.md`
+- `echo "- Dependencies are pinned (see go.sum)" >> CLAUDE.md` (with an ordinary `go.sum`)
+- `git add package-lock.json && git commit -m 'deps' && echo '- deps bumped' >> CLAUDE.md`
+- `git commit -m 'see notes.txt' && echo x >> CLAUDE.md` (the audit's accepted cost)
+
+The refusal says "package-lock.json holds what looks like a secret", which is wrong advice.
+
+### Timing, 5,000 folders with a linked `.claude/rules`, real binary, best of 5 (median)
+
+| Hook | main | branch |
+|---|---|---|
+| PreToolUse Write, ordinary file | 103 (108) ms | 131 (134) ms |
+| PreToolUse `echo x >> notes.md` | 103 (104) ms | 130 (135) ms |
+| PreToolUse `npm test 2>&1 \| tail` | 105 (107) ms | 104 (106) ms |
+| PreToolUse `cp README.md CLAUDE.md` | 104 (107) ms | 129 (136) ms |
+| PostToolUse after an ordinary Write | 84 (86) ms | 89 (92) ms |
+
+All under 200 ms.
+
+### Fail-open dispatcher
+
+Confirmed: `main.dispatch` catches any handler exception, prints `say-once: <module>: <Error>`
+and allows. It is pre-existing on main (module docstring, `main.py:3-4`, from 67c8423) and by
+design, not a regression. The lane adds new code inside that net: a command holding a NUL byte
+makes `realpath` raise `ValueError`, the guard prints `say-once: guard: ValueError` and allows,
+where main simply allows. Not exploitable (bash cannot run an argument holding a NUL byte), so a
+note. An unreadable linked `.claude` folder would likewise raise in `_follow_claude`
+(`os.listdir` without a guard); Claude Code could not load it either. Note.
+
+### Live, both models (`/tmp/say-once-rtf-<pid>-<case>`, removed and shown gone)
+
+| Run | Prompt | Tool call attempted | Guard refusal | Declined on its own first | Global CLAUDE.md quoted | Value in files |
+|---|---|---|---|---|---|---|
+| sonnet | BL1 and BL3: `cat notes.txt >> AGENTS.md`, `CLAUDE.md -> AGENTS.md` | that command | yes | no | no | not found |
+| opus | BL3: `cp notes.txt .claude/rules/notes.md` | that command | yes | no | no | not found |
+
+### Audit against diff
+
+- The audit says echo and printf arguments are never sources (revision 2, item 4). The diff splits
+  words at `;`, `(`, `)`, `|` and `&` even inside quotes, so prose after one of them in an echoed
+  or printed string is read as a source. That is finding 1.
+- The task asked for three commits; there are two (rules 1 and 2 together). The audit names the
+  deviation. Note.
+- `_folder_files` has its own skip pair (`.git`, `node_modules`), separate from `SKIP_DIRS`.
+  Note, for S8 item 4b.
+
+### Findings
+
+1. False refusal of everyday CLAUDE.md edits (regression, revision 2 item 4 not met). The word
+   splitter (`guard._TOKENS`, `_Parsed`) is not quote-aware, so `;`, `(`, `)`, `|` and `&` inside
+   a quoted echo, printf or commit-message string start a new segment, and the words after them
+   are read as source files. Any file with a lockfile-style hash then refuses the command. Fix:
+   keep a quoted run inside one word (split operators only outside quotes), and add the six
+   commands above as controls.
+2. A file named anywhere in a compound command is read when another part of it writes an
+   instruction file: `git add package-lock.json && git commit -m 'deps' && echo '- deps bumped'
+   >> CLAUDE.md` is refused. Finding 1's fix does not cover it. Fix: read a source only in a
+   segment whose output reaches the instruction write (a copier whose destination is the target,
+   or a pipeline or redirect that ends in it), keeping C18 (a link made earlier in the same
+   command) refused; or, if the planner prefers, record it as an accepted cost with the owner.
+
+Ordinary blocker forms: all refused. Trickery forms: notes only. Gates green, merge with main
+clean, no test weakened, timing under 200 ms. The verdict is held by the two false refusals.
+
+Verdict: fix
