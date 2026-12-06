@@ -193,9 +193,24 @@ def compare_line(rule, text):
     t_rule, t_line = _rule_text(rule), Text(text)
     if same(t_rule, t_line):
         return "repeat"
-    if store_mod.is_global(rule) and contradicts(t_rule, t_line):
+    if contradicts(t_rule, t_line) and (store_mod.is_global(rule) or _names_line(rule, text)):
         return "contradiction"
     return None
+
+
+def _has_words(phrase, line_words):
+    """True when every word of the phrase is a line word, or a line word minus a trailing "s"."""
+    words = tokens(phrase)
+    return bool(words) and all(w in line_words or w + "s" in line_words for w in words)
+
+
+def _names_line(rule, text):
+    """True when a hand line names one of the rule's own scoped commands or keywords. A rule
+    scoped only by paths never names a line."""
+    scope = rule.get("scope") or {}
+    line_words = frozenset(tokens(text))
+    return any(_has_words(p, line_words)
+               for p in list(scope.get("commands") or ()) + list(scope.get("keywords") or ()))
 
 
 # ---------------------------------------------------------------- findings

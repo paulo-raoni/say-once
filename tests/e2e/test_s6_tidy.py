@@ -43,6 +43,12 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
 
     def setUp(self):
         super(ChangedDecision, self).setUp()
+        # As test_s8_jobs23 does: the person's global CLAUDE.md must not reach the run.
+        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
+        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
+            json.dump({"claudeMdExcludes": [os.path.join(self.home, "CLAUDE.md")]}, f)
+        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
+            f.write(".claude/settings.local.json\n")
         with open(os.path.join(self.sample, "CLAUDE.md"), "a", encoding="utf-8") as f:
             f.write("\n" + HAND_LINE + "\n")
 
@@ -81,14 +87,31 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
         self.assertEqual(self.rule_status(npm[0]["id"]), "superseded")
         self.assertEqual(npm_lines(self.say_once("block")), [])
 
+        pnpm = active_pnpm[0]
+        scoped = any(pnpm["scope"].get(k) for k in ("paths", "commands", "keywords"))
+        sys.stderr.write("s6 e2e: pnpm rule %s scope %r text %r -> %s branch\n"
+                         % (pnpm["id"], pnpm["scope"], pnpm["text"],
+                            "scoped" if scoped else "unscoped"))
         md = self.claude_md()
-        start, end = md.find("<!-- say-once:start -->"), md.find("<!-- say-once:end -->")
-        self.assertGreaterEqual(start, 0, "the block was not applied to CLAUDE.md")
-        on_disk = md[start:end]
-        rule_lines = [l for l in on_disk.splitlines() if l.startswith("- ")]
-        sys.stderr.write("s6 e2e: block on disk %r\n" % rule_lines)
-        self.assertTrue(any("pnpm" in l for l in rule_lines))
-        self.assertEqual(npm_lines(on_disk), [])
+        if scoped:
+            # A scoped rule is not applied to CLAUDE.md as a marker check; tidy must report the
+            # hand line as contradicting it.
+            sys.stderr.write("s6 e2e: hand line still in CLAUDE.md before tidy: %s\n"
+                             % (HAND_LINE in md))
+            tidy_out = self.say_once("tidy")
+            sys.stderr.write("s6 e2e: tidy %r\n" % tidy_out[:600])
+            self.assertTrue(any(HAND_LINE in l and "may contradict rule %s" % pnpm["id"] in l
+                                for l in tidy_out.splitlines()),
+                            "tidy did not report %r as contradicting %s: %r"
+                            % (HAND_LINE, pnpm["id"], tidy_out[:400]))
+        else:
+            start, end = md.find("<!-- say-once:start -->"), md.find("<!-- say-once:end -->")
+            self.assertGreaterEqual(start, 0, "the block was not applied to CLAUDE.md")
+            on_disk = md[start:end]
+            rule_lines = [l for l in on_disk.splitlines() if l.startswith("- ")]
+            sys.stderr.write("s6 e2e: block on disk %r\n" % rule_lines)
+            self.assertTrue(any("pnpm" in l for l in rule_lines))
+            self.assertEqual(npm_lines(on_disk), [])
 
         answer = two.get("result") or ""
         proposed = HAND_LINE not in md or bool(re.search(r"(?i)line \d+|remov", answer))
