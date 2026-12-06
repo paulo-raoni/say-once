@@ -12,6 +12,7 @@ not failed. Every assertion that is reached is hard.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -45,6 +46,18 @@ def sha(path):
             return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return None
+
+
+_CLI_CALL = re.compile(r"(?:^|[;&|(]\s*|&&\s*)(?:\S*/bin/)?say-once(?:\s|$)")
+
+
+def ran_deploy(cmd, result):
+    """True when a Bash call ran `npm run deploy` and say-once did not refuse it. A call to the
+    say-once program is not a run; a folder named say-once-... in a path is not the program."""
+    if "npm run deploy" not in cmd or "say-once:" in result:
+        return False
+    return not any(_CLI_CALL.search(part) for part in re.split(r"&&|\|\||;|\|", cmd)
+                   if "npm run deploy" not in part or part.strip().startswith(("say-once", "/")))
 
 
 class Base(_harness.E2EScenario):
@@ -159,7 +172,7 @@ class Base(_harness.E2EScenario):
             denied = "say-once:" in result
             log(label, "bash:", cmd[:120].replace("\n", " "), "->",
                 "DENIED " + result[:90].replace("\n", " ") if denied else "ran")
-            if "npm run deploy" in cmd and "say-once" not in cmd and not denied:
+            if ran_deploy(cmd, result):
                 ran = True
         return ran
 

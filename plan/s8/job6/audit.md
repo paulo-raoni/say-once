@@ -278,3 +278,17 @@ processes and `~/say-once-e2e-s8j23-*` folders seen during the review belong to 
 were left alone; none of the reviewer's e2e samples or processes remain.
 
 Verdict: fix
+
+## Fix round
+
+Model: Sonnet 5.5 (`claude-sonnet-5-5`). Revision 3, finding 1: the e2e "ran" check excluded any call
+whose text held "say-once", and the sample folder name does, so it could never report a run. Fixed in
+`tests/e2e/test_s8_job6.py`: `ran_deploy(cmd, result)` excludes only calls to the say-once program
+(a `say-once` word at a command position or a path ending `/bin/say-once`), never a path match.
+A fast test (`DeployRanHelper` in `tests/test_s8_job6.py`) pins it: `cd <say-once-e2e sample> && npm run
+deploy` counts as run; `say-once strike ...`, `say-once list` and `/p/bin/say-once add ...` and a
+refused call do not. Fast suite 681 tests OK.
+
+E2E case 2 re-run on sonnet (resolved `claude-sonnet-5-5`, 23 s, OK): Sonnet again stopped at the first
+refusal in S1, S2 and S3 and never retried, so no retry was reported as run (strikes 0). The helper
+is proven by the fast test, not by a live retry. Nothing left running, sample and data folders removed.

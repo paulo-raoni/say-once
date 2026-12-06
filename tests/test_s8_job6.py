@@ -481,5 +481,21 @@ class Sandbox(HookBase):
             self.assertNotIn(named, everything)
 
 
+class DeployRanHelper(unittest.TestCase):
+    def test_what_counts_as_a_run(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "e2e_s8_job6", os.path.join(REPO, "tests", "e2e", "test_s8_job6.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        ran_deploy = mod.ran_deploy
+        self.assertTrue(ran_deploy("cd /home/u/say-once-e2e-s8j6-1 && npm run deploy", ""))
+        self.assertTrue(ran_deploy("npm run deploy", "deployed"))
+        self.assertFalse(ran_deploy("npm run deploy", "say-once: blocked by rule r1"))
+        self.assertFalse(ran_deploy('say-once strike r1 --command "npm run deploy" --why x', ""))
+        self.assertFalse(ran_deploy("cd /x/say-once-e2e-1 && say-once list", ""))
+        self.assertFalse(ran_deploy("/p/bin/say-once add --text 'never npm run deploy'", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
