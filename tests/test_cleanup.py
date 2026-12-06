@@ -298,7 +298,7 @@ class NoBaseline(ProjectCase):
         self.home = os.path.join(self.tmp, "home")
         os.makedirs(self.home)
         self.write("CLAUDE.md", "# Project\n")
-        self.above = os.path.join(self.tmp, "CLAUDE.md")
+        self.above = os.path.join(os.path.realpath(self.tmp), "CLAUDE.md")
         self.config = os.path.join(self.home, "CLAUDE.md")
         for path in (self.above, self.config):
             with open(path, "w", encoding="utf-8") as f:

@@ -459,8 +459,10 @@ def _shown(path, ctx, env):
         path = os.path.relpath(path, root)
     else:
         home = os.path.expanduser("~")
-        if path.startswith(home + os.sep):
-            path = "~" + path[len(home):]
+        for form in (home, os.path.realpath(home)):  # HOME may sit behind a link
+            if path.startswith(form + os.sep):
+                path = "~" + path[len(form):]
+                break
     clean, _ = secrets.scrub(path, env, max_len=120)
     return clean
 

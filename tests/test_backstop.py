@@ -294,7 +294,7 @@ class Rules(Base):
 
     def test_above_the_project_after_bash_context_then_one_block(self):
         self.h("SessionStart", {"source": "startup"})
-        above = os.path.join(self.tmp, "CLAUDE.md")
+        above = os.path.join(os.path.realpath(self.tmp), "CLAUDE.md")
         with open(above, "w") as f:
             f.write("# Above\npw %s\n" % token())
         r = self.bash("cp notes.txt ../CLAUDE.md")
