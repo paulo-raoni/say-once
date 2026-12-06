@@ -544,18 +544,24 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   names (in backticks, as a link target, or as a word holding a `/`), and prints one extra line,
   "anchored to `a`, `b`: if a file is renamed or removed, the rule is flagged stale." With any
   `--anchor`, only what you gave is anchored. When a file is gone from the default branch, the rule
-  is marked `stale` and stops being shown; SessionStart says so once, with a likely new place if git
-  finds one ("It may now be `...`"). If the file comes back, the rule is active again.
-- A rule that carries a check (`--forbid`, or a text that forbids a command or path so that the
-  plugin derives a block) is never auto-anchored: a stale rule is no longer enforced, so a rename
-  would quietly switch the block off. A rule saved with `--fails` has no check of its own and is
-  anchored like any other if its text names a file.
+  is marked `stale` and stops being shown; SessionStart says so once, with a likely new place if one
+  is found ("It may now be `...`"). The rule is active again once every file it is anchored to
+  exists again.
+- A rule is skipped by auto anchoring only when a check can be derived from it as it is saved
+  (`--forbid`, or a text that forbids a command or path). A rule that gets a check later (a strike)
+  or is in block mode, or one given `--anchor` together with `--forbid`, keeps its anchor. A rename
+  never marks such a rule stale: it stays active and enforced, and the stale line says so.
+- Accepted limit: a rule whose only check is derived from its text, given an explicit `--anchor`
+  and with no strikes yet, still goes stale when the file is renamed on the default branch. It then
+  stops being shown and its command check stops.
+- A rule saved with `--fails` has no check of its own and is anchored like any other if its text
+  names a file.
 - A bare file name (`flags.js`, no `/`) is anchored only when it is in backticks or a link and sits at
   the project root; written plain, it is not. A folder, a missing file, a URL, a glob and anything
   outside the project are not anchored.
-- SessionStart prints one stale line per moved file, with no cap: moving 30 files gave about 31
-  lines (8 KB) once. Without git no new place is suggested, and the rule is not marked stale (there
-  is no default branch to check); the line is still printed once.
+- SessionStart prints one stale line per rule, naming its first missing file, with no cap, once
+  per rule and file. Without git a likely new place can still be suggested (a unique file of the
+  same name), but the rule is not marked stale (there is no default branch to check).
 - A proposal to fix a stale CLAUDE.md line repeats in each session until it is accepted.
 - A command that runs but fails (an `ImportError` other than a relative import with no known parent
   package, which is noticed, or a test that passes only with `TZ=UTC`) is not
@@ -649,9 +655,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 **Not built**
 - Learning from a failure that is not a command that cannot run is not built.
 - Stale detection for learned rules is partly built: a learned rule (`--fails`) is anchored to the
-  files its text names, so a rename can mark it stale. A rule whose text names no existing file, and
-  any rule that carries a check, has no anchor and is never marked stale. Nothing in this README describes the rest as
-  working.
+  files its text names, so a rename can mark it stale. A rule whose text names no existing file has no anchor and is never
+  marked stale. A rule that gets a stored check or a block is not marked stale either; it stays
+  enforced. Nothing in this README describes the rest as working.
 
 ## Troubleshooting
 

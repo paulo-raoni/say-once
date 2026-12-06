@@ -79,3 +79,25 @@ below was run in scratch git and non-git projects with the plugin's hooks fed by
 
 **Verdict: fix.** Findings 2, 3 and 4 are README sentences to correct before landing. Finding 1 is a
 code bug for a separate slice and an owner decision on whether a stale rule may lift a block.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Merged origin/main (PR #75) in; no conflict. README.md only.
+
+Changes (review findings 2, 3, 4, 5 and Revision 1):
+- Check rules: skipped by auto anchoring only when a check is derivable at save; a later strike, block mode or `--anchor` with `--forbid` keeps the anchor; such a rule is never marked stale and the line says it stays enforced. Not-built sentence reworded the same way.
+- Accepted limit added: derived-only check plus explicit `--anchor`, no strikes: goes stale, stops being shown, command check stops.
+- One stale line per rule (first missing file); the 30-file figure dropped.
+- Without git a hint can still appear; rule not marked stale. "if git finds one" became "if one is found".
+- Active again only when every anchored file exists.
+
+Claim table additions (code is expire._anchors/_enforced after merge):
+| Claim | Evidence |
+|---|---|
+| `--forbid` rule with `--anchor`, file renamed on main: still active, line says "still enforced", `list` shows it with its check | run in scratch project |
+| rule with no check, same rename: stale, line without the enforced sentence | run |
+| one line per rule, first missing file | expire.py code; run showed one line per rule |
+| derived-only check plus `--anchor` goes stale (accepted limit) | _enforced docstring and code (stored check or block only); not run |
+| no-git hint, active-again needs all anchors | landing review runs; code `all(...)`; not re-run |
+
+Gates: ./check run after the edit (result in the report).
