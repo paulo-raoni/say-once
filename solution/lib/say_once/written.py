@@ -178,6 +178,39 @@ def _directly_banned(plain, span):
     return found
 
 
+_GIT_VERBS = ("commit", "push", "rebase", "merge", "tag")
+_FLAG_SPAN = re.compile(r"^--[a-z0-9][a-z0-9-]*$", re.I)
+
+
+def _flag_check(line, plain, enforce):
+    """A lone backticked long flag that a clause bans right after a git verb ("Never commit with
+    `--no-verify`") gives `{"tool": "Bash", "prefix": "git commit", "flag": "--no-verify"}`. Only
+    when the line gives no other command check. The short form (`-n`) is not read."""
+    if enforce.CMD_CONDITIONAL.search(plain):
+        return None
+    for m in enforce.BACKTICKED.finditer(line):
+        flag = m.group(1).strip()
+        if not _FLAG_SPAN.match(flag):
+            continue
+        tail = r"(?<![\w.-])" + re.escape(flag) + r"(?![\w-])"
+        mentions = list(re.finditer(tail, plain, re.I))
+        verbs = list(re.finditer(r"(?<![\w.-])(" + "|".join(_GIT_VERBS)
+                                 + r")\s+(?:(?:with|using|passing)\s+)?" + tail, plain, re.I))
+        if not mentions or len(verbs) != len(mentions):
+            continue
+        for v in verbs:
+            start = 0
+            for c in enforce.CLAUSE_END.finditer(plain, 0, v.start()):
+                start = c.end()
+            if not enforce.negated_before(plain[start:v.start()]):
+                break
+        else:
+            if _tail_ok(plain, flag):
+                return {"tool": "Bash", "prefix": "git " + verbs[0].group(1).lower(),
+                        "flag": flag}
+    return None
+
+
 def _command_check(line, enforce):
     plain = _plain(enforce, line)
     found = []
@@ -194,7 +227,7 @@ def _command_check(line, enforce):
         if enforce.forbids_command(plain, span) and _directly_banned(plain, span) \
                 and _tail_ok(plain, span):
             return {"tool": "Bash", "prefix": span}
-    return None
+    return _flag_check(line, plain, enforce)
 
 
 def _path_check(line, root, enforce):
@@ -246,6 +279,8 @@ def _key(check, root=None):
     if not isinstance(check, dict) or check.get("forbid"):
         return None
     if check.get("prefix"):
+        if check.get("flag"):
+            return ("cmd", check["prefix"], check["flag"])
         return ("cmd", check["prefix"])
     if check.get("glob"):
         from say_once import scope
@@ -398,7 +433,7 @@ def _blame_date(root, rel, n):
 
 
 def _end_reason(old, scan):
-    value = old["check"].get("prefix") or old["check"].get("glob") or ""
+    value = old["check"].get("flag") or _value(old["check"])
     if old["file"] not in scan["files"]:
         return "%s was removed" % old["file"]
     if value in scan["ticks"]:
@@ -407,6 +442,8 @@ def _end_reason(old, scan):
 
 
 def _value(check):
+    if check.get("prefix") and check.get("flag"):
+        return "%s %s" % (check["prefix"], check["flag"])
     return check.get("prefix") or check.get("glob") or ""
 
 
