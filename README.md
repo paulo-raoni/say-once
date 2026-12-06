@@ -443,7 +443,7 @@ runs, in milliseconds. "Before" is main at 78cda12; "after" is the PR's branch (
 | Claude Code | Shell install forms on 2.1.336 and 2.1.337; permission behaviour in `claude -p` on 2.1.337 | The in-session `/plugin` install forms; permission behaviour in an interactive session; any other version |
 | Models | Live end-to-end tests on Sonnet 5.5 (`claude-sonnet-5-5`) and Opus 5.5 (`claude-opus-5-5`); two blind gradings (below) | Other models |
 | Python | 3.9 to 3.13, the fast suite, in CI; also 3.9 (the `python:3.9-slim` image, through `tests/run-py39`) and the system Python on the dev machine (3.14) | Live tests on any Python other than the dev machine's |
-| Operating system | Ubuntu and macOS: the fast suite passes in CI. Linux in WSL2, which is how it runs on Windows, including the live runs | Live tests on macOS (CI never runs them). Native Windows: not supported (it needs `fcntl`); CI runs it for information and it fails; a native attempt is in progress on its own branch |
+| Operating system | Ubuntu and macOS: the fast suite passes in CI. Linux in WSL2, which is how it runs on Windows, including the live runs | Live tests on macOS (CI never runs them). Native Windows: not supported (it needs `fcntl`); CI runs it for information and it fails; a native attempt is planned, on its own branch, with a decision by Tuesday |
 | Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu and macOS, Python 3.9 to 3.13, the fast suite (`python -B -m unittest discover -s tests`) | No live tests in CI (`SAY_ONCE_E2E` is never set) |
 
 Blind gradings, by a fresh Opus 5.5 agent that never saw the plugin's code, out of 18 points
