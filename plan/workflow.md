@@ -153,3 +153,10 @@ Task: plan/sN/TASK.md · Critique: plan/sN/critique.md · Audit and review: plan
 GitHub pull request per slice, merged with "Create a merge commit". Never squash or rebase merge.
 The lander pushes the lane branch only after review, once (fix pushes only for a red check or a
 finding), and opens the PR with the template above.
+
+**Never chain a merge with a destructive step** (owner, 2026-12-06). A merge, and any step that
+deletes or rewrites (a branch, a worktree, a remote ref), run as separate commands. Delete only after
+confirming the merge landed: `gh pr view N --json state,mergeCommit` shows `MERGED` and a commit, and
+`git pull --ff-only` on main brings it in. Why: on 2026-12-06 one chained command
+(`gh pr edit ... && gh pr merge ...; ... git push origin --delete ci/s8-actions`) failed at the edit,
+skipped the merge, and still deleted the unmerged PR branch on origin. It was restored from its commit.
