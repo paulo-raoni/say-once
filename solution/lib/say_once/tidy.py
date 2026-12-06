@@ -279,14 +279,14 @@ def report(root, rules):
                          % _merge_cmd(o["id"], n["id"]))
         sections.append(lines)
     if hits:
-        lines = ["CLAUDE.md lines outside the say-once block:"]
+        lines = ["The project's own CLAUDE.md, lines outside the say-once block:"]
         for kind, n, text, rule in hits[:HAND_MAX]:
             if kind == "repeat":
                 lines.append("- line %d %s repeats rule %s: propose removing this line or "
                              "merging it into the rule." % (n, q(text), rule["id"]))
             else:
                 lines.append("- line %d %s may contradict rule %s %s: propose removing line %d "
-                             "of CLAUDE.md; rule %s replaces it."
+                             "of CLAUDE.md; rule %s replaces it (the project's own CLAUDE.md)."
                              % (n, q(text), rule["id"], q(rule["text"]), n, rule["id"]))
         if len(hits) > HAND_MAX:
             lines.append("- and %d more line(s); run `say-once tidy` again after these."
@@ -332,8 +332,8 @@ def new_rule_hits(root, store, rule_id):
         if compare_line(rule, text) == "contradiction":
             contra = True
             lines.append("say-once: rule %s may contradict line %d of CLAUDE.md %s: if it does, "
-                         "propose removing line %d of CLAUDE.md; rule %s replaces it."
-                         % (rule_id, n, q(text), n, rule_id))
+                         "propose removing line %d of CLAUDE.md; rule %s replaces it "
+                         "(the project's own CLAUDE.md)." % (rule_id, n, q(text), n, rule_id))
     return lines[:3], contra
 
 

@@ -195,10 +195,16 @@ def lift_targets(command):
 
 # ---------------------------------------------------------------- an automatic check
 
-# A rule that forbids changing a path itself ("never edit generated/", "leave x alone", "frozen")
-# gets its first path glob as `check`, so strikes are counted without Claude choosing to strike.
-# A rule about how to write code inside a path ("never use console.log") gets none, and no rule
-# gets a command check: `npm run lint` is a prefix of the correct `npm run lint -- --fix=false`.
+# Which rule gets which pattern, and when. A rule that forbids changing a path itself ("never edit
+# generated/", "leave x alone", "frozen") gets its first path glob as `check` at `add`
+# (derive_check). A rule about how to write code inside a path ("never use console.log") gets none.
+# A rule that forbids a command gets `{"tool": "Bash", "prefix": ...}` from derive_command_check,
+# not at `add` but when a call is first counted, so `add` stores nothing for it and the pattern is
+# stored with the first strike: the text must negate every mention of the command ("never run npm
+# publish by hand", "use pnpm, not npm") and hold no condition ("without approval", "unless Ana").
+# A rule with no scope gets one only from a backticked command the text negates or from "never
+# run/use <tool> <subcommand>". `npm run lint` is a prefix of the correct `npm run lint --
+# --fix=false`, so a rule that also recommends a command with the same prefix gets none.
 class _Lazy(object):
     """A regex compiled on first use: most hook processes never derive a check."""
 
@@ -281,6 +287,94 @@ def derive_check(rule):
         return None
     # `tool: "Edit"` marks a derived check; a person's `strike` rewrites it to "Write".
     return {"tool": "Edit", "glob": paths[0]}
+
+
+_NEGATIONS = frozenset(("never", "don't", "dont", "not", "no", "avoid", "stop", "cannot", "can't",
+                        "shouldn't", "mustn't"))
+_INSTEAD_OF = _Lazy(r"\binstead\s+of$", re.I)
+_CMD_CONDITIONAL = _Lazy(
+    r"\b(?:without|unless|except|before|after|until|if|ask|asking|confirm|approval|approve|"
+    r"permission|requires?)\b", re.I)
+_CLAUSE_END = _Lazy(r"[,;:!?]|\.(?:\s|$)")
+_BANNED_AFTER = _Lazy(r"^\s*(?:is|are)\s+(?:forbidden|banned|not\s+allowed|deprecated)\b", re.I)
+_BACKTICKED = _Lazy(r"`([^`\n]+)`")
+_NEGATED_RUN = _Lazy(
+    r"\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|can'?t|cannot)\s+"
+    r"(?:ever\s+)?(?:run|use)\s+(?P<what>[^,;:!?\n]*?)(?=[,;:!?]|\.(?:\s|$)|$)", re.I)
+_CMD_WORD = _Lazy(r"^[a-z0-9][a-z0-9._-]*$", re.I)
+_CMD_TAIL = frozenset(("by", "hand", "directly", "manually", "yourself", "here", "now", "again",
+                       "anymore", "ever", "locally"))
+# The tools a rule without scope can name by their first word.
+_TOOLS = frozenset((
+    "npm", "npx", "pnpm", "yarn", "bun", "deno", "node", "pip", "pip3", "python", "python3",
+    "poetry", "uv", "cargo", "go", "make", "git", "gh", "docker", "docker-compose", "kubectl",
+    "terraform", "helm", "brew", "apt", "apt-get", "dotnet", "mvn", "gradle", "bundle", "gem",
+    "rake", "composer", "flyway", "sam", "serverless", "aws", "gcloud", "az", "vercel",
+    "firebase"))
+
+
+def _plain_words(text):
+    return re.sub(r"[`\"]|(?<!\w)'|'(?!\w)", " ", text.replace("\u2019", "'"))
+
+
+def _negated_before(clause_before):
+    words = clause_before.lower().split()[-4:]
+    if any(w.strip(".()") in _NEGATIONS for w in words):
+        return True
+    return bool(_INSTEAD_OF.search(" ".join(words)))
+
+
+def _forbids_command(text, prefix):
+    """True when every whole-word mention of `prefix` in `text` is negated, there is one, and the
+    text holds no condition. `pnpm` holds no mention of `npm`."""
+    if not prefix.split() or _CMD_CONDITIONAL.search(text):
+        return False
+    pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
+    found = False
+    for m in re.finditer(pattern, text, re.I):
+        start = 0
+        for c in _CLAUSE_END.finditer(text, 0, m.start()):
+            start = c.end()
+        end = _CLAUSE_END.search(text, m.end())
+        after = text[m.end():end.start() if end else len(text)]
+        if not (_negated_before(text[start:m.start()]) or _BANNED_AFTER.search(after)):
+            return False
+        found = True
+    return found
+
+
+def _free_text_candidates(raw):
+    """The command prefixes a rule with no scope may forbid: each backticked span, then each
+    "never run/use <tool> <subcommand>" that ends its clause."""
+    for m in _BACKTICKED.finditer(raw):
+        span = " ".join(m.group(1).split())
+        if span and _CMD_WORD.match(span.split()[0]):
+            yield span
+    for m in _NEGATED_RUN.finditer(_plain_words(raw)):
+        words = m.group("what").split()
+        while words and words[-1].lower() in _CMD_TAIL:
+            words.pop()
+        if 2 <= len(words) <= 3 and words[0].lower() in _TOOLS \
+                and all(_CMD_WORD.match(w) for w in words):
+            yield " ".join(words)
+
+
+def derive_command_check(rule):
+    """The `{"tool": "Bash", "prefix": ...}` a rule that forbids a command gets, or None."""
+    if rule.get("check"):
+        return None
+    scope_ = rule.get("scope") or {}
+    text = " ".join(_plain_words(rule.get("text", "")).split())
+    if scope_.get("commands"):
+        candidates = scope_["commands"]
+    elif store_mod.is_global(rule):
+        candidates = _free_text_candidates(" ".join(rule.get("text", "").split()))
+    else:
+        return None
+    for prefix in candidates:
+        if isinstance(prefix, str) and _forbids_command(text, prefix):
+            return {"tool": "Bash", "prefix": prefix}
+    return None
 
 
 # ---------------------------------------------------------------- what breaks a rule
@@ -506,6 +600,13 @@ def on_UserPromptSubmit(payload, ctx):
         return None
 
 
+def _counted(rule):
+    if rule["mode"] == "block":
+        return "is already blocked: no strike is needed"
+    return "has %d of %d strikes already counted" % (min(rule["strikes"], STRIKES_TO_BLOCK),
+                                                      STRIKES_TO_BLOCK)
+
+
 def _cue_line(rules, words, ids):
     scored = []
     for rule in rules:
@@ -524,9 +625,12 @@ def _cue_line(rules, words, ids):
             "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
             "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
+    line += (" say-once counts a break it sees on its own: strike only the breaks it did not "
+             "count, and nothing for a rule that is already blocked.")
     if picks:
         line += " Candidates: " + "; ".join(
-            "%s (%s)" % (r["id"], " ".join(r["text"].split())) for r in picks) + "."
+            "%s (%s) %s" % (r["id"], " ".join(r["text"].split()), _counted(r))
+            for r in picks) + "."
     line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
              "say-once block: save it first with `say-once add … --by person`, then strike it.")
     return line
@@ -591,10 +695,15 @@ def _count(payload, ctx, post=False):
     store = _store(ctx)
     lines = []
     for rule in _rules(ctx):
-        if rule["mode"] != "remind" or not rule["check"]:
+        if rule["mode"] != "remind":
             continue
-        if breaks(rule, tool, tool_input, ctx.root, cwd, payload.get("tool_response"),
-                  post) != "sure":
+        derived = None
+        if not rule["check"]:
+            derived = derive_command_check(rule) if tool == "Bash" else None
+            if not derived:
+                continue
+        if breaks(dict(rule, check=derived) if derived else rule, tool, tool_input, ctx.root,
+                  cwd, payload.get("tool_response"), post) != "sure":
             continue
         rid = rule["id"]
         if not _in_context(ctx, rule) or state.has_item(ctx, STRUCK, rid):
@@ -604,6 +713,8 @@ def _count(payload, ctx, post=False):
             continue  # the once-per-turn cap cannot hold: count nothing
         strikes = rule["strikes"] + 1
         changes = {"strikes": strikes}
+        if derived:
+            changes["check"] = derived  # the block that follows needs it
         if strikes >= STRIKES_TO_BLOCK:
             changes["mode"] = "block"
         store.update(rid, changes)

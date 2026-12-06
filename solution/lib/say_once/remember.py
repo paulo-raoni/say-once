@@ -154,12 +154,14 @@ def _block_report(store, root, rules=None, env=None):
         else:
             lines.append("CLAUDE.md already holds this block; nothing to apply.")
     elif not os.path.exists(claude_md):
-        lines.append("CLAUDE.md does not exist: create it with Write, holding this block:")
+        lines.append("CLAUDE.md does not exist: create it with Write at the project root (the "
+                     "project's own CLAUDE.md, next to .say-once/), holding this block:")
     elif store_mod.block_on_disk(root) is None:
-        lines.append("Append this block to CLAUDE.md with Edit:")
+        lines.append("Append this block to the project's own CLAUDE.md, at the project root, "
+                     "with Edit:")
     else:
-        lines.append("Replace the say-once block in CLAUDE.md (start to end marker) with this, "
-                     "using Edit:")
+        lines.append("Replace the say-once block in the project's own CLAUDE.md, at the project "
+                     "root (start to end marker), with this, using Edit:")
     if secrets.SECRET in block:
         lines.append("The %s marks in this block are deliberate: copy the block exactly as "
                      "printed, marks included." % secrets.SECRET)
@@ -298,7 +300,9 @@ def cmd_add(argv, ctx):
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
-        say(ctx, "This rule is global, so it belongs in CLAUDE.md.")
+        say(ctx, "This rule applies across this project, so it belongs in the project's own "
+             "CLAUDE.md at the project root (next to .say-once/), never in ~/.claude/CLAUDE.md "
+             "or a CLAUDE.md above the project.")
         say(ctx, _block_report(store, ctx.root, env=env))
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
