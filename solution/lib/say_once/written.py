@@ -434,6 +434,12 @@ def _cover(entries, saved, states, old_ids, ended, root=None):
     return moved
 
 
+def _env_values(root):
+    """The .env values for a scan, read only when there is a file to scan: with none, no line is
+    scrubbed and the walk over the project would be for nothing."""
+    return secrets.load_env_values(root) if _candidates(root) else []
+
+
 def load(ctx, force=False, texts=False, blame=False, saved=None):
     """The active written rules. With a data dir the files are read again only when their stamps
     changed (or with `force`, `texts` or `blame`); the rest comes from the ledger. `texts` fills
@@ -445,7 +451,7 @@ def load(ctx, force=False, texts=False, blame=False, saved=None):
     states = _states(root)
     data_dir = getattr(ctx, "data_dir", None)
     if not data_dir:
-        scan = _scan(root, secrets.load_env_values(root))
+        scan = _scan(root, _env_values(root))
         entries = [dict(f, date="") for f in scan["found"]]
         _cover(entries, saved, states, set(), {}, root)
         texts_by = {f["id"]: f["text"] for f in scan["found"]}
@@ -475,7 +481,7 @@ def _refresh(ctx, path, led, sig, saved, states, blame):
     root = ctx.root
     old = {e["id"]: e for e in led["rules"]}
     texts_by = {}
-    scan = _scan(root, secrets.load_env_values(root))
+    scan = _scan(root, _env_values(root))
     new = []
     for f in scan["found"]:
         o = old.get(f["id"], {})
