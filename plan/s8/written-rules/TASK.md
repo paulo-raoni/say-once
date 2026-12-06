@@ -548,3 +548,27 @@ revision makes them part of the task.
     is at line 170.
 15. `on_Stop` writes `saved_seen` only when the set changed.
 16. The decisions lane starts only after one of the three lanes in flight lands.
+
+## Revision 3 (author, fix round from the landing review; the newest revision wins)
+
+Findings 1-5 of the landing review are accepted; its notes are not asked for this round.
+
+1. **Reminders are not bans.** A negation counts only when nothing but run / use / call / execute /
+   invoke / type stands between it and the command. "Do not forget to run `npm test`.", "Don't
+   forget `npm test`.", "Never skip `npm run lint`." and "Do not omit `make check`." give no rule;
+   add them to the extractor table.
+2. **Shell removal of a blocked line's file is refused.** While a written block stands, `_line_guard`
+   also refuses a Bash command that names the block's source file (by its real path, as the line
+   guard already resolves links) with `mv`, `rm`, `git rm`, `git checkout`, `git restore`, `ln`,
+   `cp` onto it, a redirect onto it, or an interpreter one-liner (`python3 -c`, `node -e`,
+   `perl -e`). Tests for the review's five commands. Deeper shell forms stay the known limits the
+   store guard already names.
+3. **An edit that makes the file unread counts as removing the line.** The guard checks the new
+   text against the reader's own file checks (front matter `paths:` on a rules file, the size
+   limit). Tests for both.
+4. Compare path patterns through `scope.normalize_pattern` in the `add` refusal and in "a saved
+   rule covers it"; `--path migrations/` and `--path migrations` match `migrations/**`.
+5. Add the I6 test: a saved rule that expire ends is not repeated in the "ended since the last
+   session" line.
+Remove the dead assignment in `_candidates` while there. No other change. This is the lane's one
+fix round.
