@@ -550,14 +550,15 @@ def _touched(payload, ctx):
 # ---------------------------------------------------------------- read-only shell commands
 
 # A Bash command that can write no file needs no walk after it (an allow-list: anything not
-# named here walks, and so does a command that does not parse plainly).
-_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "which", "stat",
-                  "echo", "printf"}
-_CHECKED_PROGRAMS = {"git", "find"}  # listed, but only with the right arguments
-_GIT_READ = {"status", "log", "diff", "show"}
-_GIT_BRANCH_OK = {"-a", "-r", "-v", "-vv", "--list", "-l", "--show-current", "--all",
-                  "--remotes", "--verbose"}
-_FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir"}
+# named here walks, and so does a command that does not parse plainly). Left off on purpose: git
+# (the repository's own config, attributes and hooks run programs under a plain `git diff`), rg
+# (`--pre` runs a program on each file) and grep (it may be ugrep: `--filter`, `--pager`, `--view`,
+# `--save-config`, `--index`), and printf (`-v NAME` assigns a shell variable: a subscript in NAME runs
+# arithmetic, and `-v PATH` makes a later command run a planted program). Nothing on an
+# argument list can rule those out.
+_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "pwd", "which", "stat", "echo"}
+_CHECKED_PROGRAMS = {"find"}  # listed, but only with the right arguments
+_FIND_ACTIONS = {"-delete", "-rm", "-exec", "-execdir", "-ok", "-okdir"}
 # Redirects that write nothing: to /dev/null, or to another file descriptor.
 _NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])"
                             r"|\d*>&(?:\d+|-)(?=$|[\s;&|])")
@@ -566,21 +567,33 @@ _NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])"
 _NOT_PLAIN = re.compile(r"`|\$\(|[<>]\(|[(){}]|<<|\\\n")
 
 
+def _expands(raw):
+    """True when the shell would rewrite this raw word: an unquoted `$`, glob character or leading
+    `~`, or a `$` inside double quotes. The result can be any option, so the word is not read."""
+    quote = ""
+    i = 0
+    while i < len(raw):
+        c = raw[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "$" or (c == "`" and quote):
+            return True
+        elif quote == '"':
+            quote = "" if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "*?[" or (c == "~" and i == 0):
+            return True
+        i += 1
+    return False
+
+
 def _args_read_only(prog, args):
     """True when `prog` run with `args` writes no file."""
-    if prog == "git":
-        if not args:
-            return False
-        sub, rest = args[0], args[1:]
-        if sub == "branch":
-            return all(a in _GIT_BRANCH_OK or a.startswith(("--sort=", "--format="))
-                       for a in rest)
-        return sub in _GIT_READ and not any(
-            a.startswith(("--output", "--ext-diff", "--textconv")) for a in rest)
     if prog == "find":
         return not any(a in _FIND_ACTIONS or a.startswith(("-fprint", "-fls")) for a in args)
-    if prog == "rg":
-        return not any(a.startswith(("--pre", "--hostname-bin")) for a in args)
     return True
 
 
@@ -606,6 +619,8 @@ def command_is_read_only(command, ctx, cwd=None):
         words = [guard._unquote(w[0]) for w in seg.words]
         prog = words[0]
         if prog not in _READ_PROGRAMS | _CHECKED_PROGRAMS or not _args_read_only(prog, words[1:]):
+            return False
+        if any(_expands(w[0]) for w in seg.words[1:]):
             return False
     return True
 
