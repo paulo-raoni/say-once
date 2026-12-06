@@ -132,3 +132,72 @@ guards: the one-walk tests for writers, other tools keep walking, `build/.env` n
 - Only the owner can confirm: the read-only list's arguments (the words above), and that the extra `.env` locations
   read are acceptable.
 - Timing noise is large; a quiet machine would give tighter numbers.
+
+## Landing review
+
+Reviewer model: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read: TASK.md with both
+revisions, the critique, this audit, and `git diff 78cda12..HEAD`.
+
+### What I ran and saw
+
+- Scope: the diff touches only owned files (`secrets.py`, `scope.py`, `expire.py`, `backstop.py`, `written.py`,
+  the new `tests/test_s8_perf.py`, this audit). No existing test changed. Build items 1-3 and both revisions are
+  implemented as written: one skip set (`secrets.SKIP_DIRS`, today's backstop set), one cap, lazy
+  `field_scrubber`, `written._env_values`, `expire._store` without eager values, and an allow-list built on
+  `guard._Parsed` / `guard._Bash` with no new splitter. Revision 2's attack list is in `ATTACKS`.
+- Lazy `.env` values: no output change found. `Store.env_values` loads on first use with the same
+  `load_env_values` (same per-dispatch cache); `written._env_values` returns `[]` only when there is no
+  candidate file, so there is nothing to scrub; every emitted string still passes `main.build_output`, which
+  loads `output_env_values` whenever an answer holds text.
+- Mutation (mine, a line the executor did not touch). Prediction written first: removing `"-delete"` from
+  `backstop._FIND_ACTIONS` fails exactly one test, `test_s8_perf.BackstopWalk.test_commands_that_can_write_walk_once`,
+  on `PostToolUse: find . -delete`; everything else stays green. Result: 894 run, exactly that failure with that
+  message. Reverted with `git checkout`; `git status --short` empty afterwards.
+- Gates: `python3 -B -m unittest discover -s tests` 894 OK (1 skipped), 39.7 s wall. No-git run OK (74 skipped).
+  `tests/run-py39` OK (77 skipped). `claude plugin validate solution` passed with warnings. `./check` all PASS.
+  `git merge-tree --write-tree origin/main HEAD` clean (origin/main is still 78cda12).
+- Secrets: the diff holds no credential; the test value is a made-up plain phrase.
+- End-to-end, all 23 tests on each model, run by module name (see finding 7 for why not `discover`):
+  - Sonnet: 20 pass. `test_s1_remember` failed once because the model answered in Portuguese (the content was
+    right) and passed on rerun. `test_s6_tidy.test_switch_from_npm_to_pnpm` and
+    `test_s8_jobs23.MergedPrEndsTheRule` fail, and fail the same way on a clean export of main 78cda12: not
+    this lane.
+  - Opus: 22 pass. `test_s6_tidy.test_switch_from_npm_to_pnpm` fails, and fails on main too.
+
+### Findings
+
+1. **High: `sort` writes through an abbreviated long option.** `command_is_read_only` returns True for
+   `sort --o=CLAUDE.md a.txt` and `sort --outp=CLAUDE.md a.txt`; GNU `getopt_long` accepts unique prefixes, and both
+   commands wrote CLAUDE.md in a scratch folder. The same holds for `sort --comp=PROG a.txt` (runs PROG when sort
+   spills to disk). The check only looks for `--output` / `--compress`. Per revision 1, take `sort` off the list
+   (or walk on any `sort` long option).
+2. **High: `sed -i` after the file, and abbreviated.** True for `sed s/a/b/ CLAUDE.md --in-pl` and
+   `sed s/a/b/ CLAUDE.md --i`. GNU sed permutes options, so both edited CLAUDE.md in place. `_args_read_only`
+   stops reading at the first file, and `guard._SED_INPLACE` matches only `--in-place` spelled out. Take `sed`
+   off the list, or reject any word starting with `-` after the script.
+3. **Medium: `>&` followed by a word that starts with a digit or `-`.** True for `ls >&1/../CLAUDE.md` (and
+   `>&-/../CLAUDE.md`, `>&1"/../CLAUDE.md"`). Bash treats `>&WORD` as a file redirect of stdout and stderr when
+   WORD is not only digits or `-`; with a folder named `1` it wrote CLAUDE.md. `_NULL_REDIRECT`'s
+   `\d*>&(?:\d+|-)` has no end lookahead, so it strips `>&1` and leaves no `>`, and `guard._Parsed` drops the target
+   of a `>&` token, so `could_write()` misses it too. Any folder whose name starts with a digit (`2024-notes/`)
+   is enough. Fix: add `(?=$|[\s;&|])` after the fd number, and a test.
+4. **Low: `file --comp`.** True for `file --comp -m x`; the abbreviation of `--compile` writes `x.mgc`. That
+   cannot be an instruction file, but the audit says compile walks. Reject `--c*` or take `file` off.
+5. **Low: git runs programs from config by default.** `git diff`, `git log -p` and `git show` run
+   `diff.external` and textconv drivers without `--ext-diff` / `--textconv`, and `git status` runs
+   `core.fsmonitor`. It needs an earlier write to `.git/config` (a Write there does not walk). Stop remains the
+   backstop of record; say so in the audit's argument, or accept it in writing.
+6. **Informational, pre-existing on main, outside this lane:** `guard.bash_writes_instruction` also returns
+   False for findings 1-3 (`sort --o=CLAUDE.md`, `sed ... --in-pl`, `echo hi >&1/../CLAUDE.md`), so guard's
+   PreToolUse secret-copy check misses them as well. A separate follow-up for guard.
+7. **Informational, pre-existing:** `python3 -B -m unittest discover -s tests/e2e` (the form in the review brief)
+   stops with an ImportError: `tests/test_s8_decisions.py` and `tests/e2e/test_s8_decisions.py` share a module
+   name. Running modules by name, or `discover -s . -t .` from `tests/e2e`, works.
+8. **Informational, pre-existing:** `test_s6_tidy.test_switch_from_npm_to_pnpm` (both models) and
+   `test_s8_jobs23.MergedPrEndsTheRule` (Sonnet) fail on main 78cda12 too.
+
+### Verdict
+
+**Fix.** Findings 1-3 are commands that the allow-list calls read-only and that do write an instruction file, which
+revision 1 says to take off the list. Add each as an attack test (watched failing first), then this lane can land.
+Everything else (the walk counts, lazy loading, the shared skip set, gates, e2e) holds up.
