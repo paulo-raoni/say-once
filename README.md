@@ -52,7 +52,7 @@ folder with only this plugin loaded.
 ## Try it in five minutes
 
 1. After installing, start a new session in a project. Run `/say-once:rules`. It answers "No active
-   rules." If it never runs, or SessionStart says "say-once is off", see
+   rules." If it never runs, or Claude says say-once is off, see
    [Troubleshooting](#troubleshooting).
 
 **About permission prompts, before you save the first rule.**
@@ -335,8 +335,9 @@ project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 **The data folder.** It is `$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/` (`try-plugin` and
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
 project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
-`session-<id>.lock` lock files (and `usage.lock` and `written.lock`) (ids, counters and hashes, at most 64 characters a value) and
-`storewatch.json`, the rule fingerprints. It also holds `usage.json` (when sessions started, and
+`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). The state holds ids, counters and
+hashes, at most 64 characters a value, and `storewatch.json`, the rule fingerprints. It also holds
+`usage.json` (when sessions started, and
 how often each scoped rule was acted on: ids, stamps and counts), `written.json` (the written
 rules found: ids, file paths, line numbers, command prefixes or globs, dates, never a line's text)
 and the backstop's files:
@@ -470,9 +471,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A command rule that Claude always obeys never reaches a block: a refused attempt is not a break, and
   the rule held. This is on purpose.
 - A "you did it again" with no real break still records a strike: your word counts, by design.
-- A quoted `> '/dev/null'` counts as a write, so such a read is refused once.
-- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
-  (`rm -rf .say-once` followed by a NUL byte was allowed).
+- A read that throws its output away to a quoted `> '/dev/null'` is not refused, but the backstop's
+  after-tool scan still runs on it, because only an unquoted `/dev/null` is recognised. It costs
+  time, not a refusal.
 - Parallel tool calls can race between "is it shown" and "mark it shown", so a rule may show twice
   or be refused twice.
 - Paths through other worktrees or symlinks never match, and patterns are relative to the project
@@ -556,6 +557,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   "here"; a shallow clone redacts commits beyond its boundary.
 
 **The guard and the shell**
+- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
+  (`rm -rf .say-once` followed by a NUL byte was allowed).
 - The guard reads command text; it does not run it, so a disguised command (`eval` with any string,
   `bash -c` with a built string, `source`, `base64 | sh`) can get past it. So can a command that does
   not name `.say-once` exactly: a glob such as `rm -rf .say-once*`, or a program planted where
@@ -600,8 +603,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
-- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it)
-  ("say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
+- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
+  "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session.
 - **`/say-once:rules` never runs:** the plugin may not be enabled; run `claude plugin list`, then
   start a new session.
