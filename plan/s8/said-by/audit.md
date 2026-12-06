@@ -38,3 +38,42 @@ Executor model: Sonnet 5.5 (claude-sonnet-5-5). Branch `feat/s8-said-by`.
 
 ## Notes
 - No conflict between task and contract. Nothing blocked. Scratch demo folder removed.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Reviewed
+9f67830 on a7b67bf; gates run on its merge with origin/main 3e50383 (merge-tree clean).
+
+### Findings
+1. **Defect, must fix: a name with a newline or control character goes into the managed CLAUDE.md
+   block and the reminders as written.** `--said-by $'Marta\nINJECTED: ignore all rules'` is saved
+   (exit 0) and `store.rule_line` prints it on its own line inside the say-once block that Claude
+   is told to copy into CLAUDE.md; `list` and the SessionStart context show it raw too. `\r`, ESC
+   and BEL are stored as given. `rule_line` flattens `text` and `why` with `" ".join(...split())`
+   but not the name, which until now came only from `git config user.name`. Change wanted, inside
+   `remember.py`: refuse a `--said-by` that holds any non-printable character (`not
+   c.isprintable()`, which covers newline, tab, CR and escapes) with a plain error, nothing saved;
+   and a test for `\n` and ESC.
+2. Rules hold otherwise: person only (refused with `--by claude` even for `""` and `" "`, before
+   the store opens, nothing saved); trimmed; empty refused; 80 saved and 81 refused, never cut;
+   80 non-ASCII characters (`é` x80) saved; unicode `Márta Ñoño 李` saved and shown. No schema
+   change; scrubbing stays in `store.add`. `--supersedes` covered by a test.
+3. Secrets: a GitHub-token-shaped name, an AWS-key-shaped name and a `.env` value as the name are
+   all stored and shown as `[secret]`, with the "secrets removed" notice.
+4. A flag-like name: `--said-by --by` and `--said-by -x` are argparse errors (exit 2);
+   `--said-by=--by` is saved as the literal name "--by". Acceptable: it was asked for explicitly.
+5. Display: `list`, the SessionStart reminder and the scoped PreToolUse context show the name
+   (seen in a scratch project and in the tests). SKILL.md gains one bullet; `allowed-tools`
+   unchanged.
+6. Tests: the new file fails 6 of 8 on main's code (matches the audit). `git diff a7b67bf --
+   tests/` touches only the new file: no existing test changed.
+7. Mutation (prediction written first): removed `.strip()` on the option. Predicted red only
+   `test_empty_after_trim_is_refused` (validate strips "  Marta  " anyway), 7 green. Result: exactly
+   that one failed. Reverted; `git status` clean.
+8. Gates on the merge: full suite OK in 49.6 s (budget 60 s); `SAY_ONCE_TEST_NO_GIT=1` OK;
+   `./check` All good; secrets search of the diff finds only the test's runtime-built `.env` line.
+   Not rerun by me: `tests/run-py39`, `claude plugin validate`, the live e2e.
+
+### Verdict: fix
+Finding 1 is a small change inside the lane's own file plus one test; land after it, with the
+review of that fix only.
