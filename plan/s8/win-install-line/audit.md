@@ -19,3 +19,5 @@ Verdict: **fix** (one phrase), then land.
 - Contradictions: none. Line 17 ("Needs macOS or Linux"), line 448 ("Native Windows: not supported (it needs `fcntl`)") and line 672 ("macOS or Linux (it uses `fcntl`)") agree. Note: the audit cites lines 446 and 670; they are 448 and 672. Cosmetic.
 - Reading note, not a defect: "never ... without Git Bash" could be read as "with Git Bash it works"; the line's first sentence ("not yet") and line 448 rule that out. It is the owner's wording, kept.
 - `./check`: exit 0, "All good."
+
+Revision 1: changed "the hooks would not start" to "the hooks would fail" in the new README line.

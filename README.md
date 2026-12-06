@@ -44,7 +44,7 @@ then `/plugin install say-once@say-once`, and `/plugin install say-once --market
 paulo-raoni/say-once`). They need a signed-in interactive session, so the owner tests them on
 Monday; use the shell forms until then.
 
-**Native Windows: not yet. On Windows, use WSL2. Never install it in Claude Code on native Windows without Git Bash: the hooks would not start, and every tool call would be blocked.**
+**Native Windows: not yet. On Windows, use WSL2. Never install it in Claude Code on native Windows without Git Bash: the hooks would fail, and every tool call would be blocked.**
 
 Start a new session after installing. Built for macOS and Linux; the tests run on both in CI, and live runs were on Linux (WSL2). It needs
 Python 3.9 or later; details and the other requirements are in [Troubleshooting](#troubleshooting).
