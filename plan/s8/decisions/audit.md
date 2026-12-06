@@ -267,3 +267,22 @@ call is refused (case 13, and seen at hook level).
   reported, left as found.
 
 Verdict: fix
+
+## Fix round
+
+Model: Sonnet (claude-sonnet-5-5). Revision 4 item 1, the only change.
+
+- `secrets.py`: the partial-clone check is now one counted, confined call,
+  `git config --get-regexp "^(extensions\.partialclone|remote\..*\.promisor)$"`. Exit 1 (no such
+  key) means not partial; exit 0, a timeout or any other answer means partial, and every hash of
+  that hook stays redacted. Current git marks a partial clone with `remote.<name>.promisor`, which
+  the old single-key check could miss.
+- Tests: the spy's allowed shape is the new call. New `test_17_the_check_alone_stops_a_real_partial_clone`
+  makes a real `--filter=blob:none` clone with a planted `ext::` remote, removes
+  `GIT_NO_LAZY_FETCH` from the environment, and asserts the only git call is `config`, no
+  `cat-file`, no program run; it repeats with `extensions.partialclone` unset so only
+  `remote.origin.promisor` is left to see.
+- Gates: fast suite OK (792 tests, 32.5 s); no-git run OK (74 skipped); `tests/run-py39` OK (76
+  skipped); `claude plugin validate solution` passed with warnings; `./check` all PASS. A stray
+  `__pycache__` under `solution/lib/say_once` made `test_no_bytecode_written` fail once; I removed
+  it and the suites passed (none left).

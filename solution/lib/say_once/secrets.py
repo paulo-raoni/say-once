@@ -267,6 +267,7 @@ _GIT_CALLS_MAX = 8        # git calls one hook or command may make
 _GIT_SECONDS_MAX = 1.5    # and the time all of them together may take
 _GIT_TIMEOUT = 1.0        # for one call
 _ENV_SUBSTRING_MIN = 7    # a shorter .env value is not matched inside a hash
+_PARTIAL_KEYS = r"^(extensions\.partialclone|remote\..*\.promisor)$"
 _now = time.monotonic
 _GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {}}
 
@@ -319,7 +320,9 @@ def _commit_check(candidate):
     if _GIT["partial"] is None:
         # A partial clone fetches missing objects from its remote (git before 2.45 ignores
         # GIT_NO_LAZY_FETCH): never ask one.
-        probe = _git(["config", "--get", "extensions.partialClone"])
+        # Current git marks one with remote.<name>.promisor too. Any answer but "no such key"
+        # (exit 1) counts as partial.
+        probe = _git(["config", "--get-regexp", _PARTIAL_KEYS])
         _GIT["partial"] = probe is None or probe[0] != 1
         if _GIT["partial"]:
             _GIT["stopped"] = True

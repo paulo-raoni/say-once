@@ -210,7 +210,7 @@ def allowed_shape(args, confined):
     """The only git calls the scrubber may make, and always confined."""
     if confined is not True:
         return False
-    if args == ["config", "--get", "extensions.partialClone"]:
+    if args == ["config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$"]:
         return True
     if len(args) == 3 and args[:2] == ["cat-file", "-e"] and args[2].endswith("^{commit}"):
         return bool(HEX_ARG.match(args[2][:-len("^{commit}")]))
@@ -527,6 +527,37 @@ class RedactedHash(CommitCase):
             out = self.scrub("revert " + fake, root=clone)
         self.assertNotIn(fake, out)
         self.assertFalse(os.path.exists(marker), "the planted program ran")
+
+    def test_17_the_check_alone_stops_a_real_partial_clone(self):
+        origin, _ = self.other_repo("origin3")
+        self.g(origin, "config", "uploadpack.allowFilter", "true")
+        self.g(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        clone = os.path.join(self.tmp, "clone3")
+        r = subprocess.run(["git", "clone", "-q", "--filter=blob:none", "file://" + origin, clone],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=clean_env())
+        if r.returncode != 0:
+            self.skipTest("this git cannot make a partial clone here")
+        marker = os.path.join(self.tmp, "marker3")
+        self.g(clone, "config", "protocol.ext.allow", "always")
+        self.g(clone, "config", "remote.origin.url", "ext::sh -c touch%% %s" % marker)
+        real_env = gitrun.environment
+
+        def without_guard(root, confined):
+            env = real_env(root, confined)
+            env.pop("GIT_NO_LAZY_FETCH", None)
+            return env
+
+        fake = made_up(41)
+        for unset in (None, "extensions.partialclone"):
+            with self.subTest(unset=unset):
+                if unset:  # only remote.origin.promisor is left to see
+                    self.g(clone, "config", "--unset", unset)
+                self.secret_calls.clear()
+                with mock.patch.object(gitrun, "environment", without_guard):
+                    out = self.scrub("revert " + fake, root=clone)
+                self.assertNotIn(fake, out)
+                self.assertEqual([a[0] for a, _ in self.secret_calls], ["config"])
+                self.assertFalse(os.path.exists(marker), "the planted program ran")
 
     def test_partial_clone_config_stops_every_check(self):
         self.g(self.proj, "config", "extensions.partialClone", "origin")
