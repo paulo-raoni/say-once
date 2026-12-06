@@ -135,3 +135,48 @@ main 1127aac. The diff was read; the audit was treated as a claim.
 ## Fix round (revision 2)
 
 printf off the list, `-rm` refused. Attack tests added for both of the reviewer's printf commands, `printf -vPATH %s ./bin`, `printf '%s' a`, and `find . -name CLAUDE.md -rm`. Before the fix all five skipped the walk (probe on the old code); after it none does. Unit tests 902 OK both modes.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer, who did not write the lane. Reviewed
+`1605bb8..3a9c258` (one commit: `fix(backstop): take printf off the read-only list and refuse find -rm`).
+
+### What I ran
+
+- I read the diff. It changes only `_READ_PROGRAMS`, `_FIND_ACTIONS`, the comment above them,
+  ATTACKS in `tests/test_s8_perf.py`, and this audit. Hook output is untouched beyond the filter, so
+  I ran no live tests, as allowed.
+- I read the installed bfs 4.1.1 `-help` myself. Its actions are `-delete -rm -exec -execdir -ok
+  -okdir -exit -fls -fprint -fprint0 -fprintf -limit -ls -print -print0 -printf -printx -prune
+  -quit`. The ones that delete, write a file or run a program are exactly those the code now
+  refuses (`-fprint*` and `-fls` by prefix). The others only print, prune or stop. Flags and
+  options (`-D`, `-O`, `-S`, `-j`, `-f`, `-files0-from`, `-color`) write nothing.
+- Probes on the final list: `\printf -v PATH x`, `'printf' -vPATH x`, `p"rintf" -v PATH x`,
+  `builtin printf ...`, `ls; printf x`, `find . -rm`, `find . '-rm'`, `find . -r\m` all walk.
+  `echo -v x`, `find . -exit`, `find . -limit 1`, `find . -files0-from f`, `stat --printf=%s f`,
+  `which -a ls`, `tail -f --pid=1 a` and `wc --files0-from=f` skip the walk; none of them writes or
+  runs a program.
+- Mutation, with the prediction written first: in `_expands`, `elif c in "*?[" or (c == "~" and i == 0):` made
+  `elif c == "~" and i == 0:`. I predicted that exactly one test would fail
+  (`test_commands_that_can_write_walk_once`) and that exactly `find . -fpr*`, `ls a?` and `ls [a]*`
+  would skip the walk. Result: exactly that. Reverted with `git checkout`;
+  `git status --short` and `git diff HEAD --stat` were both empty.
+- Gates: unit suite 902 OK in 41.2 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `git merge-tree --write-tree origin/main HEAD` clean after `git fetch` (origin/main 1127aac).
+  The secrets search of the new diff found nothing.
+
+### Findings
+
+1. **Finding 1 (printf) is resolved.** printf is off `_READ_PROGRAMS`. Both of my commands and
+   `printf -vPATH %s ./bin` are attack tests, and every first-word form of printf I tried walks. The
+   printf row is corrected.
+2. **Finding 2 (bfs `-rm`) is resolved.** `-rm` is in `_FIND_ACTIONS` and has an attack test. The
+   bfs action list in the find row matches the installed `-help`, and no further action needed
+   refusing.
+3. **No new finding.** I found no hole in ls, cat, head, tail, wc, pwd, which, stat, echo or find
+   as now listed. Note only: an input redirect such as `cat < /dev/tcp/h/1` opens a network
+   connection, but it writes no file and runs no program, so it is outside this list's guarantee.
+
+### Verdict
+
+**Land.**
