@@ -76,3 +76,58 @@ Unit tests: 902 OK in 39 s. `SAY_ONCE_TEST_NO_GIT=1`: OK. `tests/run-py39`: OK (
 ## What only the owner can confirm
 
 Taking grep off the list goes beyond the three programs named; say if a refuse list is preferred.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), fresh context, did not write the lane. Reviewed d946d42 on
+main 1127aac. The diff was read; the audit was treated as a claim.
+
+### What I ran
+
+- Probes of `command_is_read_only` with about 40 commands (options, abbreviations, quoting forms,
+  `$'..'`, `"$x"`, `{a,b}`, `!`, `$((..))`, `\ls`, `'ls'`, `/bin/ls`), and real tries in a scratch
+  folder on bash, GNU find 4.10.0 and the Bash tool's bfs.
+- Mutation, prediction written first: `_expands` line `elif c == "$" or (c == "`" and quote):`
+  made `elif False:`; predicted exactly one failing test (`test_commands_that_can_write_walk_once`)
+  and exactly `ls $X`, `find . $X`, `ls "$X"` skipping. Result: exactly that (902 run, 1 failure).
+  Reverted with `git checkout`; `git status --short` and `git diff HEAD --stat` empty.
+- Gates: unit suite 902 OK in 39.7 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK (69 s);
+  `claude plugin validate solution` passed with warnings; `./check` all PASS;
+  `git merge-tree --write-tree origin/main HEAD` clean (origin/main still 1127aac).
+- Live, sonnet, foreground, normal config: `tests.e2e.test_h1_hardening` and
+  `tests.e2e.test_h3_block`, 3 tests OK.
+- Secrets search of the diff: nothing.
+
+### Findings
+
+1. **High: `printf -v` runs a program.** `printf` stays on the list and its `-v` is not refused.
+   `printf -v x 'a[\x24\x28touch CLAUDE.md\x29]'; printf -v 'y[x]' %s 1` skips the walk, and bash
+   evaluates the array subscript `x` arithmetically, which runs the command substitution stored in
+   it (tried: the file was created). It needs no `$`, `(` or glob in the raw text, so neither
+   `_NOT_PLAIN` nor `_expands` sees it. A second form: `printf -v PATH %s ./bin; ls` skips the walk
+   and runs a planted `./bin/ls` (tried). The audit's printf row ("assigns a shell variable, no
+   file") is wrong. Fix: refuse any printf argument starting with `-v` (bash also takes `-vNAME`),
+   or take printf off the list; add both commands as attacks and keep `printf '%s\n' a` read-only.
+2. **High: bfs `-rm` deletes files.** The Bash tool's `find` is bfs, whose `-rm` is an alias of
+   `-delete`; `_FIND_ACTIONS` lacks it. `find . -name CLAUDE.md -rm` skips the walk (tried: bfs
+   deleted the file). Pre-existing on main, but the lane's find row claims the bfs write actions
+   are covered. GNU find rejects `-rm`, so refusing it costs nothing. Fix: add `-rm` to
+   `_FIND_ACTIONS` with an attack test. Other bfs options (`-D`, `-O`, `-S`, `-j`, `-files0-from`,
+   `-exit`, `-limit`, `-printx`, `-color`) write nothing; neither find abbreviates (`-del`, `-exe`,
+   `-okd`, `-fprin` rejected by both).
+3. **None: no other hole found.** Brace expansion and `$((..))` already walk through `_NOT_PLAIN`;
+   `$'..'` and `"$x"` walk through `_expands`; `!` does nothing in a non-interactive shell; `\ls`,
+   `'ls'` and `"l"s` are ls itself; a path, an assignment or a wrapper first word walks; quoted
+   options (`'-fprint'`, `\-exec`, `-e\xec`) are unquoted before the find check; `<>` is refused by
+   the `>` rule. `ls x=~/a` skips but the tilde becomes a path after `x=`, never an option. ls, cat,
+   head, tail, wc, stat, which, pwd and echo have no writing or program-running option.
+4. **None: taking grep off is sound.** In this Bash tool `grep` is a shell function running the
+   embedded ugrep, with only some ugrep options routed to GNU grep; the plugin cannot tell which grep
+   runs, and ugrep has program-running and file-writing options. The cost is a walk per grep.
+5. **None: the existing-test change.** READ_ONLY lost `git status` and `git log --oneline -5` (the
+   allowed flip) and `grep -rn x src` (follows from finding 4); all three moved to ATTACKS. Other
+   changes are additions; WRITES and the existing ATTACKS are unchanged.
+
+### Verdict
+
+**Fix.** Findings 1 and 2 let a listed command write an instruction file with the walk skipped.
