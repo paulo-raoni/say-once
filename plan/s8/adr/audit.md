@@ -177,3 +177,22 @@ Model: Opus (claude-opus-5-5). Every finding applied with the review's wording; 
 12. ADR 0015: hardening-2's nine extra rounds stated; two-round stop dated to the owner's S8 line; Status and index say "extended 2026-12-05".
 13. ADR 0016: invented reason removed from Context and Alternatives.
 14. ADR 0017: invented reason removed; the alternative is "excluded by the challenge brief".
+
+## Re-review
+
+Model: Opus (claude-opus-5-5), the same reviewing context as the landing review, not the writer.
+
+Checked `git diff cc9628d..HEAD` (be5ebbf): all 14 findings are applied with the review's wording,
+and the README index row for 0015 now says "extended 2026-12-05". Nothing else changed in
+`docs/adr/`. The audit changes are the corrected a70d716 sentence and the "## Fix round" section.
+No new unrecorded reason appeared. The secret-shape grep still hits only the word "task-" in ADR
+0016. `./check`: all PASS.
+
+Non-blocking notes, for a later docs pass if wanted:
+- ADR 0015's lead-in "Extra rounds happened only under the stated exceptions" no longer fits its
+  own list, which now says that hardening-2's extra rounds were outside the rule. A truer lead-in:
+  "Extra rounds are recorded:".
+- A few edited lines are not re-wrapped (ADR 0001 Status and Consequences, ADR 0016 Context).
+  This is cosmetic.
+
+Verdict: land
