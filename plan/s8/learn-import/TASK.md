@@ -62,3 +62,33 @@ read-only). Every finding's "Change wanted" applies. In particular:
 - Part A's fail-first applies only to the nudge test. The other two (a saved `--fails` lesson is
   refused; a plain failing test gets no nudge) are regression guards that pass on main; say so in
   the audit.
+
+---
+
+## Revision 2: the fix round (author, after the landing review in the audit; this section wins)
+
+Part A stands. Fix landing-review finding 1 in part B, for the equal-length case only. Commands
+longer than the rule's command keep today's behaviour; that older gap is already a known limit.
+
+At equal length, allow the command on first use only when the rule plainly recommends it:
+- the rule's text has the "use X, not Y" or "X instead of Y" shape, or a plain "use/run X";
+- no ban, condition or approval word appears anywhere in the text, apart from the negation attached
+  to the rejected alternative Y. That covers words such as only, after, before, approval, approve,
+  permission, ask, unless, until, once, when, if, without, forbidden, never, don't, avoid, review,
+  first, but, with, Fridays, and anything of that kind you find in the code's existing lists.
+  Collect them in one named set.
+- Everything else refuses once, as main did.
+
+Tests:
+- Every reviewer text in finding 1 is a must-refuse test at equal length, all 11 of them.
+- The grading case must still be allowed: "Run them with `npm test`, not Jest" scoped to
+  `npm test`. So must the other allow tests.
+- Show the new must-refuse tests failing on the reviewed code first.
+
+Mutation: write the prediction into the audit before running. Drop the condition-word set, run,
+compare and revert.
+
+Gates: run all of them again, including `tests/run-py39` and `claude plugin validate solution`.
+Merge origin/main in; never rebase. Append "## Fix round" to the audit and commit. This is the one
+fix round. If it cannot be done safely within 40 minutes, stop and report: part B is then cut, and
+part A lands alone.

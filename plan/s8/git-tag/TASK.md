@@ -47,3 +47,26 @@ beyond the end reason); say so. Visible result in the audit: SessionStart output
 Read the critique at `/home/raoni/projects/say-once/plan/s8/git-tag/critique.md` (main checkout,
 read-only) in full. Every finding's "Change wanted" applies; where it and the text above disagree,
 the critique wins.
+
+---
+
+## Revision 2: the fix round (author, after the landing review in the audit; this section wins)
+
+First merge origin/main in, which really is behind (finding 8); never rebase. Then:
+
+1. **Finding 1, must fix.** The "is released", "is shipped" and "ships" phrasings accept a version
+   only when it has a leading `v` or contains a dot. A bare number is never a version, and no `v` is
+   added to a bare number on lookup. Add tests: "part 2 is released", "phase 2 ships" and "Python 2
+   is released" in a repo with a `v2` tag must not end the rule.
+2. **Finding 2, the author's call: do it.** Filter the tag reading with the same stop words the
+   branch reading uses ("the", "it", "this" and the rest), and also with "next", "nightly",
+   "release", "latest" and "stable". A moving or common tag name never ends a rule. Add tests for
+   "until the nightly is tagged" and "until release is tagged" with such tags present.
+3. **Finding 4.** Take a tag name only as a whole token. A name glued to `~`, `:`, `^` or `@` before
+   it gives no lookup, rather than a lookup of the part after the symbol. Add a test.
+4. **Finding 6.** Write down in the audit, as a known limit, that a rule naming two versions ends
+   when either tag exists.
+
+Show each new test failing on the reviewed code first. Run the gates again, all of them, including
+`tests/run-py39` and `claude plugin validate solution`. Correct the audit's merge claim. Append
+"## Fix round" and commit. Do not push. This is the one fix round.
