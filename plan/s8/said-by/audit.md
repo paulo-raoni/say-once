@@ -89,3 +89,28 @@ Executor model: Sonnet 5.5 (claude-sonnet-5-5). Fixes landing-review finding 1.
 - Gates: unittest 1055 tests OK (about 47 s); `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK
   (1055 tests, skipped 78); `claude plugin validate solution` passed with warnings (pre-existing);
   `./check` All good. No existing test changed.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer; did not write the fix. Reviewed
+df7360d..40cf63b; gates on the merge with origin/main 3e50383.
+
+### Findings
+1. Landing-review finding 1 is fixed. `str.isprintable()` runs after the trim and before the
+   length check and the store, and the error is plain. Checked in a scratch project: these are all
+   refused with exit 1 and nothing saved: newline, CR, ESC, tab, BEL, U+2028, U+2029, U+200B
+   (zero width space), U+200D (zero width joiner), U+0085 (NEL), U+00AD (soft hyphen), U+FEFF.
+2. Nothing reaches `rule_line` raw. A newline or U+2028 at either end is removed by the trim and
+   saved as plain "Marta". The only other value that fills the name, `[secret]`, is printable.
+   The name from `git config user.name` (used without `--said-by`) is unchanged from main and
+   outside this lane.
+3. The new test fails on the reviewed code df7360d (5 subtests: newline, CR, ESC, tab, BEL) and
+   passes on 40cf63b. The fix round changed no existing test. The test does not cover U+2028 or a
+   zero-width character; I covered those by hand (finding 1). Minor, not blocking.
+4. Side effect, accepted: a name that uses a zero-width joiner (some emoji, some Indic scripts) is
+   refused. Not a security risk; the person can write the name without it.
+5. Gates on the merge: full suite OK in 48.4 s (budget 60 s); `./check` All good; the diff has no
+   secret shapes. I did not rerun `SAY_ONCE_TEST_NO_GIT=1` this round (it passed in the landing
+   review, and the fix adds no git use).
+
+### Verdict: land
