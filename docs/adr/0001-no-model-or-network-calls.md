@@ -33,6 +33,7 @@ deterministic work.
 - **Differs from the critique's cut:** since S6, `tidy.py` points out possible contradictions with a word
   heuristic (`contradicts`), for Claude to judge; the script never decides that two rules
   contradict.
+- **Update (2026-12-06):** git calls now include `blame` and `cat-file`, all read-only and local, through `gitrun.py`; the shared helpers (PR #50 to #52) did not change this.
 
 ## Decided in
 

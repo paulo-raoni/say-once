@@ -38,6 +38,7 @@ shell form that built the same word one character differently.
   backstop walker catches what they write.
 - Matches the code: `guard.py` keeps `_FIND_READERS`, the plain-word rule and the `xargs`
   allow-list.
+- **Update (2026-12-06):** the backstop's read-only list (`backstop.py`, PR #44 and #46) is an allow-list too: only `ls`, `cat`, `head`, `tail`, `wc`, `pwd`, `which`, `stat`, `echo` and a checked `find` skip the scan.
 
 ## Decided in
 

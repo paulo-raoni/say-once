@@ -34,6 +34,7 @@ hold a secret. Plan v1 kept "the first error line".
 - Matches the code (`failures.py`: `fails` prefixes, `failed` hashes, refused once).
 - **Not complete today:** a piped failing test whose banner falls outside the `tail` window is not
   noticed; the S8 `jobs-2-3` lane closes it (planned, not landed).
+- **Update (2026-12-06):** the piped-test gap was closed in PR #42 (`failures.py`): with no names, no runner result and a cut banner, the run's one non-read-only segment is attributed.
 
 ## Decided in
 
