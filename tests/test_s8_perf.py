@@ -184,6 +184,9 @@ ATTACKS = ["grep x f > out", "ls >> out", "git status; echo k > f", "git status 
            "rg --pr=./x p", "rg pattern", "git status", "git diff", "git log -p", "git branch",
            "git log --oneline -5", "git show", "grep -rn x src", "grep --filter='*:./x' p f",
            "grep --index -r p .", "grep --pager=./x p f",
+           "printf -v x 'a[\\x24\\x28touch CLAUDE.md\\x29]'; printf -v 'y[x]' %s 1",
+           "printf -v PATH %s ./bin; ls", "printf -vPATH %s ./bin", "printf '%s' a",
+           "find . -name CLAUDE.md -rm",
            # an argument the shell rewrites can become any option
            "find . -fpr*", "ls $X", "find . $X", "ls ~", "ls \"$X\"", "ls a?", "ls [a]*"]
 

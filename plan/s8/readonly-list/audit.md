@@ -5,8 +5,8 @@ Planner: Opus 5.5. TASK.md revision 1 followed. No conflict with CLAUDE.md found
 
 ## Result
 
-Programs that stay on the read-only list: ls, cat, head, tail, wc, pwd, which, stat, echo, printf,
-and find (with `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint*` and `-fls` refused).
+Programs that stay on the read-only list: ls, cat, head, tail, wc, pwd, which, stat, echo,
+and find (with `-delete`, `-rm`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint*` and `-fls` refused).
 Off the list: rg, git, and grep (grep is beyond the task's named order; reason below).
 
 Also now walked: any argument the shell would rewrite (unquoted `$`, `*`, `?`, `[`, a leading `~`,
@@ -33,10 +33,10 @@ Real tries were done in `/tmp/claude-1000/.../scratchpad/readonly-exec/` (since 
 | git, option forms | `-c k=v`, `-C dir`, `--git-dir=`, `--work-tree=`, `--exec-path=`, `--config-env` (first word is not a subcommand, or a config is injected); alias (cannot shadow a built-in, but `-c alias.x=!cmd` runs a shell); `--output`, `--ext-diff`, `--textconv`, abbreviations (`--outp`, `--ext`, `--textc`; git accepts unambiguous prefixes), `log/show --output-directory`, `diff --no-index --output`; `branch --contains/--points-at/--sort=/--format=` | from `git help` and git 2.53 man pages, not run | moot: git is off the list. `--sort=`/`--format=` values need no audit for the same reason. `core.pager`/`pager.<cmd>` needs a tty, which a Bash tool call lacks, so it does not run |
 | git, environment | `PAGER=x git log`, `GIT_EXTERNAL_DIFF=x`, `GIT_SSH_COMMAND` | an assignment is the first word, and the first word is matched exactly, so it walks (`FOO=1 ls` already in ATTACKS) | covered; git off anyway |
 | grep | GNU grep 3.12: no option runs a program or writes a file (man page). ugrep 7.8.4 (the embedded grep): `--filter=CMD` runs a program per file, `--pager`, `--view`, `--save-config`, `--config`/`---`, `--index` (writes index files), `-@`; `--help` lists them. The tool's own wrapper function refuses some of them, not `--index`. A real try of `--filter` through the wrapper was refused ("unrecognized option"), and the abbreviation `--fil=` was rejected by ugrep, but that is this build only | `grep --help` of the installed ugrep, real tries of `--filter`/`--fil=`, `/usr/bin/grep --version`. The plugin cannot know which grep a machine runs | off the list (an ugrep with `--filter` or `--index` writes through an option; a refuse list would be a guess) |
-| find | `-delete -exec -execdir -ok -okdir` (refused); `-fprint -fprint0 -fprintf -fls` write a file (refused by the `-fprint*` / `-fls` prefixes). Real try: bfs and GNU find wrote `g0..g3`, `o0..o2` for `-fprint0`, `-fprintf`, `-fls`, `-fprint`. `-D` (debug flags) and `-O` (optimise) write nothing: `find -D rates` printed to the terminal only; bfs `-D` likewise. Abbreviation: both bfs ("Unknown argument; did you mean -fls?") and GNU find ("unknown predicate `-fpr'") refuse `-fpr`, `-ex`, `-fprin`; so no abbreviation. `-fpr*` expanding from a glob is now caught by the expansion rule | man pages / `--help`, real tries | stays, with those options refused (as on main) |
+| find | full action list of the installed bfs 4.1.1 `--help` read. Refused: `-delete`, `-rm` (bfs, deletes), `-exec`, `-execdir`, `-ok`, `-okdir` (run programs), `-fprint`, `-fprint0`, `-fprintf`, `-fls` (write a file). Harmless, allowed: `-exit`, `-limit`, `-ls`, `-print`, `-print0`, `-printf`, `-printx`, `-prune`, `-quit`, `-version`, `-help`. GNU find has the same set minus `-rm`. Earlier text: `-delete -exec -execdir -ok -okdir` (refused); `-fprint -fprint0 -fprintf -fls` write a file (refused by the `-fprint*` / `-fls` prefixes). Real try: bfs and GNU find wrote `g0..g3`, `o0..o2` for `-fprint0`, `-fprintf`, `-fls`, `-fprint`. `-D` (debug flags) and `-O` (optimise) write nothing: `find -D rates` printed to the terminal only; bfs `-D` likewise. Abbreviation: both bfs ("Unknown argument; did you mean -fls?") and GNU find ("unknown predicate `-fpr'") refuse `-fpr`, `-ex`, `-fprin`; so no abbreviation. `-fpr*` expanding from a glob is now caught by the expansion rule | man pages / `--help`, real tries | stays, with those options refused (`-rm` added in the fix round) |
 | wc | `--files0-from=FILE` only reads names | real try on uutils: read, wrote nothing | stays |
 | stat | `--printf`, `--format` only format output | real try: `stat --printf='%n %s\n' f.txt` | stays |
-| printf | `-v VAR` assigns a shell variable, no file (builtin) | real try: `printf -v V '%s' hi` | stays |
+| printf | `-v NAME` (also `-vNAME`) assigns a shell variable; a subscript in NAME is evaluated as arithmetic and can run a command (`printf -v 'y[x]' %s 1` with a prepared `x`), and `printf -v PATH %s ./bin; ls` makes a later command run a planted program. Earlier row ("assigns a shell variable, no file") was wrong | review of the landing round, attacks tested exactly as given | off the list (fix round) |
 | echo | prints; redirects are checked by the existing redirect rule | builtin | stays |
 | ls | `--dired`, `--hyperlink`, `--color` only change output | real try: `ls --dired -l f.txt` | stays |
 | tail | `-f` and `--pid=N` follow a file and may hang, never write | real try: `timeout 2 tail -f --pid=1 f.txt` stayed alive until killed, wrote nothing | stays |
@@ -131,3 +131,7 @@ main 1127aac. The diff was read; the audit was treated as a claim.
 ### Verdict
 
 **Fix.** Findings 1 and 2 let a listed command write an instruction file with the walk skipped.
+
+## Fix round (revision 2)
+
+printf off the list, `-rm` refused. Attack tests added for both of the reviewer's printf commands, `printf -vPATH %s ./bin`, `printf '%s' a`, and `find . -name CLAUDE.md -rm`. Before the fix all five skipped the walk (probe on the old code); after it none does. Unit tests 902 OK both modes.

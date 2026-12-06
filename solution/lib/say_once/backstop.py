@@ -553,10 +553,12 @@ def _touched(payload, ctx):
 # named here walks, and so does a command that does not parse plainly). Left off on purpose: git
 # (the repository's own config, attributes and hooks run programs under a plain `git diff`), rg
 # (`--pre` runs a program on each file) and grep (it may be ugrep: `--filter`, `--pager`, `--view`,
-# `--save-config`, `--index`). Nothing on an argument list can rule those out.
-_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "pwd", "which", "stat", "echo", "printf"}
+# `--save-config`, `--index`), and printf (`-v NAME` assigns a shell variable: a subscript in NAME runs
+# arithmetic, and `-v PATH` makes a later command run a planted program). Nothing on an
+# argument list can rule those out.
+_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "pwd", "which", "stat", "echo"}
 _CHECKED_PROGRAMS = {"find"}  # listed, but only with the right arguments
-_FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir"}
+_FIND_ACTIONS = {"-delete", "-rm", "-exec", "-execdir", "-ok", "-okdir"}
 # Redirects that write nothing: to /dev/null, or to another file descriptor.
 _NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])"
                             r"|\d*>&(?:\d+|-)(?=$|[\s;&|])")
