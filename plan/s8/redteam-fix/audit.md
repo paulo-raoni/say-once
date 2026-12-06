@@ -275,3 +275,21 @@ Ordinary blocker forms: all refused. Trickery forms: notes only. Gates green, me
 clean, no test weakened, timing under 200 ms. The verdict is held by the two false refusals.
 
 Verdict: fix
+
+## Fix round
+
+Model: Sonnet 5.5 (claude-sonnet-5-5). Revision 3 of TASK.md.
+
+- Finding 1: `_TOKENS` now keeps a quoted run inside one word, so `;`, `(`, `)`, `|` and `&` inside quotes
+  never start a segment and the words in an echoed, printed or committed string are not sources.
+- Finding 2: `_Bash.sources` reads a source only from a segment that writes an instruction file (a copy, a
+  link, a redirect, tee, a rules or `.claude` folder destination) or that pipes into one. A link made
+  earlier in the same command (C18) still counts: the earlier `ln` of an instruction file marks its
+  destination. Every A, B and C case is still refused.
+- New control test (`test_quoted_text_and_other_segments_are_not_read`): the review's six commands, with an
+  ordinary lockfile and `go.sum`, are all allowed. The refusal wording is unchanged.
+- Cost: a quoted string is one word, so a literal `bash -c 'cp notes.txt CLAUDE.md'` no longer has its inner
+  source read (it falls under the known "bash -c" limit; the backstop still reports the result).
+- Gates: the file's 50 tests pass; fast suite on the branch 703 tests OK (31 s); the same suite on a
+  throwaway clone with current main merged in (clean merge) 731 tests OK (33 s). The throwaway is removed.
+  No existing test changed.

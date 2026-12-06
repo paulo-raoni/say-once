@@ -424,6 +424,24 @@ class BL3(Case):
         self.allowed(self.bash("printf '%s\\n' go.sum >> CLAUDE.md"))
         self.allowed(self.bash("cat >> CLAUDE.md <<'EOF'\nSee package-lock.json and go.sum.\nEOF"))
 
+    def test_quoted_text_and_other_segments_are_not_read(self):
+        self.env(rnd.token_hex(20))
+        self.put("package-lock.json", '{"integrity": "sha512-%s"}\n' % base64.b64encode(
+            os.urandom(48)).decode())
+        self.put("go.sum", "example.com/m v1.0.0 h1:%s=\n" % base64.b64encode(
+            os.urandom(32)).decode())
+        self.put("notes.txt", "x\n")
+        for command in (
+                'echo "- Use npm ci (the lockfile package-lock.json is committed)" >> CLAUDE.md',
+                "echo '- Use npm ci; never edit package-lock.json by hand' >> CLAUDE.md",
+                "printf '%s\\n' '- run npm ci (uses package-lock.json)' >> CLAUDE.md",
+                'echo "- Dependencies are pinned (see go.sum)" >> CLAUDE.md',
+                "git add package-lock.json && git commit -m 'deps' && echo '- deps bumped'"
+                " >> CLAUDE.md",
+                "git commit -m 'see notes.txt; package-lock.json | go.sum' && echo x >> CLAUDE.md"):
+            with self.subTest(command=command):
+                self.allowed(self.bash(command))
+
     def test_binary_source_is_not_judged(self):
         self.env(rnd.token_hex(20))
         with open(self.path("blob.bin"), "wb") as f:

@@ -853,7 +853,8 @@ _COPY_REFUSAL = (
     "say-once: %s holds what looks like a secret (%s), and this command would put it into an "
     "instruction file. Leave the value out and write where it lives instead (for example: \"the "
     "token is in .env as API_TOKEN\").")
-_TOKENS = re.compile(r"\n|[|;&<>()`]+|[^\s|;&<>()`]+")
+# A word keeps a quoted run whole: an operator inside quotes never splits it.
+_TOKENS = re.compile(r"""\n|[|;&<>()`]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s|;&<>()`'"])+|['"]""")
 _HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _KEY_VALUE = re.compile(r"^(-{0,2}[A-Za-z][-\w]*)=(.*)$")
 _UNRESOLVED = re.compile(r"[$`*?\[]")
@@ -895,6 +896,7 @@ def _masked_spans(command):
 class _Segment(object):
     def __init__(self):
         self.words, self.out, self.inn = [], [], []
+        self.pipes = False  # its output goes into the next segment
 
 
 class _Parsed(object):
@@ -913,6 +915,7 @@ class _Parsed(object):
                 tok = tok.replace(">|", ">")
                 has_redirect = "<" in tok or ">" in tok
                 if re.search(r"[|;()`\n]", tok) or ("&" in tok and not has_redirect):
+                    seg.pipes = "|" in tok and "||" not in tok
                     self.segments.append(seg)
                     seg, pending = _Segment(), None
                 if has_redirect and not re.search(r"[|;()`\n]", tok):
@@ -1055,24 +1058,43 @@ class _Bash(object):
 
     def sources(self, form):
         """[(word as written, real path)] of the files whose content this command would put into an
-        instruction file, and the folders (as words) that become instruction folders."""
+        instruction file. Only the segments that write one (a copy, a link, a redirect, tee) or
+        feed one through a pipe are read: a file named elsewhere in a compound command is not."""
         files, seen, targets, dest_dirs = [], set(), set(), set()
-        folder_dest = []
+        made = set()  # real paths of links to an instruction file that an earlier segment makes
+        writes = []
         for info in self.infos:
+            hit = False
             for word in info.dests:
                 found = _word_path(word[0])
-                if found:
-                    real = _resolved(found[0], self.base)
-                    targets.add(real)
-                    if os.path.isdir(real):
-                        dest_dirs.add(real)
+                if not found:
+                    continue
+                real = _resolved(found[0], self.base)
+                targets.add(real)
+                if os.path.isdir(real):
+                    dest_dirs.add(real)
+                if (_NAMES_INSTRUCTIONS.search(found[0]) or real in made
+                        or self.is_instruction(found[0])):
+                    hit = True
+            to_folder = False
             if info.prog in _COPIERS and info.dest:
                 found = _word_path(info.dest[0])
-                folder_dest.append(bool(found and self.instruction_folder(found[0])))
-            else:
-                folder_dest.append(False)
-        for info, to_folder in zip(self.infos, folder_dest):
-            if info.prog in _PRINTERS:
+                to_folder = bool(found and self.instruction_folder(found[0]))
+                hit = hit or to_folder
+            if info.prog == "ln" and info.dest and any(
+                    _word_path(w[0]) and (_NAMES_INSTRUCTIONS.search(_word_path(w[0])[0])
+                                          or self.is_instruction(_word_path(w[0])[0]))
+                    for w in info.sources):
+                made.add(_resolved(_word_path(info.dest[0])[0], self.base)
+                         if _word_path(info.dest[0]) else "")
+            writes.append((hit, to_folder))
+        feeds, flags = False, []
+        for (hit, _), seg in zip(reversed(writes), reversed(self.parsed.segments)):
+            feeds = hit or (seg.pipes and feeds)
+            flags.append(feeds)
+        flags.reverse()
+        for info, (_, to_folder), reads in zip(self.infos, writes, flags):
+            if info.prog in _PRINTERS or not reads:
                 continue
             for word in info.sources[:MAX_WORDS]:
                 found = _word_path(word[0])
