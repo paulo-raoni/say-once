@@ -156,3 +156,37 @@ A secret that main scrubbed is kept on the branch (finding 1). By the lane's own
    everything else, the protected suites included, stays green. Result: exactly those two failed,
    1023 run. Reverted with `git checkout`; `git status --short` empty and the lookahead present again.
    The checks exercise the stop and are not coupled elsewhere.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5), Revision 2.
+
+- **Finding 1 (blocker), fixed by ordering.** The assign, flag and `-p` passes no longer eat the tail.
+  They only write a private-use mark after `[secret]` when a glued tail exists (the mark char is chosen
+  not to occur in the text). Every other pass (prose, flag, `-p`, entropy, password tokens) then runs on
+  the text as main sees it. Tails are eaten last (`_eat_tails`), only after a marked `[secret]`, and a
+  tail stops before any later `[secret]`. All marks are dropped there. New tests, each failing on the
+  previous commit: `mysql`, `mysqldump`, `mariadb` after an assign tail and after a `--token` tail,
+  with `;`, `&&`, `|`, `||`, `&`, `,` and a backquote, and `password is` / `token was` after an
+  assign tail. One exception, same on main (the flag value itself takes a comma): `--token X,mysql ... -pPW`
+  keeps the password on main and branch, so the flag test skips `,`.
+- **Finding 2, narrowed.** A head takes no tail only when it is made entirely of `$ [ ] ( ) { }`.
+  Pinned: `DB_PASSWORD=#&kd93JslQ`, `SECRET_KEY=%;Zx81kQpw`, `export GITHUB_TOKEN=#&Zx81kQpw7` are
+  scrubbed whole (fail on the previous commit); `"sessions":[[<stamp>, ...` and
+  `DB_PASSWORD=$<mixed case>` stay unchanged.
+- **Comparison re-run.** 33,721 strings (the corpus now includes the review and revision text) plus the
+  111 hand-written texts: 73 differ from main. None has fewer `[secret]` than main; every difference is
+  more scrubbing of a glued tail, or of a value main kept (`DB_PASS=abc|dor9xyz`, `DB_PASSWORD=#&kd93JslQ`).
+- **Finding 3, known limit:** a quoted head keeps a glued tail (`DB_PASSWORD="Zk81mq"|Tt7r`, on main
+  too). Pinned in a test.
+- **Finding 4, more accepted over-scrubbing (pinned, 2026-12-06):** `For tests use
+  PASSWORD=test1234;never in prod` loses `;never`; `./rotate --key=current,next` loses `,next`;
+  `password: required|optional per environment` loses `|optional`.
+- **Finding 5** stays as recorded (tail after a newline or a typed JSON escape is kept, on main too).
+- **Mutation.** Prediction first: calling `_eat_tails` right after the assign pass and between the two
+  flag passes (the old ordering) fails exactly `test_mysql_after_assign_tail`,
+  `test_mysql_after_flag_tail` and `test_prose_after_assign_tail`, and nothing else. Result: exactly
+  those three, 1030 run. Reverted with `git checkout` after the commit; tree clean, no `MUTATION` left.
+- **Gates:** suite 1030 OK (41 s); no-git run OK; run-py39 OK; plugin validate passed; `./check` all
+  PASS; `git diff 7d726e6 -- tests/` shows only the new file; no secrets in the diff;
+  `git merge-tree --write-tree origin/main HEAD` clean against a185699.
