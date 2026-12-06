@@ -37,7 +37,7 @@ class Wrapper(unittest.TestCase):
     def run_without_python(self, *args):
         return subprocess.run(["/bin/sh", BIN] + list(args), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env={"PATH": self.bin}, cwd=self.tmp)
+                              universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"}, cwd=self.tmp)
 
     def test_no_python_session_start(self):
         r = self.run_without_python("hook", "SessionStart")

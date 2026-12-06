@@ -301,9 +301,13 @@ class Hooks(ScopeCase):
         os.symlink(self.proj, link)
         self.rule(paths=["api/**"])
         out = self.pre("Read", file_path=os.path.join(link, "api", "app.py"))
-        self.assertEqual(out, {})  # the link is not the root or its realpath
-        out = self.pre("Read", file_path=os.path.join(os.path.realpath(self.proj), "api", "x"))
+        # The owner's answer of 2026-12-06 reverses the S2 limit: a file path that reaches the
+        # project through a link counts as inside.
         self.assertIn("validate_payload", out.get("additionalContext", ""))
+        # The first rule was shown by the link read; a second rule is shown by the real path.
+        self.rule(text="Every handler logs with log_call", paths=["api/**"])
+        out = self.pre("Read", file_path=os.path.join(os.path.realpath(self.proj), "api", "x"))
+        self.assertIn("log_call", out.get("additionalContext", ""))
 
     def test_rules_for_call(self):
         rid = self.rule(paths=["api/**"])

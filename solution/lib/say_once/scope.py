@@ -156,12 +156,17 @@ def relpath_of(path, root, cwd=None):
     path = _clean(os.path.expanduser(path))
     if not path.startswith("/"):
         path = _clean(cwd or root).rstrip("/") + "/" + path
-    path = os.path.normpath(path).replace("\\", "/")
-    for base in _bases(root):
-        if path == base:
-            return ""
-        if path.startswith(base.rstrip("/") + "/"):
-            return path[len(base.rstrip("/")) + 1:]
+    bases = _bases(root)
+    # The direct compare comes first, so a link inside the project keeps its own name. Then the
+    # same file through a symlinked folder (macOS: /var is /private/var) counts as inside: the
+    # joined absolute path is resolved, never a raw relative one.
+    for form in (os.path.normpath(path), os.path.realpath(path)):
+        form = form.replace("\\", "/")
+        for base in bases:
+            if form == base:
+                return ""
+            if form.startswith(base.rstrip("/") + "/"):
+                return form[len(base.rstrip("/")) + 1:]
     return None
 
 

@@ -20,6 +20,14 @@ BIN = os.path.join(SOLUTION, "bin", "say-once")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
+def scrubbed(text, max_len=None):
+    """`text` as the plugin prints it: through its own scrubber (secrets.scrub, the call behind
+    remember.say and backstop._shown). A random-looking temp folder name, as macOS's
+    /var/folders/xx/<32 characters>/T, is redacted there, so expected paths pass through it too."""
+    from say_once import secrets
+    return secrets.scrub(text, [], max_len=max_len)[0]
+
+
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 
 # SAY_ONCE_TEST_NO_GIT=1: every test project is a bare folder, no .git and no CLAUDE.md.

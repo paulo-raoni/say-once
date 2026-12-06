@@ -19,7 +19,10 @@ good() {
 }
 
 py=
-if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+# SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS=1 exists only for the test suite: it skips every fixed
+# macOS path below (Homebrew, /usr/local, /usr/bin) and keeps only the PATH lookup, so the
+# no-Python tests also see no Python on a Mac that has one. Nothing else sets it.
+if [ "$(uname -s 2>/dev/null)" = Darwin ] && [ "${SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS-}" != 1 ]; then
   # Never touch the /usr/bin/python3 shim unless the Command Line Tools are installed:
   # without them it opens an install dialog.
   for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
