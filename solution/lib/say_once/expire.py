@@ -556,6 +556,11 @@ def _head_hash(ctx):
 
 # ---------------------------------------------------------------- ending rules
 
+def _ended_line(rec, in_block):
+    tail = "; it is still listed in CLAUDE.md." if in_block else "."
+    return "say-once: rule ended: %s (%s)%s" % (rec["text"], rec["status_reason"], tail)
+
+
 def _end_rules(ctx, store):
     """Expire every active rule whose condition is met; return (lines, ids ended)."""
     lines, ended = [], set()
@@ -571,12 +576,7 @@ def _end_rules(ctx, store):
             in_block = store_mod.in_block_on_disk(ctx.root, rule)
             rec = store.update(rule["id"], dict(changes, status="expired", status_reason=reason))
             ended.add(rule["id"])
-            if in_block:
-                lines.append("say-once: rule ended: %s (%s); it is still listed in CLAUDE.md."
-                             % (rec["text"], rec["status_reason"]))
-            else:
-                lines.append("say-once: rule ended: %s (%s)." % (rec["text"],
-                                                                 rec["status_reason"]))
+            lines.append(_ended_line(rec, in_block))
         elif changes:
             store.update(rule["id"], changes)
     return lines, ended
@@ -1008,6 +1008,77 @@ def _nudges(ctx, store, prompt):
     return lines
 
 
+# A reference to a pull request. `!N` (GitLab) counts only where the rule's condition used it.
+_PR_WORDS = r"(?:pr|pull\s+request|mr|merge\s+request)\s*#?\s*"
+_PR_REF = re.compile(r"(?i)(?<![\w!#])(?:%s|#)(\d+)(?![\w])" % _PR_WORDS)
+_PR_REF_BANG = re.compile(r"(?i)(?<![\w!#])(?:%s|#|!)(\d+)(?![\w])" % _PR_WORDS)
+_MERGE_WORD = re.compile(r"(?i)\b(?:merge|merged|merges|lands|landed)\b")
+_SAID_MERGED = re.compile(r"(?i)\b(?:merged|landed)\b")
+# Not yet, or not at all: any of these, as a whole word, keeps a sentence from ending a rule.
+_NOT_DONE = re.compile(r"(?i)\b(?:not|never|yet|will|would|should|could|can|may|might|must|going|"
+                       r"about|soon|almost|nearly|revert|reverted|rolled|backed)\b|"
+                       r"n['\u2019]t\b")
+_SENTENCE = re.compile(r"(?:[^.!?;\n]|!(?=\d))+[.!?;\n]*")  # a `!42` ref is no terminator
+_AND_OR = re.compile(r"(?i),|\band\b|\bor\b")
+
+
+def _pr_numbers(text, bang=False):
+    pattern = _PR_REF_BANG if bang else _PR_REF
+    return [int(n) for n in pattern.findall(text)]
+
+
+def _pr_condition(rule):
+    """(condition, PR numbers) when the rule's end is the merge of pull requests, else None.
+
+    Every part of the condition, split on `,`, `and` and `or`, must hold a PR reference, so a
+    condition that joins a PR to something else never ends on the PR alone.
+    """
+    cond = _text_like(rule)
+    if not isinstance(cond, str) or not _MERGE_WORD.search(cond):
+        return None
+    parts = [p for p in _AND_OR.split(cond) if p.strip()]
+    if not parts or not all(_pr_numbers(p, True) for p in parts):
+        return None
+    return cond, sorted(set(_pr_numbers(cond, True))), bool(re.search(r"(?<!\w)!\d", cond))
+
+
+def _merged_in(prompt, bang):
+    """The PR numbers the person said were merged: in a sentence that is not a question, holds
+    `merged` or `landed` outside a when/if/once/until/before clause, and says nothing of not yet."""
+    done = set()
+    for m in _SENTENCE.finditer(prompt):
+        sentence = m.group(0)
+        word = _SAID_MERGED.search(sentence)
+        if "?" in sentence or not word or _CLAUSE_WORD.search(sentence[:word.start()]) \
+                or _NOT_DONE.search(sentence):
+            continue
+        done.update(_pr_numbers(sentence, bang))
+    return done
+
+
+def _pr_merged(ctx, store, prompt):
+    """End every active rule bound to pull requests that the person said were merged."""
+    if not isinstance(prompt, str):
+        return []
+    lines = []
+    for rule in store.list("active"):
+        bound = _pr_condition(rule)
+        if bound is None:
+            continue
+        cond, numbers, bang = bound
+        if not numbers or not set(numbers) <= _merged_in(prompt, bang):
+            continue
+        names = ["PR #%d" % n for n in numbers]
+        said = names[0] + " was" if len(names) == 1 else \
+            "%s and %s were" % (", ".join(names[:-1]), names[-1])
+        in_block = store_mod.in_block_on_disk(ctx.root, rule)
+        rec = store.update(rule["id"], {
+            "status": "expired",
+            "status_reason": "held until '%s'; the person said %s merged" % (cond, said)})
+        lines.append(_ended_line(rec, in_block))
+    return lines
+
+
 def on_UserPromptSubmit(payload, ctx):
     try:
         _cache(ctx, fresh=True)
@@ -1020,6 +1091,7 @@ def on_UserPromptSubmit(payload, ctx):
             state.set(ctx, "head", digest)
             ended_lines, _ = _end_rules(ctx, store)
             lines += ended_lines
+        lines += _pr_merged(ctx, store, payload.get("prompt"))
         lines += _nudges(ctx, store, payload.get("prompt"))
         return _answer(ctx, lines)
     except Exception:
