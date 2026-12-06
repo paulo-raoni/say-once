@@ -71,10 +71,9 @@ class PlainEnd(test_expire.ExpireCase):
         rule = self.add(self.TEXT)
         self.assertIsNone(rule.get("until"))
         text = self.prompt("FYI the checkout redesign PR #42 was merged this morning.")
-        self.assertEqual(text, "say-once: rule %s was to last until 'the redesign PR #42 is "
-                         "merged'; the person may have just said it ended. If so, run "
-                         "`say-once forget %s --why \"the redesign PR #42 is merged: done\"`."
-                         % (rule["id"], rule["id"]))
+        self.assertEqual(text, "say-once: rule ended: %s (held until 'the redesign PR #42 is "
+                         "merged'; the person said PR #42 was merged)." % self.TEXT)
+        self.assertEqual(self.get(rule["id"])["status"], "expired")
 
     def test_the_number_must_be_the_same(self):
         self.add("Hold the freeze until PR #42 is merged")
@@ -97,7 +96,8 @@ class PlainEnd(test_expire.ExpireCase):
         rule = self.add("Freeze checkout until the redesign PR #42 is merged")
         ctx = self.ctx()
         text = self.prompt("the redesign PR #42 is merged", ctx)
-        self.assertEqual(text.count(rule["id"]), 2)  # in the line itself, twice, one line
+        self.assertIn("rule ended", text)  # the ended line names no id
+        self.assertEqual(self.get(rule["id"])["status"], "expired")
         self.assertEqual(len(text.splitlines()), 1)
         self.assertEqual(self.prompt("the redesign PR #42 is merged", ctx), "")
 
@@ -147,9 +147,9 @@ class PlainEnd(test_expire.ExpireCase):
         self.assertIn("PR #42 is merged", self.prompt("FYI PR #42 was merged"))
 
     def test_every_key_word_must_be_in_the_prompt(self):
-        self.add("Do not touch checkout until the redesign PR #42 is merged")
-        self.assertEqual(self.prompt("FYI PR #42 was merged"), "")
-        self.assertIn("redesign PR #42", self.prompt("the checkout redesign PR #42 is merged"))
+        self.add("Do not touch checkout until the checkout redesign is merged")
+        self.assertEqual(self.prompt("FYI the redesign is merged"), "")
+        self.assertIn("checkout redesign", self.prompt("the checkout redesign is merged"))
 
     def test_a_rule_with_no_until_word_is_left_alone(self):
         self.add("Run the tests with make test")
@@ -286,11 +286,14 @@ class PipedNode(HookCase):
         self.assertIn("`npm test` failed here", text)
         self.assertIn('--fails "npm test"', text)
 
-    def test_the_banner_is_what_ties_it_to_npm(self):
-        self.assertIsNone(self.ran("node --test test/ 2>&1 | tail -40",
-                                   GRADER_NPM_TEST.split("Error:")[1]))
-        self.assertIsNone(self.ran("npm test 2>&1 | tail -40",
-                                   GRADER_NPM_TEST.split("Error:")[1]))
+    def test_a_cut_banner_still_ties_it_to_the_one_runner_segment(self):
+        # S8 jobs-2-3: the owner's "a piped failing test is noticed" reverses the old pin that
+        # a cut banner gave nothing (the point now lives in tests/test_s8_jobs23.py, case 14).
+        cut = GRADER_NPM_TEST.split("Error:")[1]
+        self.assertIn("`node test/` failed here",
+                      context(self.ran("node --test test/ 2>&1 | tail -40", cut)))
+        self.assertIn("`npm test` failed here",
+                      context(self.ran("npm test 2>&1 | tail -40", cut)))
 
     def test_a_script_run_through_yarn_and_run(self):
         out = GRADER_NPM_TEST.replace("> shop@1.0.0 test", "> shop@1.0.0 e2e")

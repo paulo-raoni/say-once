@@ -436,14 +436,43 @@ def _names_segment(kind, name, words):
     return False
 
 
+_RUNNER_WORDS = ("npm", "yarn", "pnpm", "bun", "npx", "node")
+_TS_ERROR = re.compile(r"\berror TS\d+:")
+
+
+def _first_word(words):
+    words = _strip_env(words)
+    return os.path.basename(words[0]) if words else ""
+
+
+def _only_runner(segs):
+    """The one segment that runs a project script or file, when the output's banner was cut.
+
+    Every other segment is a `cd`-like word or read-only (`tail`, `grep`, a probe). None when two
+    segments could have run it, or the one that did is not npm-like or node.
+    """
+    runners = [w for w in segs if _first_word(w) not in _SKIP_SEGMENT and not is_read_only(w)]
+    if len(runners) != 1 or _first_word(runners[0]) not in _RUNNER_WORDS:
+        return None
+    return runners[0]
+
+
 def attribute(command, text):
-    """The one segment a cannot-run marker in `text` names, or None (none, or ambiguous)."""
+    """The one segment a cannot-run marker in `text` names, or None (none, or ambiguous).
+
+    A `tail` can cut the npm banner that ties "cannot find module" to a script. Then the run is
+    the one npm-like or node segment, unless the output holds a test runner's result (a red test)
+    or a TypeScript error (a code error).
+    """
     if not output_says_unusable(text):
         return None
     segs = segments(command)
     if not segs:
         return None
     names = _names(text)
+    if not names and _NO_MODULE.search(text) and not _RUNNER_RESULT.search(text) \
+            and not _TS_ERROR.search(text):
+        return _only_runner(segs)
     hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
     if len(hits) != 1 or is_read_only(hits[0]):
         return None
@@ -600,7 +629,9 @@ def _nudge(sig, ctx):
 
 
 def on_PostToolUse(payload, ctx):
-    """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker."""
+    """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker.
+
+    A tail that cut the npm banner is handled: see `attribute`."""
     try:
         command = _command(payload)
         if command is None:
