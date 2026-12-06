@@ -1,6 +1,14 @@
 ---
 name: say-once
 description: Save, list and retire the project's agreed rules with the say-once CLI. Use when the person states a decision, preference, constraint or correction ("from now on", "we decided", "never ...", "always ..."), or asks what was agreed, who said it, or why.
+allowed-tools:
+  - Bash(say-once add *)
+  - Bash(say-once list *)
+  - Bash(say-once why *)
+  - Bash(say-once strike *)
+  - Bash(say-once check *)
+  - Bash(say-once tidy *)
+  - Bash(say-once block *)
 ---
 
 # say-once
