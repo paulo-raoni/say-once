@@ -29,7 +29,7 @@ def _path(ctx):
 
 
 @contextlib.contextmanager
-def _locked(path):
+def locked(path):
     """Exclusive lock on a lock file next to the session file, around a read-modify-write."""
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -44,7 +44,8 @@ def _locked(path):
             os.close(fd)
 
 
-def _load(path):
+def load(path):
+    """The dict in the state file `path`; an empty dict when it is missing or unreadable."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -73,7 +74,8 @@ def atomic_write(path, text):
         raise
 
 
-def _save(path, data):
+def save(path, data):
+    """Write `data` to the state file `path` atomically, creating its folder."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     atomic_write(path, json.dumps(data, sort_keys=True) + "\n")
 
@@ -106,7 +108,7 @@ def get(ctx, key, default=None):
     path = _path(ctx)
     if path is None:
         return default
-    return _load(path).get(key, default)
+    return load(path).get(key, default)
 
 
 def set(ctx, key, value):  # noqa: A001 - the name is part of the module's API
@@ -114,10 +116,10 @@ def set(ctx, key, value):  # noqa: A001 - the name is part of the module's API
     path = _path(ctx)
     if path is None:
         return
-    with _locked(path):
-        data = _load(path)
+    with locked(path):
+        data = load(path)
         data[key] = value
-        _save(path, data)
+        save(path, data)
 
 
 def add_item(ctx, key, item):
@@ -126,8 +128,8 @@ def add_item(ctx, key, item):
     path = _path(ctx)
     if path is None:
         return
-    with _locked(path):
-        data = _load(path)
+    with locked(path):
+        data = load(path)
         items = data.get(key)
         if items is None:
             items = []
@@ -138,7 +140,7 @@ def add_item(ctx, key, item):
         items = items + [item]
         _check(key, items)
         data[key] = items
-        _save(path, data)
+        save(path, data)
 
 
 def has_item(ctx, key, item):
@@ -150,11 +152,11 @@ def reset(ctx, key):
     path = _path(ctx)
     if path is None or not os.path.exists(path):
         return
-    with _locked(path):
-        data = _load(path)
+    with locked(path):
+        data = load(path)
         if key in data:
             del data[key]
-            _save(path, data)
+            save(path, data)
 
 
 _SESSION_FILE = re.compile(r"^session-(?:[0-9a-fA-F-]{36}|unknown)\.(json|lock)$")

@@ -5,7 +5,6 @@ exception type only); an error in the dispatcher itself means exit 0 and empty s
 Stdout carries only the hook JSON. No stderr line ever holds hook input or a value.
 """
 
-import argparse
 import datetime
 import hashlib
 import importlib
@@ -15,7 +14,7 @@ import re
 import shlex
 import sys
 
-from say_once import secrets, state
+from say_once import cli, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -34,25 +33,6 @@ class Ctx(object):
         self.data_dir = data_dir
         self.session_id = session_id
         self.now = now
-
-
-class Parser(argparse.ArgumentParser):
-    """An ArgumentParser that never echoes a rejected value: it names the option only."""
-
-    def error(self, message):
-        m = re.match(r"argument ([^:]+):", message)
-        if m:
-            what = "a bad value for %s" % m.group(1).split("/")[0]
-        elif message.startswith("unrecognized arguments"):
-            what = "an unknown option or extra argument"
-        elif message.startswith("the following arguments are required"):
-            # Only option names follow; argparse never puts a value here.
-            names = [w.strip(",") for w in message.split(":", 1)[1].split()]
-            what = "missing " + ", ".join(n for n in names if re.match(r"^-{0,2}[A-Za-z_-]+$", n))
-        else:
-            what = "invalid arguments"
-        sys.stderr.write("%s: %s (see %s --help)\n" % (self.prog, what, self.prog))
-        raise SystemExit(2)
 
 
 def err(module, exc):

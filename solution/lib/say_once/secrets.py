@@ -447,7 +447,7 @@ _ENV_CODE_EXT = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs",
                  "php", "md"}
 
 
-def _is_env_file(name):
+def is_env_file(name):
     """True for .env, .envrc, .flaskenv and .dev.vars; a name that starts with .env and then
     `.`, `-` or `_`; one that ends in .env; one that holds `.env.` (not when it ends in a code or
     text extension); and env.<stage> or env.<stage>.local. Not the example, sample and template
@@ -460,6 +460,10 @@ def _is_env_file(name):
     if low.startswith(".env") and low[4:5] in (".", "-", "_"):
         return True
     return ".env." in low and low.rsplit(".", 1)[-1] not in _ENV_CODE_EXT
+
+
+# The old private name, kept for a test that still calls it (S8 item 4e removes it).
+_is_env_file = is_env_file
 
 
 def _parse_env_value(raw):
@@ -573,7 +577,7 @@ def _read_env_values(root):
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
     taken, at any length; under any other key only values that are not clearly harmless.
 
-    Reads the env-file family at any depth (see _is_env_file: .env, .env.*, .env-*, .env_*,
+    Reads the env-file family at any depth (see is_env_file: .env, .env.*, .env-*, .env_*,
     *.env, *.env.*, env.<stage>, .envrc, .flaskenv, .dev.vars), at most 200 files, skipping .git,
     the folders in SKIP_DIRS (at most MAX_FOLDERS folders) and the example/sample/template
     files.
@@ -588,7 +592,7 @@ def _read_env_values(root):
             break  # a .env past the cap is not read; backstop's walk tells the person (_cap_note)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
-            if not _is_env_file(name):
+            if not is_env_file(name):
                 continue
             seen += 1
             if seen > _ENV_MAX_FILES:

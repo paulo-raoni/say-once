@@ -91,7 +91,7 @@ def _parts(path):
     return [p for p in re.split(r"[\\/]+", path or "") if p]
 
 
-def _resolved(path, root=None):
+def resolved(path, root=None):
     """The real path of `path` (symlinks followed), relative paths taken from the project."""
     try:
         if root and not os.path.isabs(path):
@@ -103,7 +103,7 @@ def _resolved(path, root=None):
 
 def _paths(path, root=None):
     """The path as written and, when it differs, where it really points."""
-    real = _resolved(path, root)
+    real = resolved(path, root)
     return (path, real) if real != path else (path,)
 
 
@@ -114,7 +114,7 @@ def _in_store(path, root=None):
 _INSTRUCTION_LOWER = tuple(n.lower() for n in INSTRUCTION_NAMES)
 
 
-def _is_instructions(path, root=None, targets=None):
+def is_instructions(path, root=None, targets=None):
     """True for CLAUDE.md, CLAUDE.local.md and .claude/rules by name. With `targets` (what
     backstop.instruction_targets found) also for any path that really is one of them: the same
     real path, the same file (a hard link), or a *.md under a rules folder."""
@@ -132,7 +132,7 @@ def _is_instructions(path, root=None, targets=None):
 
 def _is_target(path, root, targets):
     paths, rules_roots, ids = targets
-    real = _resolved(path, root)
+    real = resolved(path, root)
     if real in paths:
         return True
     if real.lower().endswith(".md") and _under(real, rules_roots):
@@ -148,12 +148,13 @@ def _under(real, roots):
     return any(real == r or real.startswith(r + os.sep) for r in roots)
 
 
-def _instruction_targets(root):
+def instruction_targets(root):
     """(real paths, rules roots, (dev, ino) pairs) of the instruction files the backstop walk finds
     in `root`. One walk per call, nothing kept between calls."""
     if not root:
         return (), (), ()
-    # backstop imports guard, so the import is here and not at the top of the file.
+    # backstop imports guard, so the import is here and not at the top of the file. The cycle stays:
+    # a top-level import changes which modules load, and so what secrets.own_text returns.
     from say_once import backstop
     return backstop.instruction_targets(root)
 
@@ -215,7 +216,8 @@ def _normalise_ids(text):
     return "".join(out), segments
 
 
-def _to_original(segments, offset, is_end):
+def to_original(segments, offset, is_end):
+    """Map an offset in the normalised text back to the original text, through `segments`."""
     for nstart, ostart, nlen, olen in segments:
         if nstart <= offset < nstart + nlen or (is_end and offset == nstart + nlen):
             if nlen == olen:
@@ -256,7 +258,7 @@ def judge_text(text, env_values=()):
         if found is None:
             placed = False
         else:
-            spans.extend((_to_original(segments, a, False), _to_original(segments, b, True))
+            spans.extend((to_original(segments, a, False), to_original(segments, b, True))
                          for a, b in found)
     return sorted(kinds), (_merge(spans) if placed else [])
 
@@ -865,7 +867,8 @@ _NO_TARGET_DIR = re.compile(r"^-[A-Za-z]*[Tn]|^--no-target-directory$")
 MAX_WORDS = 200
 
 
-def _unquote(word):
+def unquote(word):
+    """The word with its quote and backslash characters removed."""
     return re.sub(r"['\"\\]", "", word)
 
 
@@ -899,7 +902,7 @@ class _Segment(object):
         self.pipes = False  # its output goes into the next segment
 
 
-class _Parsed(object):
+class Parsed(object):
     """A command as words with their offsets, in segments: the words of each simple command, its
     redirect targets, its input files. Heredoc bodies are left out."""
 
@@ -942,7 +945,7 @@ def _word_path(raw):
     if m:
         offset = m.start(2)
         raw = m.group(2)
-    word = _unquote(raw)
+    word = unquote(raw)
     if not word or word.startswith("-") or len(word) > 1024 or _UNRESOLVED.search(word):
         return None
     return os.path.expanduser(word), offset
@@ -952,7 +955,7 @@ class _Info(object):
     """What one command segment does with its words."""
 
     def __init__(self, seg):
-        words = _command_words([_unquote(w[0]) for w in seg.words])
+        words = _command_words([unquote(w[0]) for w in seg.words])
         raw = seg.words[len(seg.words) - len(words):] if words else []
         self.prog = os.path.basename(words[0]) if words else ""
         self.dests, self.sources, self.dest, self.no_dir = [], [], None, False
@@ -992,32 +995,32 @@ class _Info(object):
             self.sources.extend(operands)
 
 
-class _Bash(object):
+class Bash(object):
     """One Bash command seen through where its words really point."""
 
     def __init__(self, command, ctx, cwd):
         self.command, self.root = command, ctx.root
         self.base = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else ctx.root
-        self.parsed = _Parsed(command)
+        self.parsed = Parsed(command)
         self.infos = [_Info(seg) for seg in self.parsed.segments]
         self._targets = None
 
     def targets(self):
         if self._targets is None:
-            self._targets = _instruction_targets(self.root)
+            self._targets = instruction_targets(self.root)
         return self._targets
 
     def could_write(self):
         for seg, info in zip(self.parsed.segments, self.infos):
-            if any(_unquote(w[0]) != "/dev/null" for w in seg.out) or info.prog in _WRITERS:
+            if any(unquote(w[0]) != "/dev/null" for w in seg.out) or info.prog in _WRITERS:
                 return True
             if info.prog == "sed" and _SED_INPLACE.search(
-                    " ".join(_unquote(w[0]) for w in seg.words)):
+                    " ".join(unquote(w[0]) for w in seg.words)):
                 return True
         return bool(_ONE_LINER.search(self.command))
 
     def is_instruction(self, path, base=None):
-        return _is_instructions(path, base or self.base, self.targets())
+        return is_instructions(path, base or self.base, self.targets())
 
     def alias(self):
         """The command with every word that really is an instruction file written as CLAUDE.md,
@@ -1038,13 +1041,13 @@ class _Bash(object):
         return form
 
     def instruction_folder(self, path):
-        for candidate in (path, _resolved(path, self.base)):
+        for candidate in (path, resolved(path, self.base)):
             low = [p.lower() for p in _parts(candidate)]
             if low and low[-1] == ".claude":
                 return True
             if any(low[i] == ".claude" and low[i + 1] == "rules" for i in range(len(low) - 1)):
                 return True
-        return _under(_resolved(path, self.base), self.targets()[1])
+        return _under(resolved(path, self.base), self.targets()[1])
 
     def _candidates(self, path, info):
         bases = [self.base]
@@ -1069,7 +1072,7 @@ class _Bash(object):
                 found = _word_path(word[0])
                 if not found:
                     continue
-                real = _resolved(found[0], self.base)
+                real = resolved(found[0], self.base)
                 targets.add(real)
                 if os.path.isdir(real):
                     dest_dirs.add(real)
@@ -1085,7 +1088,7 @@ class _Bash(object):
                     _word_path(w[0]) and (_NAMES_INSTRUCTIONS.search(_word_path(w[0])[0])
                                           or self.is_instruction(_word_path(w[0])[0]))
                     for w in info.sources):
-                made.add(_resolved(_word_path(info.dest[0])[0], self.base)
+                made.add(resolved(_word_path(info.dest[0])[0], self.base)
                          if _word_path(info.dest[0]) else "")
             writes.append((hit, to_folder))
         feeds, flags = False, []
@@ -1113,7 +1116,7 @@ class _Bash(object):
                         if _NAMES_INSTRUCTIONS.search(found[0]) or self.is_instruction(path):
                             continue
                         seen.add(path)
-                        files.append((_unquote(word[0]), path))
+                        files.append((unquote(word[0]), path))
         return files
 
 
@@ -1121,7 +1124,7 @@ def _folder_files(folder, dest):
     """The files under `folder` that would become instruction files when it is linked or copied to
     `dest`: *.md for a rules folder; for a .claude folder, CLAUDE.md, CLAUDE.local.md and rules."""
     out = []
-    dest_name = _parts(_unquote(dest[0]))[-1].lower() if _parts(_unquote(dest[0])) else ""
+    dest_name = _parts(unquote(dest[0]))[-1].lower() if _parts(unquote(dest[0])) else ""
     tops = []
     if dest_name == ".claude":
         for name in sorted(os.listdir(folder)):
@@ -1149,12 +1152,13 @@ def _copied_secret(bash, form, ctx):
             info.prog in _COPIERS and info.dest and (_word_path(info.dest[0]) or ("",))[0]
             and bash.instruction_folder(_word_path(info.dest[0])[0]) for info in bash.infos)):
         return None
-    # backstop imports guard, so the import is here and not at the top of the file.
+    # backstop imports guard, so the import is here and not at the top of the file. The cycle stays:
+    # a top-level import changes which modules load, and so what secrets.own_text returns.
     from say_once import backstop
     env_values = secrets.load_env_values(ctx.root) if ctx.root else []
     read = count = 0
     for written, real in bash.sources(form)[:backstop.MAX_FILES]:
-        if secrets._is_env_file(os.path.basename(real)):
+        if secrets.is_env_file(os.path.basename(real)):
             return {"deny": _COPY_REFUSAL % (written, "env file")}
         try:
             with open(real, "rb") as f:
@@ -1164,7 +1168,7 @@ def _copied_secret(bash, form, ctx):
         read += len(data)
         if b"\0" in data[:8192]:
             continue
-        kinds = sorted({hit[3] for hit in backstop._judge_file(
+        kinds = sorted({hit[3] for hit in backstop.judge_file(
             data.decode("utf-8", "replace"), env_values)})
         if kinds:
             return {"deny": _COPY_REFUSAL % (written, ", ".join(kinds))}
@@ -1184,8 +1188,8 @@ def on_PreToolUse(payload, ctx):
             return None
         if _in_store(path, ctx.root):
             return {"deny": STORE_REFUSAL}
-        if _is_instructions(path, ctx.root) or (
-                ctx.root and _is_instructions(path, ctx.root, _instruction_targets(ctx.root))):
+        if is_instructions(path, ctx.root) or (
+                ctx.root and is_instructions(path, ctx.root, instruction_targets(ctx.root))):
             kinds = _secret_kinds(_new_texts(tool_input), ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, os.path.basename(path))}
@@ -1196,7 +1200,7 @@ def on_PreToolUse(payload, ctx):
             return None
         if bash_writes_store(command):
             return {"deny": STORE_REFUSAL}
-        bash = _Bash(command, ctx, payload.get("cwd"))
+        bash = Bash(command, ctx, payload.get("cwd"))
         form = bash.alias()
         if any(_NAMES_INSTRUCTIONS.search(c) and bash_writes_secret_source(c)
                for c in inner_commands(form)):

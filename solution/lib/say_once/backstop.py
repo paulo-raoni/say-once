@@ -146,7 +146,7 @@ def _walk_project(root, found):
                     elif os.path.realpath(path) not in walked:
                         _walk_rules(path, found, folders, walked)
         for name in sorted(filenames):
-            if secrets._is_env_file(name) and len(found.env) < 200:
+            if secrets.is_env_file(name) and len(found.env) < 200:
                 try:
                     st = os.stat(os.path.join(dirpath, name))
                     found.env.append("%s:%d:%d" % (os.path.join(rel, name), st.st_size,
@@ -248,7 +248,7 @@ def _kind(kinds):
     return ordered[0] if ordered else "secret"
 
 
-def _judge_file(text, env_values):
+def judge_file(text, env_values):
     """[(line number, strong, text of the line's spans, kind)] for one file's text."""
     kinds, spans = guard.judge_text(text, env_values)
     if not kinds:
@@ -271,7 +271,7 @@ def _judge_file(text, env_values):
         kinds, spans = guard.judge_text(masked, env_values)
         if not spans:
             return []
-        spans = [(guard._to_original(segments, a, False), guard._to_original(segments, b, True))
+        spans = [(guard.to_original(segments, a, False), guard.to_original(segments, b, True))
                  for a, b in spans]
     starts = _line_starts(text)
     by_line = {}
@@ -285,6 +285,10 @@ def _judge_file(text, env_values):
         out.append((index + 1, bool(STRONG.intersection(found)),
                     "\0".join(by_line[index] + [lines[index].strip()]), _kind(found)))
     return out
+
+
+# The old private name, kept for a test that still calls it (S8 item 4e removes it).
+_judge_file = judge_file
 
 
 # ---------------------------------------------------------------- stored state
@@ -409,7 +413,7 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
         if env is None:
             env = secrets.load_env_values(ctx.root) if ctx.root else []
         hits = []
-        for line, strong, spanned, kind in _judge_file(text, env):
+        for line, strong, spanned, kind in judge_file(text, env):
             hits.append([book.digest(path, spanned), line, strong, kind])
         files[pk] = {"stamp": stamp, "path": path, "hits": hits}
     if replace_all and not above:
@@ -539,7 +543,7 @@ def _touched(payload, ctx):
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not isinstance(path, str) or not path:
         return None, 0
-    real = guard._resolved(path, ctx.root)
+    real = guard.resolved(path, ctx.root)
     try:
         links = os.stat(real).st_nlink
     except OSError:
@@ -606,17 +610,17 @@ def command_is_read_only(command, ctx, cwd=None):
     if ">" in _NULL_REDIRECT.sub("", command):
         return False
     try:
-        if guard._Bash(command, ctx, cwd).could_write():
+        if guard.Bash(command, ctx, cwd).could_write():
             return False
-        parsed = guard._Parsed(command)
+        parsed = guard.Parsed(command)
     except Exception:
         return False
     for seg in parsed.segments:
-        if seg.out and any(guard._unquote(w[0]) != "/dev/null" for w in seg.out):
+        if seg.out and any(guard.unquote(w[0]) != "/dev/null" for w in seg.out):
             return False
         if not seg.words:
             continue
-        words = [guard._unquote(w[0]) for w in seg.words]
+        words = [guard.unquote(w[0]) for w in seg.words]
         prog = words[0]
         if prog not in _READ_PROGRAMS | _CHECKED_PROGRAMS or not _args_read_only(prog, words[1:]):
             return False
@@ -641,8 +645,8 @@ def _after_tool(payload, ctx):
             return None
         if links > 1:
             mode = "tree"
-        elif guard._is_instructions(real, ctx.root) or guard._is_instructions(
-                real, ctx.root, guard._instruction_targets(ctx.root)):
+        elif guard.is_instructions(real, ctx.root) or guard.is_instructions(
+                real, ctx.root, guard.instruction_targets(ctx.root)):
             mode = "file"
         else:
             return None

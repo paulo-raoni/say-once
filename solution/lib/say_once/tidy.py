@@ -14,7 +14,7 @@ import re
 
 from say_once import common, remember, secrets, state, usage
 from say_once import store as store_mod
-from say_once.main import Parser
+from say_once.cli import Parser
 
 PENDING = "tidy_pending"
 REPORT_MAX = 40
@@ -435,7 +435,7 @@ def cmd_supersede(argv, ctx):
     remember.say(ctx, "superseded %s by %s" % (a.old, a.by))
     if store_mod.is_global(old) or store_mod.is_global(new) \
             or store_mod.in_block_on_disk(ctx.root, old):
-        remember.say(ctx, remember._block_report(store, ctx.root))
+        remember.say(ctx, remember.block_report(store, ctx.root))
     else:
         remember.say(ctx, "Both rules are scoped; CLAUDE.md does not change.")
     return 0

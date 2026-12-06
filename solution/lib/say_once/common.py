@@ -36,6 +36,8 @@ def who_labeled(rule):
 def scrubbed(ctx, text):
     """`text` with the project's .env values and every secret shape taken out, prose pass on.
     (enforce, failures)"""
+    # Lazy; the cycle common <-> secrets stays: secrets imports common, and moving the import changes
+    # which modules a command loads, and so what secrets.own_text returns.
     from say_once import secrets
     clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
     return clean
@@ -45,6 +47,8 @@ def scrubbed_fields(ctx, text):
     """The same without the prose pass, for a line whose fields were scrubbed one by one: the
     scrubber would read "(why: ..." as part of the rule's text. (scope, and enforce's answers
     that say fields_scrubbed)"""
+    # Lazy; the cycle common <-> secrets stays: secrets imports common, and moving the import changes
+    # which modules a command loads, and so what secrets.own_text returns.
     from say_once import secrets
     clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root), use_prose=False)
     return clean
@@ -75,6 +79,7 @@ def answer_lines(lines):
 
 def store(ctx):
     """A Store for the project whose `list` reads the rule list through the per-dispatch cache."""
+    # Lazy; the cycle common <-> store (through secrets) stays, for the same reason as `secrets` above.
     from say_once import store as store_mod
     st = store_mod.Store(ctx.root, now=ctx.now)
     read = st.list  # the Store's own, which reads the files
@@ -101,6 +106,7 @@ def rules(ctx, status=None, root=None, read=None):
     share one ctx, as a test's handler calls do). Every call returns a fresh deep copy, so a caller
     that changes a rule cannot change what the next caller reads.
     """
+    # Lazy; the cycle common <-> store (through secrets) stays, for the same reason as `secrets` above.
     from say_once import store as store_mod
     root = ctx.root if root is None else root
     held = getattr(ctx, "_say_once_rules", None)
