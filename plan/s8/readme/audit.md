@@ -308,3 +308,67 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). README wording only; no code, no tests
 | 14 | Unchanged: the GitHub render is the author's to look at after the push | |
 
 The "once per turn" strike claim and the claim-table rows 17, 54, 58, 61, 64, 65, 68, 72 and 75 now read as above. `./check` all PASS. The code was not touched, so the earlier suite and py39 results stand.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer. Diff c210e2d..8a2a844. I checked
+each changed sentence against the code myself, not against the fix-round table.
+
+### What I ran
+
+- `git diff c210e2d..HEAD`: only README.md and this audit changed.
+- Every README hunk maps to a landing finding. No other sentence changed.
+- `./check`: all PASS.
+- Probes, in a scratch git project with `bin/say-once hook PreToolUse` and fresh session ids. A rule
+  `--path 'generated/**'` was in force for the first three:
+  - `cat generated/a.js > '/dev/null'`, `> "/dev/null"`, `grep ... > '/dev/null'`,
+    `ls generated > '/dev/null'`, and `cd generated && echo k > '/dev/null'`: each gave context
+    only, with no refusal.
+  - `scope.bash_touches` reads the single-quoted form as a read and the double-quoted form as a
+    write.
+  - A NUL-terminated `rm -rf .say-once` was allowed, and the plain form refused.
+- The earlier probes still hold for the other changed sentences:
+  - branch deletion ends the rule, and only an armed tip counts (`expire._branch`);
+  - the tidy misses are the reversed pairs;
+  - `PASSWORD=Tr0ub4&x=9` gives `[secret]&x=9`;
+  - `DB_PASSWORD="Zk81mq"|Tt7r` gives `"[secret]"|Tt7r`;
+  - `{ token: ${TOKEN}}` gives `{ token: [secret]`;
+  - an untracked file gives no strike;
+  - one auto strike per rule per turn;
+  - the watcher tells Claude;
+  - `usage.lock` and `written.lock` are in the data folder;
+  - "no module named" gets the nudge.
+
+### Fixed
+
+Findings 1 to 8 and 10 to 13 now read true. The NUL-byte limit is true, but see finding R3.
+
+### Findings
+
+- **R1. Low, the new limit "A quoted `> '/dev/null'` counts as a write, so such a read is refused
+  once" is false as written.**
+  - In scope matching, a single-quoted `'/dev/null'` is unquoted and read as a read. No probe gave a
+    refusal, single- or double-quoted.
+  - The residual from `fix-noise/audit.md` finding 2 is "cautious noise", not a refusal that was
+    seen.
+  - The backstop's `_NULL_REDIRECT` matches only an unquoted `/dev/null`, so such a read does not
+    skip the after-tool scan. That costs time, not a refusal.
+  - Fix: "A redirect to a quoted `'/dev/null'` is not treated as writing nothing everywhere: after
+    such a read the backstop still scans". Or drop the line.
+- **R2. Low, line 55 was not changed (landing finding 9 named it).** "If it never runs, or
+  SessionStart says 'say-once is off'" still implies the person sees the line. Fix: "or Claude says
+  say-once is off".
+- **R3. Info, the NUL-byte limit sits under "Reminders and blocks".** It is a guard limit and belongs
+  under "The guard and the shell".
+- **R4. Info, two sentences read badly after the edit.**
+  - Line 603: "...relays it)" runs on into a second quoted parenthesis with no punctuation between.
+  - Line 338: "lock files (and `usage.lock` and `written.lock`) (ids, counters...)" now reads as if
+    the lock files held the ids.
+  - Both are true, but should be rejoined.
+
+### Verdict
+
+**Fix.**
+- R1 is a false sentence and R2 is a leftover. Both are one-line README edits.
+- R3 and R4 are optional wording.
+- Nothing else is needed for landing.
