@@ -23,6 +23,8 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 ```
 
 - `--by person` when the person said it, `--by claude` when you propose it yourself.
+- `--said-by <name>` (with `--by person`) when someone other than the person typing decided it
+  ("Marta decided we freeze releases": `--said-by Marta`); the rule is then credited to Marta.
 - `--why`: the reason they gave. If no reason was given, save it now without --why, then ask the
   person why, once; when they answer, run `say-once why <id> "<reason>"`. Never end a turn asking
   why without saving. (Left out, the reason is stored as "not given".)

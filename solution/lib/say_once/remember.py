@@ -97,6 +97,8 @@ COMPACT_RESETS = ("shown", "refused", "fails_refused")
 
 # ---------------------------------------------------------------- helpers
 
+SAID_BY_MAX = 80  # longest name `add --said-by` accepts; a longer one is refused, never cut
+
 GIT_TIMEOUT = 5  # seconds for one git call here (the branch tip, the person's name)
 
 
@@ -186,6 +188,9 @@ def cmd_add(argv, ctx):
     p.add_argument("--why", default=store_mod.NOT_GIVEN, help="the reason given")
     p.add_argument("--quote", required=True, help="the person's words, short (cut at 200)")
     p.add_argument("--by", required=True, choices=("person", "claude"), help="who said it")
+    p.add_argument("--said-by", default=None, dest="said_by_name",
+                   help="the name of who decided it, when that is not the person typing "
+                        "(only with --by person; max %d chars)" % SAID_BY_MAX)
     p.add_argument("--path", action="append", default=[], help="glob the rule applies to")
     p.add_argument("--command", action="append", default=[], help="command prefix it applies to")
     p.add_argument("--forbid", help="code the rule bans inside the first --path: a write that "
@@ -202,6 +207,19 @@ def cmd_add(argv, ctx):
     p.add_argument("--anchor", action="append", default=[], help="path the rule talks about")
     p.add_argument("--supersedes", action="append", default=[], help="id of a rule this replaces")
     a = p.parse_args(argv)
+
+    said_by_name = None
+    if a.said_by_name is not None:
+        if a.by != "person":
+            return fail("--said-by names a person, so it goes only with --by person")
+        said_by_name = a.said_by_name.strip()
+        if not said_by_name:
+            return fail("--said-by needs a name")
+        if not said_by_name.isprintable():
+            return fail("--said-by is a name on one line, with no control characters; "
+                        "nothing saved")
+        if len(said_by_name) > SAID_BY_MAX:
+            return fail("--said-by is a name, at most %d characters; nothing saved" % SAID_BY_MAX)
 
     for rid in a.supersedes:
         if not store_mod.ID_RE.match(rid):
@@ -256,7 +274,8 @@ def cmd_add(argv, ctx):
 
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
-        "said_by_name": (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
+        "said_by_name": said_by_name if said_by_name is not None
+        else (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
         "source": {"session_id": ctx.session_id, "quote": a.quote},
         "scope": {"paths": a.path, "commands": a.command, "keywords": a.keyword},
         "fails": a.fails, "until": until_value, "anchors": a.anchor,
