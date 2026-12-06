@@ -1,7 +1,10 @@
 ---
 description: Lift a say-once block on a rule; only the person can (see /say-once:rules for ids)
 argument-hint: <rule id> [the reason]
-allowed-tools: Bash, Edit, Write
+disable-model-invocation: true
+allowed-tools:
+  - Bash("${CLAUDE_PLUGIN_ROOT}/bin/say-once" unblock *)
+  - Bash("${CLAUDE_PLUGIN_ROOT}/bin/say-once" list *)
 ---
 
 The person is lifting the block on a say-once rule. Their words: $ARGUMENTS
