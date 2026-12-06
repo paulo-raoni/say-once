@@ -137,3 +137,47 @@ code merged with origin/main, and pass now. Gates after the fix, on the merged t
 tests OK, 2 skipped, 53.6 s (49 to 54 s over runs); NO_GIT 1097 OK, 88 skipped, 49.4 s;
 `tests/run-py39` 1097 OK, 92 skipped, 92.2 s; `./check` All good; `claude plugin validate
 solution` passes; `git merge-tree` against origin/main clean; no __pycache__ left, tree clean.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5, the same fresh context as the landing review; did not write the fix. Read
+37201ac..099bb63. HEAD merges origin/main 25c72c6; origin/main has since moved to daef3f8
+(learn-import landed, 3 files), so the gates ran on a scratch merge of HEAD with daef3f8 (clean).
+
+### Findings
+1. **Finding 1 fixed.** With tags `v2`, `v1` present: "part 2 is released", "phase 2 ships",
+   "Python 2 is released", "step 1 is shipped" stay live, no tag found.
+2. **Finding 2 fixed for the listed names.** "the nightly is tagged", "release is tagged",
+   "NIGHTLY is tagged", "the Latest is tagged", "It is tagged", "tag Release exists" stay live with
+   those tags present.
+3. **Finding 4 fixed.** "foo~bar", "x:release", "v1~1", "x^bar", "x@bar", "a\bar is tagged" make
+   no match.
+4. **New false-end probes: three held.** "v2 of the app ships" (no match), "the release branch is
+   tagged / ships / is merged" (no tag lookup ends it), "v2.3 is tagged" with only v2.3.0 (live).
+5. **Known limit, not blocking: another product's version.** "Django 5.0 is released", "React 2.0
+   ships", "the API 2.0 is released" end the rule when this repository has a tag `5.0` or `2.0`.
+   The text cannot say whose version it is; it needs a dotted version equal to a local tag, so it
+   is rare. Worth one line in the audit's limits.
+6. **Known limit, not blocking: the stop list is closed.** Other moving or common names still end
+   a rule when such a tag exists: canary, edge, beta, prod, main, current. Same shape as finding 2;
+   the owner may extend the list later.
+7. **Minor: other glued characters.** `#`, `=` or a non-ASCII letter before a name still give a
+   lookup of the tail ("#bar is tagged", "x=bar is tagged", "év2 is tagged" end with those tags).
+   Odd input.
+8. **Minor, safe direction: a quoted name is not read.** "`v2.3.0` is tagged" and "\"v2.3.0\" is
+   tagged" make no match, so the rule keeps its ask line and never ends by itself. Claude often
+   writes names in backticks; a later round could strip quotes.
+9. **Mutations, predicted first (17:07 UTC).** M3, `_LEAD` back to the old class: predicted and
+   got one failure, `test_name_glued_to_a_symbol_is_no_lookup`. M4, drop the twin guard
+   `re.match(r"(?i)v\d|\d+\.\d", twin)`: predicted and got no failure, so that line is untested.
+   Harmless: with the new `_VERSION` it only stops the v-less twin `2` of `v2`. Both reverted;
+   tree status empty.
+10. **Gates on HEAD (the merge).** Suite: 1097 tests OK on HEAD, 2 skipped, 51.3 s; on the merge with daef3f8
+    OK, 2 skipped, 49.6 s (budget 60). `./check`: All good on both. Secrets search of the lane's own
+    diff (expire.py, test_git_tag.py, audit): no hit; the other hits in the range are secrets.py
+    from origin/main, not this lane. Not rerun by me: run-py39, plugin validate (the fix round
+    reports both green).
+
+### Verdict: land
+The must-fix is fixed and proven by tests and a mutation. Findings 5 to 8 are limits or minor
+gaps, none a false end from ordinary text without an equal tag name.
