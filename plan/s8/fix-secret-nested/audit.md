@@ -270,3 +270,112 @@ removed): unittest discover 1062 tests OK in 44.3 s; with `SAY_ONCE_TEST_NO_GIT=
 `tests/run-py39` OK; `claude plugin validate solution` passed with warnings; `./check` all PASS (no
 secrets: 456 files looked at). `git diff f8e4c37 -- tests/` shows only the new file. Added lines searched
 for secrets: none. No process left, no `__pycache__` left.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same context that wrote the landing review; it did not
+write the fix. Read Revision 2, the "Fix round" section and the diff `3ab1864..HEAD`. Main (f8e4c37),
+the first round (3ab1864) and HEAD were loaded side by side in a scratch folder, now deleted.
+
+### What I ran
+
+- **First-review cases:** 60 hand-built nested forms, including all of findings 1 and 2. Each ran
+  4 ways (default, prose off, entropy off, both off), checked character by character against main
+  (difflib) and by value tokens. No value that main removed is kept. The only hit is difflib
+  misaligning one letter of a key in `a=b=c=DB_PASSWORD=<v>`.
+- **Corpus:** the same 344 texts as the landing review, character check against main. 94 outputs
+  differ. The check flags 5, all secret-named keys back in front of `[secret]` (`-e=DB_PASSWORD=`,
+  `--env=AUTH_TOKEN=`, `keyStorePassword=`, `secret_key_base=`). No value is kept.
+- **Grammar fuzz:** 40,000 strings per mode, checking value-position tokens against main. Default
+  mode: 75 strings keep a token main removed (finding 2). Entropy off: 0. Prose and entropy off: 0.
+  In 160,000 runs (`max_len` among them) no private-use character reached an output.
+- **The 256-character window:**
+  - a nested value of 250 to 261, 300, 600 and 5,000 characters, bare, with a glued tail, quoted, and
+    in a URL followed by `&page=2`;
+  - a nested name more than 256 characters past the outer value's start, and a second nested name
+    behind a long first one;
+  - a location-kept nested match (`token:in:`) followed by a secret;
+  - long weak values, `${X}`, `$CAPS` and `Bearer` values;
+  - a value ending at 254 to 258 characters with `;tail`, `&q=`, a space, a quote or a backslash
+    after it.
+
+  Every extent is whole, except finding 4.
+- **Timing:** my first-review shapes plus 15 new ones, at 50, 100 and 200 KB.
+- **Property test:** read it, and probed its exemption with handmade outputs.
+- **Mutation:** one fresh mutation (below).
+- **Gates on the merge with origin/main** (`merge-tree` clean):
+  - the suite: 1062 tests OK in 45.0 s;
+  - `SAY_ONCE_TEST_NO_GIT=1`: OK in 42.7 s;
+  - `tests/run-py39`: OK in 78.1 s;
+  - `claude plugin validate solution`: passed with warnings;
+  - `./check`: all PASS (no secrets: 456 files looked at).
+
+  `git diff f8e4c37 HEAD -- tests/` shows only the new file. The protected suites are unchanged and
+  green.
+- **Secrets:** I searched the lines added in `3ab1864..HEAD`. None.
+
+### Mutation
+
+Prediction, written first: replacing `elif r is not None and inner.end() >= cap and cap < len(text):`
+with `elif False:` leaves a scrubbed nested value longer than the window cut at 256 characters, and
+no test fails, because no test has a nested value over 256 characters. Result: with the mutation,
+`config: DB_PASSWORD=` followed by a 360-character value keeps its last 104 characters in the output,
+with the entropy pass on or off. The whole suite stayed green: 1062 tests OK. Reverted with
+`git checkout`; `git diff --exit-code` is clean, and `MUTATION` occurs 0 times in the file.
+
+### Findings
+
+1. **Medium (fix): the re-scan is still quadratic, on weak names.** When a weak name (`pin`, `seed`,
+   `signature`, `passcode`) is kept inside the window, the code reads its value again with no window,
+   up to the end of the outer value.
+
+   | Shape (main stays under 0.02 s) | 50 KB | 100 KB | 200 KB |
+   |---|---|---|---|
+   | `"x:" + "pin:in:" * N` | 0.48 s | 1.70 s | 6.2 s |
+   | `seed:at:` | 0.43 s | 1.45 s | 5.4 s |
+   | `signature:on:` (after `cfg=`) | | | 3.4 s |
+   | `passcode:in:` | | | 3.8 s |
+   | `db_pin:in:` | | | 4.6 s |
+   | `PIN:in:` | | | 6.2 s |
+   | `x: "pin:in:...` inside quotes | | | 6.6 s |
+
+   The executor's shapes are now linear: `token:in:` takes 0.18 s and `password:at:` 0.17 s at
+   200 KB. The Linear test has `pin=abc ` (the space ends each value), not a weak chain.
+2. **Medium (fix): Revision 2's rule, "each character that main replaced stays replaced", fails
+   through the entropy pass.** The nested pass runs before the entropy pass. Its `[secret]` splits a
+   run that main's entropy pass judged as a whole, with the key inside it. The remainder is then too
+   short to be caught:
+   - `env: DB_PASSWORD=seed:'mz81&kq'`: main gives `env: [secret]'`, the branch gives
+     `env: DB_PASSWORD=[secret]'mz81&kq'`;
+   - `settings = page=DB_PASSWORD:seed:'Kd72mn&Pq3x}Rs9'`: the same.
+
+   75 of 40,000 fuzz strings in default mode, and 0 with the entropy pass off. A realistic remainder
+   of high entropy is still caught (`'h7Gq9Lm2Xk4Pz8RtW3vN6bYc'` after a quote, `&`, `<` or a
+   backtick). A possible direction: run the nested pass after the entropy pass, or let the entropy
+   pass see the original text, as the flag and prose passes now do.
+3. **Low (fix): the window's full re-read of a scrubbed nested value is not tested.** The mutation
+   above leaves 104 characters of a secret in the output, and every test stays green. Add a nested
+   value longer than 256 characters (at 255, 256 and 257, entropy on and off).
+4. **Low (info): the window can misjudge a long `$` value.** `cfg: DB_PASSWORD=$` followed by 255 or
+   more capitals and then `zz9q` is kept: the window sees an all-capitals `$NAME` reference. The
+   first round scrubbed it. Main keeps it too, so this is not below main, and the shape is
+   contrived.
+5. **Low (test strength): the property test's exemption is broader than critique finding 4.**
+   - `_KEY` (`[A-Za-z0-9_.-]+[:=]`) exempts any name-like run followed by `:` or `=`, anywhere in the
+     text. The critique's rule exempts only a secret-named key that stands in front of `[secret]`.
+   - So a leaked value that ends with one `=` (base64 with one padding character, such as
+     `Qz81xyw9Kd8=`) or with `:` is exempt on its own. Today such a leak is caught only because the
+     separator before it is not exempt.
+   - The baseline is not main either. It patches `_sub_assign` to skip the nested scan, which runs
+     the top-level pass a second time and includes the prose tail. It is close to main; I compared
+     against real main separately (above).
+6. **Info: verified.**
+   - Landing-review findings 1, 2 and 4 are fixed.
+   - Findings 5 and 6 are pinned with the date.
+   - Finding 3 is fixed for its own shapes, but not for weak names (finding 1 here).
+
+### Verdict: fix
+
+Findings 1 and 2 block the landing. Finding 2 breaks the character rule that Revision 2 set, and
+finding 1 is the same quadratic class on a sibling path. Finding 3 should come with the same fix.
+Revision 2 called the fix round the only one, so the author decides how these are handled.
