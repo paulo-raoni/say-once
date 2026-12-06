@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 17:55 UTC (18:55 CET)
+# Status: Sunday 6 December, about 20:00 UTC (21:00 CET)
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -31,10 +31,11 @@ The feature freeze is Sunday 22:00 UTC (23:00 CET).
 | #74 | Splitter comments: the "N of 5" numbering removed (4d as cut). |
 | #75 | Fix found in review of #73: a rename never lifts a block or a stored check. |
 | #76 | README: auto anchors, the rename protection and its one accepted limit. |
+| #66 | CI (GitHub Actions): the fast suite on Ubuntu and macOS, Python 3.9-3.13, green; Windows informational (fails). With it, the macOS fix: a file path through a link counts as inside the project (a blocked edit through `/var` vs `/private/var` was allowed before); the tests badge; "Verified and not verified". |
 
 Plan PRs #31-34, #37, #39, #61-63 and #71 carry the plan records.
 
-**State of main (8e7b457):** 1131 fast tests pass, in about 49 s, within the 60 s budget.
+**State of main (c47e066):** 1146 fast tests pass, in about 49 s, within the 60 s budget. CI is green on Ubuntu and macOS.
 `./check` is all PASS, and `tests/run-py39` passes.
 
 ## Install, verified
@@ -49,15 +50,17 @@ is public.
 
 ## After the freeze (owner, ~17:00 UTC)
 
-- Native Windows: a failure report from the first Windows CI run, grouped by cause, with estimates. The owner decides.
+- Native Windows: the plan and breakdown are in `plan/s8/windows/PLAN.md`, waiting for the owner's yes and one answer (Git for Windows required, or not). Decision point Tuesday 12:00 CET.
+- Owner question: should a random-looking folder name inside a path the plugin shows be redacted (macOS temp folders show as `[secret]`)?
+- Follow-ups from the macOS review: `relpath_of` raises on a null character on Python 3.13+ (fail-open, no refusal lost); a link inside the project to another inside folder matches by its own name (as before); the `test_chains` timing test flaked once on a slow macOS runner.
 - vhs recordings (hero GIF, rules PNG, optional MP4) after 23:00 CET or Monday morning; installs need the owner's OK first.
 - Monday, after the owner's look: the README restructure into a short README plus `docs/`.
-- macOS fixes allowed until Tuesday's freeze.
 
 ## Outcome of the timeline (17:55 UTC)
 
-Everything in the owner's order has landed, about four hours before the freeze, except 8b (cut, listed
-in the README) and CI (draft PR #66, held for the owner's macOS answer). Grading finding 3 was
+Everything in the owner's order has landed, except 8b (cut, listed in the README; after the owner's
+second look it stays cut, because the macOS fix needed `scope.py`, the file 8b touches). CI with the
+macOS fix landed as #66 at about 19:55 UTC. Grading finding 3 was
 already fixed by #55; its `-n` and `git -C` misses are in the README's known limits. One lane went
 past one fix round: readme-4 took a second, one-word round so a false sentence did not land.
 
