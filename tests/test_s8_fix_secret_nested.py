@@ -22,8 +22,6 @@ import os
 import re
 import random
 import secrets as rnd
-import subprocess
-import sys
 import time
 import types
 import unittest
@@ -234,11 +232,19 @@ class FixRoundKnownLimits(unittest.TestCase):
         self.assertIn("-p" + v, clean("config: password=mysql -u r -p" + v, use_entropy=False))
 
 
+class WorstShapeTiming(unittest.TestCase):
+    def test_200kb_reviewer_shape(self):
+        text = "a:pin:in:x " * (200 * 1000 // 11)
+        start = time.perf_counter()
+        clean(text)
+        self.assertLess(time.perf_counter() - start, 2.0)
+
+
 class FixRound2(unittest.TestCase):
     def test_entropy_net_main_case(self):
         # The reviewer's case: a nested [secret] split a run that main's entropy pass took whole.
         out = clean("env: DB_PASSWORD=seed:'mz81&kq'")
-        main_out = MAIN.scrub("env: DB_PASSWORD=seed:'mz81&kq'", [])[0] if MAIN else "env: [secret]'"
+        main_out = MAIN.scrub("env: DB_PASSWORD=seed:'mz81&kq'", [])[0]
         self.assertNotIn("mz81", out, (out, main_out))
         self.assertNotIn("kq", out.replace("[secret]", ""), out)
 
@@ -259,20 +265,15 @@ class FixRound2(unittest.TestCase):
         self.assertIn("zz9q", out)
 
 
-_MAIN_REF = "f8e4c37"
-
-
 def _load_main():
-    """main's secrets.py (at the first-round base), loaded as a module, or None without git."""
-    try:
-        src = subprocess.run(["git", "show", "%s:solution/lib/say_once/secrets.py" % _MAIN_REF],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True,
-                             cwd=os.path.dirname(os.path.abspath(__file__)), check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    """The frozen copy of main's secrets.py (tests/fixtures), loaded under its own module name so
+    that it never shadows say_once.secrets. It needs no git history."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "main_secrets_f8e4c37.py")
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
     mod = types.ModuleType("say_once_main_secrets")
-    mod.__file__ = "main_secrets.py"
-    exec(compile(src, "main_secrets.py", "exec"), mod.__dict__)
+    mod.__file__ = path
+    exec(compile(src, path, "exec"), mod.__dict__)
     return mod
 
 
@@ -296,7 +297,6 @@ def _fuzz_string(rng):
     return "".join(parts)
 
 
-@unittest.skipIf(MAIN is None, "needs git history for the main module")
 class FixRound2Property(unittest.TestCase):
     def check(self, text):
         before, after = MAIN.scrub(text, [])[0], clean(text)

@@ -552,3 +552,22 @@ re-read and the pass order; this line is a different one.
 
 I found no value that main removed and the branch keeps, and no quadratic shape. Finding 1 is the
 owner's decision: the nested pass runs last, in place of the owner's literal "second net".
+
+## Owner's addition
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 4 of TASK.md. `origin/main` merged in first (no rebase).
+
+- **Frozen reference.** `tests/fixtures/main_secrets_f8e4c37.py` is `solution/lib/say_once/secrets.py` at
+  f8e4c37, with a six-line header saying what it is. The test loads it under the module name
+  `say_once_main_secrets` (exec of the file, never registered as `say_once.secrets`). It imports
+  `common` and `gitrun` from the live `say_once` package; that is satisfied by the live code, as the
+  task allowed. The git-history loader (`git show`) and its skip are gone, so nothing depends on
+  history: the guarantee tests run under `SAY_ONCE_TEST_NO_GIT=1` and `tests/run-py39`.
+- **Guarantee test** (`FixRound2Property`, default suite, no environment variable): a seeded fuzz
+  (seed 20261206, 6,000 generated strings), the repo strings and `.md` lines, and the reviewer's
+  shapes. Every letter or digit the reference redacts is redacted by the live code, except a secret-named
+  key in front of `[secret]` (critique rule). The three tests take about 0.6 s together.
+- **Timing:** `WorstShapeTiming`, 200 KB of `a:pin:in:x ` repeated, limit 2 s (it takes about 0.03 s).
+  The Linear test stays.
+- **Fail-first:** with the nested pass moved back before entropy, 5 tests fail (the entropy case, the
+  fuzz, the shapes, the repo strings, the older property test). Reverted; tree clean; `MUTATION` 0 times.
