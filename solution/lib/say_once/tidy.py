@@ -151,15 +151,12 @@ def compare(r1, r2):
     return kind
 
 
-def hand_lines(root):
-    """(line number, text) for the hand-written lines of CLAUDE.md worth comparing."""
-    try:
-        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return []
+def instruction_lines(text):
+    """(line number, text) for the lines of a CLAUDE.md-style file a person wrote as instructions:
+    not the say-once managed block, not fenced code, not blank, heading or `<!--` lines. The list
+    mark is stripped."""
     out, fence, block = [], None, False
-    for n, line in enumerate(lines, 1):
+    for n, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if block:
             if store_mod.BLOCK_END in stripped:
@@ -177,10 +174,18 @@ def hand_lines(root):
             continue
         if not stripped or stripped.startswith("#") or stripped.startswith("<!--"):
             continue
-        text = _LIST_MARK.sub("", stripped)
-        if len(Text(text).content) >= 3:
-            out.append((n, text))
+        out.append((n, _LIST_MARK.sub("", stripped)))
     return out
+
+
+def hand_lines(root):
+    """(line number, text) for the hand-written lines of CLAUDE.md worth comparing."""
+    try:
+        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return []
+    return [(n, line) for n, line in instruction_lines(text) if len(Text(line).content) >= 3]
 
 
 def compare_line(rule, text):
