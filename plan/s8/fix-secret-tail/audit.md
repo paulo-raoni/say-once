@@ -190,3 +190,64 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5), Revision 2.
 - **Gates:** suite 1030 OK (41 s); no-git run OK; run-py39 OK; plugin validate passed; `./check` all
   PASS; `git diff 7d726e6 -- tests/` shows only the new file; no secrets in the diff;
   `git merge-tree --write-tree origin/main HEAD` clean against a185699.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer, on 8686d44..9555932 (ecb62fe the fix,
+9555932 the audit), against Revision 2. Probes ran against copies of main 7d726e6 and of the branch in
+a scratch folder, now deleted.
+
+### Verdict: land
+
+No value main scrubbed is kept on the branch, and the mark never reaches an output.
+
+### What I ran
+
+- Main against branch, with an automatic check that flags any letter-and-digit word main removed and
+  the branch keeps, and any private-use character in an output that the input did not hold:
+  finding-1 cases with `;`, `&&`, `|`, `||`, `&`, `,` and a backquote, for `mysql`, `mysqldump`,
+  `mariadb`, flag tails, prose keywords and second assignments (87 inputs); the name/head/separator
+  grid (959); head and separator attacks (385); the rule corpus, now 176 lines plus 30 blocks (206).
+  Zero regressions and zero mark leaks in all four.
+- Mark attacks: 300,000 fuzzed `scrub` calls (30,000 random texts built from secret names, values,
+  separators, quotes, `[secret]`, `\n`, `$`, `[[` and private-use characters, each under the defaults,
+  `max_len=20`, `use_entropy=False`, `use_prose=False` and an env value): no mark in any output.
+  Texts that already hold U+E000, U+E001 or U+F8FF, `[secret]` followed by such a character, and a text
+  holding all 6,400 characters U+E000..U+F8FF (the mark then moves past the range): the literal
+  characters are kept, no text after them is eaten or kept differently from the rule.
+- Exit paths: every caller of `secrets.scrub` (main, remember, tidy, expire, guard, backstop, usage,
+  failures, store, and `common.scrubbed` and its sibling) gets text only from `scrub`. `scrub` returns
+  text only through `_scrub_once`, which always ends in `_eat_tails`. The one early return
+  (`text is None`) comes before any mark, and an exception between marking and eating returns nothing.
+- Timing: eight 50 KB adversarial strings, including the all-private-use text and tails full of
+  `[secret]`: branch 0.006 to 0.016 s, main 0.005 to 0.012 s.
+- Gates: suite 1030 OK, skipped 1, 41.3 s wall; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `claude plugin validate solution` passed with its usual warnings; `./check` all PASS; after `git fetch`,
+  `git merge-tree --write-tree origin/main HEAD` clean against a185699; `git diff 7d726e6 -- tests/`
+  shows only the new file; the five protected suites have no diff and pass.
+- Secrets: the fix-round diff searched for provider key shapes, private-key headers, JWTs and long
+  base64 runs. Nothing.
+
+### Findings
+
+1. **Finding 1 is fixed.** Every review case now keeps the later secret scrubbed, as on main:
+   `DB_PASSWORD=Zk81mq7T;mysql -u root -phunter42 app` gives `DB_PASSWORD=[secret] -u root -p[secret] app`.
+   The glued command word (`mysql`) is still eaten, the accepted "next word" family.
+2. **The mark holds.** It never reached an output in any probe, input text holding private-use
+   characters cannot steer it, and every exit path passes through `_eat_tails`. Low: no test pins
+   either property; a test that scrubs text holding U+E000 and asserts no private-use character is
+   added would guard a future change.
+3. **The narrowed head rule is as Revision 2 says.** In the grid, only the heads `$`, `(` and `[[`
+   still keep the whole value (165 of 959, all the same on main, by the author's decision); `#`, `%`,
+   `!`, `@` and the rest are scrubbed whole. Low: a structural head of 4 or more characters is
+   scrubbed but keeps its tail, `DB_PASSWORD=$$$$|Zx81kQpw7` gives `[secret]|Zx81kQpw7`, as on main.
+4. **Corpus: 14 of 206 differ, all more scrubbing of a glued tail.** The four accepted cases, the three
+   pinned in the fix round, their blocks, and one new line of the comma family:
+   `Use API_KEY=[[set-me]],then restart` loses `,then`. Info.
+5. **Info: the `[secret]` stop in `_eat_tails` is not pinned.** Removing it would only over-scrub
+   (a later `[secret]` eaten), never leak; `DB_PASSWORD=Zk81mq|a/<entropic run> more` shows it working
+   (`[secret][secret] more`).
+6. **Mutation, a line the executor did not touch.** Prediction, written first: widening the structural
+   head set to `$[](){}#%` fails exactly `PunctuationHeads.test_other_heads_take_the_tail` and nothing
+   else. Result: exactly that one, 1030 run. Reverted with `git checkout`; `git status --short` empty and
+   the original set present again.
