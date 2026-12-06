@@ -100,3 +100,71 @@ Live (normal config), all OK, all scoped, hook proof True and tidy proof True, l
 - opus: commands [npm,pnpm], keywords [npm,pnpm], "Use pnpm, not npm, for installs and package commands"
 Revision 2 results above are kept. The "instead of" defect is now fixed for scoped rules; unscoped
 "instead of" is still a repeat (pinned).
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the diff
+e74ec8a..8c388fe against the task and Revisions 1-3, and the critique.
+
+### What I ran
+- CLI probes (`say-once add` then `say-once tidy` in a scratch project) on the branch, and the same
+  pairs through main's `solution/` (origin/main 7d1428f, tidy.py unchanged since e74ec8a).
+- Unit suite 928 OK in 40.3 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `claude plugin validate solution` passed with warnings; `./check` all PASS;
+  `git merge-tree --write-tree origin/main HEAD` clean after `git fetch`.
+- Mutation (prediction written first): in `_shares_command`, the executor's third clause
+  `members - line` replaced by the author's literal `len(members) > 1`. Predicted exactly one
+  failure, `test_a_line_naming_both_tools_is_a_repeat`, all else green. Result: exactly that one
+  failed (928 run). Reverted with `git checkout`; `cmp` against the saved copy identical and
+  `git diff HEAD --quiet` clean.
+- Live, normal config: `test_s6_tidy` sonnet run 1 OK (scoped, commands [npm]; hook proof True,
+  tidy proof False, the model removed the line), sonnet run 2 FAIL (see finding 2), opus OK
+  (scoped, commands and keywords [npm, pnpm]; both proofs True, line kept). Extra sonnet runs:
+  one more FAIL at the same step, then four OK in a scratch copy of the merged tree with debug
+  logging (all scoped, both proofs True). Main's own test on main, sonnet x5: the supersede step
+  passed every time, all five then failed at the marker check (the defect this lane fixes).
+- `test_s8_skill_supersede` does not exist on the branch base; run on a scratch copy of the
+  merge with origin/main, sonnet: OK.
+- Secrets: the diff's added lines searched for key, token, password, PEM, home-path and e-mail
+  shapes: nothing.
+
+### Findings
+1. **Medium, a question for the author and owner, not an executor defect.** The shared-command
+   check returns "contradiction" without `contradicts()`, so a scoped rule flags lines that agree
+   with it. Probed, branch only (main and unscoped rules: nothing to tidy): rule "Use pnpm, not
+   npm" `--command pnpm` flags "Run pnpm -r build in CI." and "Never use npm for installs.";
+   "Use pnpm instead of npm" flags "Use pnpm for installs.". Each also sets the Stop block. This is
+   the owner's words read literally ("share a command name") and Revision 3's rule exactly, so it
+   is not changed here (O-05). A narrow repair, if wanted: skip when the shared member is the
+   rule's own `Text.tools` choice or is negated in the line.
+2. **Medium, unproven cause.** 2 of my 6 branch sonnet runs of `test_s6_tidy` failed at the check
+   kept from main, "an npm rule is still active": the model did not supersede the npm rule (its
+   text was the longer "Use npm for installs (the lockfile is package-lock.json)"). Main: 0 of 5
+   at that step. `compare()` between the two scoped rules gives no hint on main or branch
+   (probed), so the lane's code does not decide it; the new CLAUDE.md hint and Stop block may draw
+   the model's attention instead. The executor's earlier runs all passed that step. Not loosened.
+3. **Low.** `_members` does not apply `_NOT_A_TOOL_AFTER_MAKE`, so "Make sure" counts as the
+   tool make: "Make sure to npm run lint before pushing." `--command "npm run"` flags "Run npm run
+   build in CI.". `Text`'s own tool finder skips it.
+4. **Low.** `hook_hints` collects every say-once hook answer (SessionStart, UserPromptSubmit,
+   PostToolUse and the Stop block), logged as "PostToolUse hints (all)". The proof stays sound:
+   it needs the rule id, the hand line and "may contradict line", all plugin output.
+5. **Info, the third clause.** "and the line does not name that other member" fits the owner's
+   aim: without it an identical line ("Use pnpm instead of npm for installs.") is a contradiction
+   (mutation above). Its cost: "Use npm, not pnpm." against "Use pnpm, not npm" stays a "repeat",
+   the same as main for unscoped rules, so no regression.
+6. **Info, the plural test.** `test_only_a_trailing_s_is_accepted` is new in this lane (absent on
+   e74ec8a), changed between the lane's own commits. Not loosened: the new rule still contradicts
+   the line (`--keyword installation` flags it, probed), so only the plural decision keeps it
+   unreported.
+7. **Info, the live proofs.** Both proofs read plugin output only (the hook event stream and
+   `say-once tidy`), each needing the rule id and the hand line; neither can pass if the plugin
+   never pointed at the line. Every check up to `npm_lines(block) == []` is kept; the marker
+   checks are kept for an unscoped rule, as the owner chose. Nothing loosened.
+8. **Info, unscoped unchanged.** Ten unscoped pairs give identical output on main and branch,
+   including "instead of" read as a repeat.
+
+### Verdict
+**Land.** The code matches Revisions 1-3, every non-live gate is green, the mutation was caught as
+predicted, and the live proofs are sound. Finding 1 goes to the author as a question; finding 2
+is a red required run at a pre-existing step, recorded for the author.
