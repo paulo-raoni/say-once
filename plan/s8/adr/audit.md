@@ -61,3 +61,100 @@ first pull request, so they carry a commit, not a PR number.
 
 - `./check`: all PASS, no FAIL, run with the ADRs staged and again after this audit.
 - Every ADR describes secret shapes in words; no literal token prefix or private-key header.
+
+## Landing review
+
+Model: Opus (claude-opus-5-5), a fresh context that did not write the lane.
+
+Checked:
+- Scope: `git diff main...HEAD --stat` touches only `docs/adr/` (17 ADRs and README.md) and
+  `plan/s8/adr/audit.md`. No code changed.
+- Required topics: all covered (0001, 0002, 0003, 0004, 0005, 0009, 0010, 0012, 0013, 0014, 0017).
+- Every "Decided in" pointer opened: `plan/plan.md`, `plan/critique.md`, `plan/slices.md` (with
+  `git blame` to its commits and `git log --ancestry-path` to the first merge), the S7/S8 task,
+  critique and red-team files, the earlier `plan/waiting-for-paulo.md` (e884967), the challenge
+  brief at 2f0587b, and the plan files each PR touched (`gh pr view <n> --json files`).
+- Code claims read on main (121e21e): `bin/say-once`, `hooks.json`, `main.py` (module order, env
+  file, scrub of every answer), `gitrun.py`, `secrets.py` (harmless values, suffix-only keys,
+  `_MIN_PLAIN_WORD`, forms), `guard.py` (`_FIND_READERS`, `xargs`), `store.py` (watch, unlink),
+  `remember.py`, `tidy.py`, `backstop.py`, `enforce.py`, `failures.py`.
+- Rust: appears in no record (only as test prompts); ADR 0002 says so plainly and lists only the
+  recorded alternatives. Correct handling.
+- Index matches the 17 files, numbers, titles and status dates.
+- Names: "Paulo" appears only inside quoted section titles and the file name
+  `plan/waiting-for-paulo.md`, which the pointers need. No pronouns guessed. The secret-shape grep
+  hits only the word "task-" in ADR 0016 (prose about the pattern, not a secret).
+- `./check`: all PASS.
+
+Findings:
+1. False pointer: commit a70d716 did not land "directly, before the first pull request"; it is one
+   of PR #1's commits (`gh pr view 1`) and is not on main's first-parent line. ADR 0001 line 35:
+   "(commit a70d716, before the first pull request)" -> "(commit a70d716, PR #1)". ADR 0002 line
+   42: "commit a70d716, before the first pull request." -> "commit a70d716, PR #1.". The audit's
+   sentence "Lines from commit a70d716 landed on main directly, before the first pull request, so
+   they carry a commit, not a PR number." is wrong the same way.
+2. ADR 0001 Status: "2026-12-06 in the record" is wrong: item 6 carries no date and sits under
+   "Owner decisions (2026-12-05, about 23:50 UTC)" (13d5459, PR #31); the 2026-12-06 date belongs
+   to item 4 and the Three additions. Replace `("no network" badge, 2026-12-06 in the record)` with
+   `("no network" badge, recorded with the owner decisions of 2026-12-05)`. In "Decided in", the
+   "Three additions" say nothing about network: replace the third bullet with
+   "- `plan/slices.md`, "S8: the last feature phase", item 6 (PR #31)."
+3. ADR 0001 Decision: "The code runs only local, read-only `git` commands." is a code fact, not a
+   recorded decision. Delete it there and add to Consequences: "- Matches the code: the only
+   program the plugin runs is `git`, through `gitrun.py`, for read-only calls."
+4. ADR 0001 Consequences misses a difference from the record: the critique cut the contradiction
+   detector, but since S6 `tidy.py` has a word heuristic (`contradicts`) that points out possible
+   contradictions between rules and against hand-written CLAUDE.md lines. Add: "- **Differs from
+   the critique's cut:** since S6, `tidy.py` points out possible contradictions with a word
+   heuristic (`contradicts`), for Claude to judge; the script never decides that two rules
+   contradict."
+5. ADR 0003 invents a reason: no record says one `rules.json` was dropped for write contention or
+   file-disjoint lanes; plan section 7 only takes "one file per rule" from the planning draft.
+   Replace the bullet with "- **One `rules.json`** (plan v1): replaced by one file per rule, taken
+   from the planning draft (plan section 7); the record gives no further reason."
+6. ADR 0006 "Decided in": the `.env` values line comes from commit f44024e (git blame), not
+   a70d716. "(commits a70d716 and 8a33718, PR #1)" -> "(commits f44024e and 8a33718, PR #1)".
+7. ADR 0008 Consequences should note the recorded gap: `plan/s8/jobs-2-3/TASK.md` ("The gap,
+   probed on main") shows a piped failing test is missed when the output is longer than the
+   `tail` window. Add: "- **Not complete today:** a piped failing test whose banner falls outside
+   the `tail` window is not noticed; the S8 `jobs-2-3` lane closes it (planned, not landed)."
+8. ADR 0010 misreads critique O7: it is about a hand-written CLAUDE.md rule needing three breaks
+   before a block, not about a three-strike threshold. Replace "- Three strikes: graders would stop
+   at two (critique O7)." with "- Leaving a broken hand-written CLAUDE.md rule out of the store, so a
+   block needs three breaks: graders would stop at two (critique O7); the plan imports such a rule
+   with one strike (S4)."
+9. ADR 0011 says "Matches the code" but misses a Stop block in the code: `tidy.on_Stop` blocks once
+   after a save that may contradict another rule (`plan/s6/TASK.md`, the `tidy_pending` item). Add
+   to Consequences: "- S6 added one more Stop block: after a save that may contradict another rule,
+   `tidy.on_Stop` blocks once. It also yields to `stop_hook_active`, so Stop still blocks at most
+   once per turn."
+10. ADR 0012 Alternatives: "and a second writer outside the guarded Edit path" is not in the record,
+    and the alternative the owner actually weighed is missing. Change the first bullet to "- The CLI
+    writes the block into CLAUDE.md directly: no review by the person (plan section 3 J5)." and add
+    "- The plugin replaces a secret's line in CLAUDE.md itself: offered to the owner on 2026-12-05
+    (`plan/waiting-for-paulo.md` at e884967); the owner kept "it reports, and the person accepts
+    the fix"."
+11. ADR 0014 pointers are wrong: the stand-alone or `/bin` rule is hardening-2 revision 10 (PATH in
+    7-9), and the task files landed through PR #25 and PR #28 (PR #24 and PR #26 touched only the
+    audits under `plan/`). Status: "hardening-2 revisions 4 to 6" -> "hardening-2 revisions 4 to
+    10". "Decided in": "revisions 4, 5 and 6 (PR #24)" -> "revisions 4 to 10 (PR #25)";
+    "`critique.md`, item 2 (PR #26)" -> "`critique.md`, item 2 (PR #28)".
+12. ADR 0015 understates and mislabels. hardening-2 ran fix rounds through "fix round 9 review"
+    (revisions 2 to 11 of its TASK.md), not "one narrow extra round". Replace "and one narrow extra
+    round in hardening-2 that the author chose over landing on a "rework" verdict, recorded in
+    "Decided while Paulo was away" as outside the rule." with "and hardening-2, which ran nine
+    rounds past the first (revisions 3 to 11 of `plan/s7/hardening-2/TASK.md`); the first of them is
+    recorded in "Decided while Paulo was away" as outside the rule." The two-round stop is new in
+    S8, not a restatement: "(S8 restatement)" -> "(owner, S8, 2026-12-05)", and add "; extended
+    2026-12-05" to the Status line and the index row.
+13. ADR 0016 Context invents a reason: no record says "the process is part of what is judged".
+    Replace "For a hackathon entry the process is part of what is judged: how the plugin was
+    designed, critiqued, built and reviewed." with "For this repository the owner decided
+    otherwise; the record states the override, not a reason." Also drop ", and the audit deleted on
+    review: leaves no trace of the process" reasoning in Alternatives -> "- The global rule
+    (gitignored, audit deleted on review): overridden by the owner for this repository."
+14. ADR 0017 Context invents a reason: delete "Squash or rebase merges also flatten or rewrite which
+    slice brought which change and when." and in Alternatives replace "flatten or rewrite history"
+    with "excluded by the challenge brief".
+
+Verdict: fix
