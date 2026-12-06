@@ -389,8 +389,8 @@ def derive_command_check(rule):
 def _segments(command, root, cwd):
     """[(words, redirect targets, cwd)] per Bash segment, following `cd`.
 
-    Segments come from scope.split_segments (splitter 4 of 5), so enforce and scope agree on
-    what a command writes. cli_calls below uses remember's splitter (3 of 5) instead, because
+    Segments come from scope.split_segments, so enforce and scope agree on
+    what a command writes. cli_calls below uses remember's splitter instead, because
     it only looks for the `say-once` word."""
     out = []
     for tokens in scope.split_segments(command):
