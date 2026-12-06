@@ -35,7 +35,7 @@ STRIKES_TO_BLOCK = 2
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 LIFT_VERBS = ("unblock", "forget", "supersede")
 _LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
-_ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
+_ID_IN_TEXT = re.compile(r"\b(?:r\d{8}-[0-9a-f]{6}|w-[0-9a-f]{8})\b")
 _CLI_NAMES = ("say-once", "say_once_run.py")
 _SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
@@ -128,6 +128,33 @@ def _content_words(text):
     return {w for w in words if w not in _STOP}
 
 
+def _written():
+    """The written-rules module, loaded when first needed (a hook that never reads a CLAUDE.md
+    line does not pay for it)."""
+    from say_once import written
+    return written
+
+
+def _written_rules(ctx, saved, texts=False):
+    try:
+        return _written().load(ctx, texts=texts, saved=saved)
+    except Exception:
+        return []
+
+
+def _is_written_id(word):
+    return bool(_written().ID_RE.match(word))
+
+
+def _written_where(rule, scrub):
+    w = rule["written"]
+    return "written in %s line %d, %s" % (scrub(w["file"]), w["line"], w["date"] or "no date")
+
+
+def _written_body(rule, scrub):
+    return '"%s" (%s)' % (scrub(" ".join(rule["text"].split())), _written_where(rule, scrub))
+
+
 # ---------------------------------------------------------------- the say-once CLI in a command
 
 def _cli_name(word):
@@ -173,9 +200,10 @@ def lift_targets(command):
             continue
         verb, rest = args[0], args[1:]
         if verb in LIFT_VERBS:
-            found = [w for w in rest if store_mod.ID_RE.match(w)]
+            found = [w for w in rest if store_mod.ID_RE.match(w) or _is_written_id(w)]
             operands = [w for w in rest if w and not w.startswith("-")]
-            if not operands or not store_mod.ID_RE.match(operands[0]):
+            if not operands or not (store_mod.ID_RE.match(operands[0])
+                                    or _is_written_id(operands[0])):
                 out.append((verb, None))
         elif verb == "add":
             found = []
@@ -203,7 +231,9 @@ def lift_targets(command):
 # stored with the first strike: the text must negate every mention of the command ("never run npm
 # publish by hand", "use pnpm, not npm") and hold no condition ("without approval", "unless Ana").
 # A rule with no scope gets one only from a backticked command the text negates or from "never
-# run/use <tool> <subcommand>". `npm run lint` is a prefix of the correct `npm run lint --
+# run/use <tool> <subcommand>". A line a person wrote in CLAUDE.md gets its check from
+# written.extract_line, which calls these same matchers, and is never saved or copied.
+# `npm run lint` is a prefix of the correct `npm run lint --
 # --fix=false`, so a rule that also recommends a command with the same prefix gets none.
 class _Lazy(object):
     """A regex compiled on first use: most hook processes never derive a check."""
@@ -584,7 +614,8 @@ def on_UserPromptSubmit(payload, ctx):
         if not isinstance(prompt, str) or not prompt:
             return None
         rules = _rules(ctx)
-        known = {r["id"] for r in _store(ctx).list()}
+        wrules = _written_rules(ctx, rules)
+        known = {r["id"] for r in _store(ctx).list()} | {r["id"] for r in wrules}
         ids = [i for i in _ID_IN_TEXT.findall(prompt) if i in known]
         if ids and _LIFT_WORDS.search(prompt):
             for rid in ids:
@@ -595,7 +626,11 @@ def on_UserPromptSubmit(payload, ctx):
                 state.add_item(ctx, NAMED, rule["id"])
         if not _CUES.search(prompt.replace("’", "'")):
             return None
-        return _answer(ctx, [_cue_line(rules, words, ids)], [])
+        scrub = scope.field_scrubber(ctx)
+        if wrules:
+            wrules = _written_rules(ctx, rules, texts=True)
+        return _answer(ctx, [_cue_line(rules, words, ids, wrules, scrub)], [],
+                       fields_scrubbed=True)
     except Exception:
         return None
 
@@ -607,9 +642,9 @@ def _counted(rule):
                                                       STRIKES_TO_BLOCK)
 
 
-def _cue_line(rules, words, ids):
+def _cue_line(rules, words, ids, wrules=(), scrub=scope._plain):
     scored = []
-    for rule in rules:
+    for rule in list(rules) + list(wrules):
         overlap = len(words & _content_words(rule["text"])) + (10 if rule["id"] in ids else 0)
         if overlap:
             scored.append((overlap, rule["said_at"], rule))
@@ -629,10 +664,15 @@ def _cue_line(rules, words, ids):
              "count, and nothing for a rule that is already blocked.")
     if picks:
         line += " Candidates: " + "; ".join(
-            "%s (%s) %s" % (r["id"], " ".join(r["text"].split()), _counted(r))
-            for r in picks) + "."
+            "%s (%s%s) %s" % (r["id"], scrub(" ".join(r["text"].split())),
+                              ", " + _written_where(r, scrub) if r.get("written") else "",
+                              _counted(r)) for r in picks) + "."
     line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
              "say-once block: save it first with `say-once add … --by person`, then strike it.")
+    if wrules:
+        line += (" A rule whose id starts with `w-` is a line of the project's own CLAUDE.md "
+                 "files, so the last step does not apply to it: say-once counts its breaks "
+                 "itself, so never strike it, save it again or edit its line.")
     return line
 
 
@@ -644,12 +684,18 @@ def on_PreToolUse(payload, ctx):
         if not isinstance(tool_input, dict):
             return None
         rules = _rules(ctx)
-        by_id = {r["id"]: r for r in rules}
+        wrules = _written_rules(ctx, rules)
+        wblocked = [r for r in wrules if r["mode"] == "block"]
+        if wblocked or any(_written().ID_IN_TEXT.search(str(v)) for v in
+                           [tool_input.get("command")]):
+            wrules = _written_rules(ctx, rules, texts=True)
+            wblocked = [r for r in wrules if r["mode"] == "block"]
+        by_id = {r["id"]: r for r in rules + wrules}
         contexts, denies = [], []
         scrub = scope.field_scrubber(ctx)
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
             seen = set()
-            any_blocked = any(r["mode"] == "block" for r in rules)
+            any_blocked = any(r["mode"] == "block" for r in rules + wrules)
             person_asked = bool(state.get(ctx, UNBLOCK_OK))
             for verb, rid in lift_targets(tool_input["command"]):
                 if rid is None:
@@ -663,8 +709,19 @@ def on_PreToolUse(payload, ctx):
                 if rid in seen or not needs_person or state.has_item(ctx, UNBLOCK_OK, rid):
                     continue
                 seen.add(rid)
-                what = scope._body(rule, scrub) if rule else "no active rule with that id"
+                if rule is None:
+                    what = "no active rule with that id"
+                elif rule.get("written"):
+                    what = _written_body(rule, scrub)
+                else:
+                    what = scope._body(rule, scrub)
                 denies.append(LIFT_REFUSAL % (rid, what, rid))
+        for rule in wblocked:
+            if breaks(rule, tool, tool_input, ctx.root, cwd) == "sure":
+                denies.append(BLOCK_LINE % (rule["id"], _written_block_body(rule, scrub),
+                                            rule["id"]) + " Or the person changes that line.")
+        if wblocked:
+            denies += _line_guard(ctx, wblocked, tool, tool_input, cwd, scrub)
         for rule in rules:
             if rule["mode"] != "block":
                 continue
@@ -682,6 +739,70 @@ def on_PreToolUse(payload, ctx):
         return None
 
 
+def _written_block_body(rule, scrub):
+    return "%s; it blocks %s" % (_written_body(rule, scrub), _blocks_what(rule, scrub))
+
+
+def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
+    """Denials for a call that would drop the line of a blocked written rule: Claude must not
+    lift a block by editing the line. Followed through links (realpath). A rule the person named
+    this turn (UNBLOCK_OK) is free. A Bash write to the file is refused whatever it writes."""
+    written = _written()
+    targets = []  # (rule, realpath of its file)
+    for rule in blocked:
+        if state.has_item(ctx, UNBLOCK_OK, rule["id"]):
+            continue
+        targets.append((rule, os.path.realpath(os.path.join(ctx.root, rule["written"]["file"]))))
+    if not targets:
+        return []
+    paths = []
+    if tool in ("Write", "Edit", "MultiEdit"):
+        p = tool_input.get("file_path")
+        if isinstance(p, str) and p:
+            paths.append(os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p)))
+    elif tool == "Bash" and isinstance(tool_input.get("command"), str):
+        for words, redirects, seg_cwd in _segments(tool_input["command"], ctx.root, cwd):
+            for p in _written_paths(words, redirects):
+                if p:
+                    full = os.path.expanduser(p)
+                    paths.append(os.path.realpath(
+                        full if os.path.isabs(full) else os.path.join(seg_cwd, full)))
+    out = []
+    for rule, real in targets:
+        if real not in paths:
+            continue
+        if tool in ("Write", "Edit", "MultiEdit"):
+            old = written._read_file(real) or ""
+            new = _after_edit(tool, tool_input, old)
+            env = _env(ctx)
+            if new is not None and rule["id"] in written.line_ids(new, ctx.root, env):
+                continue
+        out.append("say-once: rule %s is blocked and its line is in %s: \"%s\". Only the person "
+                   "can change that line or lift the block by typing `/say-once:unblock %s`."
+                   % (rule["id"], scrub(rule["written"]["file"]),
+                      scrub(" ".join(rule["text"].split())), rule["id"]))
+    return out
+
+
+def _after_edit(tool, tool_input, old):
+    """The file's text after the call, or None when it cannot be told."""
+    if tool == "Write":
+        content = tool_input.get("content")
+        return content if isinstance(content, str) else None
+    edits = [tool_input] if tool == "Edit" else tool_input.get("edits")
+    if not isinstance(edits, list):
+        return None
+    for e in edits:
+        if not isinstance(e, dict) or not isinstance(e.get("old_string"), str) \
+                or not isinstance(e.get("new_string"), str):
+            return None
+        if e["old_string"] not in old:
+            return old
+        old = old.replace(e["old_string"], e["new_string"]) if e.get("replace_all") \
+            else old.replace(e["old_string"], e["new_string"], 1)
+    return old
+
+
 def _block_body(rule, scrub=scope._plain):
     return "%s; it blocks %s" % (scope._body(rule, scrub), _blocks_what(rule, scrub))
 
@@ -694,7 +815,8 @@ def _count(payload, ctx, post=False):
         return None
     store = _store(ctx)
     lines = []
-    for rule in _rules(ctx):
+    rules = _rules(ctx)
+    for rule in rules:
         if rule["mode"] != "remind":
             continue
         derived = None
@@ -726,7 +848,52 @@ def _count(payload, ctx, post=False):
             line += (" The rule is now a block: the next call that breaks it is refused, and "
                      "only the person can lift it with `/say-once:unblock %s`." % rid)
         lines.append(line)
+    wlines = _count_written(ctx, tool, tool_input, cwd, payload, post, rules)
+    if wlines:
+        scrub = scope.field_scrubber(ctx)
+        return _answer(ctx, [scrub(line) for line in lines] + wlines, [], fields_scrubbed=True)
     return _answer(ctx, lines, [])
+
+
+def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
+    """Strikes for the written rules this call breaks; the lines to print."""
+    wrules = [r for r in _written_rules(ctx, saved) if r["mode"] == "remind"]
+    hits = []
+    for rule in wrules:
+        if breaks(rule, tool, tool_input, ctx.root, cwd, payload.get("tool_response"),
+                  post) != "sure":
+            continue
+        rid = rule["id"]
+        if state.has_item(ctx, STRUCK, rid):
+            continue
+        state.add_item(ctx, STRUCK, rid)
+        if not state.has_item(ctx, STRUCK, rid):
+            continue  # the once-per-turn cap cannot hold: count nothing
+        hits.append(rule)
+    if not hits:
+        return []
+    full = {r["id"]: r for r in _written_rules(ctx, saved, texts=True)}
+    written = _written()
+    scrub = scope.field_scrubber(ctx)
+    lines = []
+    for rule in hits:
+        rid = rule["id"]
+        rule = full.get(rid)
+        if rule is None:
+            continue
+        strikes = rule["strikes"] + 1
+        mode = "block" if strikes >= STRIKES_TO_BLOCK else "remind"
+        written.record(ctx, rid, mode, min(strikes, STRIKES_TO_BLOCK))
+        line = ("say-once: this breaks rule %s (%s), strike %d of %d."
+                % (rid, _written_body(rule, scrub), min(strikes, STRIKES_TO_BLOCK),
+                   STRIKES_TO_BLOCK))
+        if mode == "block" and not state.has_item(ctx, ANNOUNCED, rid):
+            state.add_item(ctx, ANNOUNCED, rid)
+            line += (" The rule is now a block: the next call that breaks it is refused, and "
+                     "only the person can lift it with `/say-once:unblock %s` or by changing "
+                     "that line." % rid)
+        lines.append(line)
+    return lines
 
 
 def on_PostToolUse(payload, ctx):
@@ -741,6 +908,30 @@ def on_PostToolUseFailure(payload, ctx):
         return _count(payload, ctx)
     except Exception:
         return None
+
+
+def on_SessionStart(payload, ctx):
+    try:
+        if not _has_state(ctx):
+            return None
+        active = _store(ctx).list("active")
+        written = _written()
+        written.load(ctx, force=True, blame=True, saved=active)
+        if payload.get("source") == "compact":
+            return None
+        line = written.session_line(ctx, active, scope.field_scrubber(ctx))
+        return _answer(ctx, [line], [], fields_scrubbed=True) if line else None
+    except Exception:
+        return None
+
+
+def on_Stop(payload, ctx):
+    try:
+        if _has_state(ctx):
+            _written().note_saved(ctx, _store(ctx).list("active"))
+    except Exception:
+        pass
+    return None
 
 
 # ---------------------------------------------------------------- CLI
@@ -762,6 +953,10 @@ def cmd_strike(argv, ctx):
                                     "breaks the rule")
     p.add_argument("--why", default="", help="what happened")
     a = p.parse_args(argv)
+    if _is_written_id(a.id):
+        remember.say(ctx, "%s is a line of this project's CLAUDE.md files: say-once counts its "
+                          "breaks itself, so nothing was struck." % a.id)
+        return 0
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)
@@ -808,6 +1003,21 @@ def cmd_strike(argv, ctx):
     return 0
 
 
+def _unblock_written(rid, ctx):
+    written = _written()
+    known = written.load(ctx.__class__(ctx.root, None, ctx.session_id, ctx.now))
+    rule = next((r for r in known if r["id"] == rid), None)
+    if rule is None:
+        return remember.fail("no active written rule with that id in this project")
+    was_block = rule["mode"] == "block"
+    written.drop(ctx.root, rid)
+    if was_block:
+        remember.say(ctx, "unblocked %s: it is a reminder again, with 0 strikes." % rid)
+    else:
+        remember.say(ctx, "%s was not blocked; its strikes are back to 0." % rid)
+    return 0
+
+
 def cmd_unblock(argv, ctx):
     p = Parser(prog="say-once unblock", allow_abbrev=False,
                description="Lift a block: the rule goes back to a reminder, strikes 0. "
@@ -815,6 +1025,8 @@ def cmd_unblock(argv, ctx):
     p.add_argument("id", help="the rule id")
     p.add_argument("--why", default="", help="the person's reason")
     a = p.parse_args(argv)
+    if _is_written_id(a.id):
+        return _unblock_written(a.id, ctx)
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
     store = _store(ctx)

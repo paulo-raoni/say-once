@@ -65,6 +65,9 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   say-once counts a break it sees on its own; strike a complaint only for breaks it did not count.
   A rule that forbids changing a path ("never edit generated/", "leave x alone") gets its check
   from `add`; one that forbids a command gets it when the break is first counted.
+  A line in the project's CLAUDE.md, CLAUDE.local.md or `.claude/rules/*.md` that forbids a
+  backticked command or path is already enforced as a rule with a `w-` id: never save it again,
+  never strike it, never edit its line; only the person changes the line or lifts its block.
 - `say-once tidy`: duplicates, contradictions and repeated CLAUDE.md lines to merge.
 
 When asked what was agreed, answer from the rules in your context (and `say-once list`), naming who

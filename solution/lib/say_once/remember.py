@@ -255,6 +255,15 @@ def cmd_add(argv, ctx):
         if store.get(rid) is None:
             return fail("--supersedes names no rule in this project")
 
+    from say_once import enforce, written  # lazy: enforce imports this module
+    probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
+                                       "keywords": a.keyword}, "check": check}
+    copy = written.find(ctx.root, a.text, check or enforce.derive_command_check(probe)
+                        or enforce.derive_check(probe))
+    if copy:
+        return fail("not saved: %s line %d already says this, and say-once enforces it as rule "
+                    "%s" % (copy["file"], copy["line"], copy["id"]))
+
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
         "said_by_name": (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
