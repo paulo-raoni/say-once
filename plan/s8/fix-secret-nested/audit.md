@@ -444,3 +444,111 @@ solution` passed with warnings; `./check` all PASS (no secrets: 463 files). `git
 shows only the new file. Against the first-round test file, the lines removed are mine and only
 stricter: the exemption narrowed, the alignment masks `[secret]`, one shape list lengthened; no
 assertion loosened. No process left, no `__pycache__` left.
+
+## Re-review after the second fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the context that wrote the two earlier reviews; it wrote none of
+the code. Read Revision 3, the "Second fix round" section and the diff `35a104b..HEAD`. Real main
+(origin/main's `secrets.py`, the same file as f8e4c37) and HEAD were loaded side by side in a scratch
+folder, now deleted.
+
+### What I ran
+
+- **Fuzz against real main**, from a grammar of keys, nested chains, quotes, glued tails, prose,
+  flags, `-p`, `Bearer` and `[secret]`:
+  - A character check (`[secret]` masked, only letters and digits counted, secret-named keys in
+    front of `[secret]` exempt): 30,000 strings in default mode and 30,000 with entropy off.
+  - A check that uses no difflib: every value is a unique token, and a token that main removed
+    entirely must not appear in the branch's output. 40,000 strings each in default mode, entropy
+    off and prose off.
+  - Whether a private-use mark reaches any output.
+- **Timing:** the seven weak-name chains and the earlier shapes, plus nine new shapes that try to
+  drain or dodge the budget, at 50, 100 and 200 KB.
+- **Fail-first:** the new test file against the second-round `secrets.py` (35a104b).
+- **Mutation:** one fresh mutation (below).
+- **Gates on the merge with origin/main.** origin/main has moved to 3e50383 (PR #62, plan files
+  only) since the executor's merge, and `merge-tree` is still clean.
+- **Secrets:** I searched the lines added in `35a104b..HEAD`.
+
+### Mutation
+
+Prediction, written first: replace the budget charge of the weak or quoted full re-read
+(`budget -= max(span_end, inner.end() if inner else 0) - start`) with `pass`. Then only
+`Linear.test_chains` fails, because the weak chains go quadratic again. Every other test stays green,
+the property tests included, because the mutation changes time, not output. Result: exactly
+`Linear.test_chains` failed (1068 tests, 50.6 s). Reverted with `git checkout`; `git diff
+--exit-code` is clean, and `MUTATION` occurs 0 times. The executor mutated the budget size, the long
+re-read and the pass order; this line is a different one.
+
+### Findings
+
+1. **Info, for the owner: the deviation meets the guarantee.**
+   - **The structure.** The prose, flag and entropy passes, and the password-token pass, now see the
+     same text as on main. The top-level assign pass is unchanged. The only addition before them is
+     the prose backslash tail, which only adds scrubbing. The nested pass runs last and only adds
+     `[secret]`.
+   - **The fuzz agrees.**
+     - The character check found 0 letters or digits that main removed and the branch keeps, in
+       default mode and with entropy off.
+     - The token check found 0 leaks in all three modes.
+     - No mark reached any output.
+   - **Can the entropy pass cut a nested value?** Yes, but never below main. The entropy pass can
+     swallow a nested name together with the front of its value: `config: DB_PASSWORD=<24
+     high-entropy characters>.lowpart99` gives `config: [secret].lowpart99`. The nested pass then no
+     longer sees the name, so `.lowpart99` stays. Main gives exactly the same output, so this is not
+     below main. Compared with the first fix round, though, which scrubbed the whole value, it is a
+     lost improvement.
+   - **What the owner must decide.** Whether this way of meeting the "second net" is acceptable
+     instead of the owner's literal wording; a decision the owner recorded is the owner's to
+     change.
+2. **Info: linear time holds.**
+   - The seven weak-name chains take 0.020 to 0.025 s at 200 KB (main 0.016 to 0.018 s).
+   - `token:in:` and `password:at:` take 0.077 s at 200 KB.
+   - Nine new shapes grow about 2x per doubling of the input:
+     - a long glued tail after a kept chain (strong and weak names);
+     - many short outer values, each with its own base budget (`a:pin:in:x `);
+     - many 250-character values of `pin:in:`;
+     - a quoted value of more than 256 characters, kept and read again per outer value;
+     - a scrub (which is not charged) followed by a chain;
+     - a chain followed by one huge quoted value;
+     - a weak quoted chain;
+     - a location tail.
+
+     The worst is `a:pin:in:x ` repeated: 0.067, 0.154 and 0.388 s at 50, 100 and 200 KB (main
+     0.017, 0.039 and 0.101 s). That is linear, at about 4x main. No shape is quadratic.
+3. **Low: the property test's judgement is sound for its purpose, with three limits.**
+   - **Counting and masking are sound.** Counting only letters and digits drops punctuation that
+     main's password-token pass takes, and masking `[secret]` stops its letters from aligning with
+     the text.
+   - **Alignment.** difflib can match a kept value's letters with an identical run elsewhere in the
+     text, which could hide a leak when the same letters occur twice. My unique-token fuzz needs no
+     alignment and found nothing.
+   - **Key exemption.** `_key_exempt` exempts a key when that key and `[secret]` occur together
+     anywhere in the output, not at that position. Only the key's own characters are affected.
+   - **Where the main comparison runs.** It needs git history: it runs in the suite and in the
+     `SAY_ONCE_TEST_NO_GIT=1` run, but it is skipped in `tests/run-py39` (81 skipped against 78
+     before).
+4. **Info: the new tests fail first.** Against 35a104b these fail:
+   - the entropy case;
+   - the three property tests against main (checked with git available);
+   - the old property test;
+   - `Linear`.
+
+   The long-value test passes on 35a104b by design: that code already had the long re-read. It
+   fails only with the re-read turned off, which both the executor and the first re-review showed.
+5. **Info: gates on the merge with origin/main.**
+   - The suite: 1068 tests OK in 51.2 s and in 51.7 s on two runs. Under the 60 s budget, not over,
+     with about 8 s to spare; the executor measured 55.8 s.
+   - `SAY_ONCE_TEST_NO_GIT=1`: OK in 52.2 s.
+   - `tests/run-py39`: OK in 96.6 s.
+   - `claude plugin validate solution`: passed with warnings.
+   - `./check`: all PASS (465 files looked at).
+   - `git diff f8e4c37 HEAD -- tests/` shows only the new file. The protected suites are unchanged
+     and green.
+   - No secrets in the added lines.
+   - The branch is one docs PR behind origin/main, and the merge is clean.
+
+### Verdict: land
+
+I found no value that main removed and the branch keeps, and no quadratic shape. Finding 1 is the
+owner's decision: the nested pass runs last, in place of the owner's literal "second net".
