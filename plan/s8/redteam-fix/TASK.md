@@ -642,3 +642,19 @@ finding's detail; this revision makes them part of the task.
     subfolder `cwd`, a link made in the same command as the write.
 15. Known limit: content produced by a program (`git show HEAD:x > CLAUDE.md`, `curl`) is not
     read by the guard; the backstop still reports it after the write.
+
+## Revision 3 (author, fix round from the landing review; the newest revision wins)
+
+1. **Quoted text is one word** (landing review finding 1). The source finder must not split inside
+   single or double quotes: `;`, `(`, `)`, `|` and `&` inside a quoted `echo`, `printf` or commit
+   message never start a segment, and the words inside are never read as source files. Add the
+   review's five commands as controls (each with `package-lock.json` or `go.sum` holding an ordinary
+   integrity line): all allowed. Fix the refusal wording only if it names a file that was not read
+   as a source.
+2. **Read sources only from the segment that writes the instruction file** (finding 2): a file
+   named in another segment of a compound command (`git add package-lock.json && git commit -m
+   'deps' && echo '- deps bumped' >> CLAUDE.md`) is not read. Keep C18 (a link made earlier in the
+   same command, then written through) refused, and keep every A, B and C case refused. Add the
+   review's compound command as a control.
+3. Re-merge current main into a throwaway copy of the branch and run the fast suite there.
+No other change. This is the lane's one fix round.
