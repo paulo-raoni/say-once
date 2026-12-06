@@ -92,6 +92,27 @@ on both Opus and Sonnet.
    and a LICENSE file), a Mermaid diagram of a rule's life, a short before/after, one marked spot for
    the block-moment GIF. Checked against the code by a fresh agent before it lands.
 
+**Three additions (owner, 2026-12-06, drafted with the planning session and agreed):**
+- **2b. Enforce rules a person already wrote** (job 6 says "a written rule"), before the freeze,
+  started only after the job6 lane lands (same files). The idea came from the owner reading other
+  entries on GitHub, read-only; nothing was copied, ideas only.
+  - Read CLAUDE.md, CLAUDE.local.md and `.claude/rules/*.md` at session start and when they change.
+    Take only lines that forbid something concrete: a backticked command or path after never /
+    don't / do not / avoid, or "use X, not Y". Ignore everything vague.
+  - Each becomes a remind-only rule whose source is that file and line; who is "the file", when is
+    the line's git blame date where available. Never written back into CLAUDE.md, never duplicated;
+    if the line changes or disappears, its rule ends with that reason.
+  - Strikes and blocks as for saved rules; the block quotes the line as the reason.
+  - All text scrubbed. Proven live on both Opus and Sonnet in a sample project whose CLAUDE.md
+    already has such lines, and added to the demo script.
+  - At session start, one line saying which rules ended since the last session and why.
+- **ADRs:** the decisions already taken, written as numbered ADRs in `docs/adr/` (Status, Context,
+  Decision, Alternatives considered, Consequences), each pointing to where it was decided, with
+  `docs/adr/README.md` as the index. Nothing new is decided. Documentation only; its own lane, now.
+- **README (folds into item 6):** a short, true "Why Python" section; a table of the six jobs with
+  one example sentence each; an honest verified / not verified list (Claude Code version, models,
+  Python versions, Linux; macOS not run); a "Design decisions" link to `docs/adr/`.
+
 One fix round stands. A guard that needs more than two rounds stops and becomes a known limit.
 
 ## Process for this repo
