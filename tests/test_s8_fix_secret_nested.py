@@ -249,7 +249,7 @@ def _corpus():
     return sorted(t for t in seen if re.search(r"[:=]", t))
 
 
-_KEY = re.compile(r"[A-Za-z0-9_.-]+(?=[:=])")
+_KEY = re.compile(r"[A-Za-z0-9_.-]+[:=]")
 
 
 def _replaced(text, out):

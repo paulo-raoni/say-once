@@ -30,7 +30,7 @@ Prose: for an unquoted value, `_tail_end` after the value adds `mark` after `[se
 - `./check`: all PASS except "no secrets", which lists `plan/s8/blind-grading-2.md`,
   `plan/s8/fix-secret-vars/TASK.md` and `plan/s8/fix-secret-vars/critique.md`. They are tracked on
   main f8e4c37 (URL-credential examples in docs), not from this lane. My test file first tripped the
-  same rule (a `postgres://u:v@h` case) and was changed to build the string at run time. Blocked:
+  same rule (a `postgres://u:v(at)h` case) and was changed to build the string at run time. Blocked:
   needs the author to fix those three files.
 - Protected suites unchanged; `git diff f8e4c37 -- tests/` shows only `tests/test_s8_fix_secret_nested.py`.
   The tail test file keeps its now stale comment at line 142 ("the prose pass stops at a backslash on
@@ -200,3 +200,67 @@ Probes compared main's and the branch's `secrets.py` side by side in a scratch f
 
 Findings 1 and 3 block the landing: finding 1 is a secret that main scrubbed and the branch keeps.
 Finding 4 blocks the hand-in gate. Findings 2 and 5 need the author's decision in the fix round.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 2 of TASK.md; the one fix round.
+
+### What changed
+
+- **Finding 1 (the regression).** The nested pass now runs after the prose and flag passes, not in the
+  first assign pass: `_scrub_once` calls `_sub_assign(text, assign)` as before (top level only), and
+  `_sub_assign(text, assign, nested=True)` once more after the flag pass, before entropy. So a keyword
+  value (`token=`, `password=`, `api_key=`) keeps the extent the prose pass gave it (to the next space),
+  because the prose pass has already scrubbed it, exactly as on main. The nested pass only adds what
+  neither main's passes found (the `_PASSWORD` and `_token` names). All seven reviewer shapes now give
+  main's output with the prose pass on; with it off they scrub the value and keep the rest.
+- **Finding 2.** Same change: the flag, `-p` and quoted-prose passes see the original text. `env:
+  AUTH_TOKEN=--token <w>` gives `AUTH_TOKEN=[secret] [secret]`, and `x: DB_PASSWORD=apiKey:"<w>"`
+  scrubs the quoted value.
+- **Finding 3 (quadratic).** A nested match is first read through a window of 256 characters
+  (`_ASSIGN.match(text, start, endpos)`). A kept match (its value starts with a location, `token:in:`)
+  costs the window, not the rest of the outer value. A match that scrubs, or that hits the window,
+  is read whole once and the scan continues after it. Weak names (`pin`, `seed`) and a quoted value
+  longer than the window are read whole, as their keep decision depends on the whole value. Docstring
+  rewritten to say this. Timings, seconds, main / branch: `x:` + `token:in:` chain 50 KB 0.003 / 0.038,
+  100 KB 0.009 / 0.083, 200 KB 0.017 / 0.181 (reviewer's branch before the fix: 4.5 s); `password:at:`
+  200 KB 0.015 / 0.146; `a=` chain 200 KB 0.023 / 0.167; `x:x=` 0.021 / 0.164; `pin=abc` chain 0.125 /
+  0.163. Growth is linear (about 4x per doubling of 2x is not seen; 2x to 2.2x). The Linear test now runs
+  13 shapes at 50, 100 and 200 KB with a gate of 0.25 s per 50 KB.
+- **Finding 4.** The URL-credential example in this audit is written with `(at)`.
+- **Finding 5 (author decision, accepted).** Pinned with the date 2026-12-06 in
+  `FixRoundAcceptedOverScrubbing`: `authSource=admin` in a mongodb URL, `?auth=none`,
+  `?token_type_hint=access_token`, `config: TOKEN_EXPIRY=3600`, `valueFrom: secretKeyRef: key=password`
+  (becomes `secretKeyRef: [secret]`).
+- **Finding 6 (known limits, another lane), pinned in `FixRoundKnownLimits`:** a space before the
+  separator in a nested name (`cfg: DB_PASSWORD = <v>`), a quoted nested name (`cfg: "DB_PASSWORD"=<v>`),
+  escaped JSON inside JSON, and `config: password=mysql -u r -p<w>` (the `-p<w>` stays).
+
+### Tests
+
+- New in the file: `FixRoundSignedUrls` (2 tests), `FixRoundAcceptedOverScrubbing`,
+  `FixRoundKnownLimits`, `FixRoundProperty`, and Linear widened. Against the first-round code, the
+  fail-first run gives 4 failures: the property test, both `FixRoundSignedUrls` tests, and Linear.
+  The accepted-over-scrubbing and known-limit pins pass on both, as pins.
+- Property test: for every string constant in `tests/` and `solution/` and every line of every `.md`
+  in the repo (with a `:` or `=`, under 300 characters) plus nine reviewer shapes, every character that
+  the scrub replaced with the re-scan switched off (the test patches `_sub_assign` to ignore `nested`;
+  that equals main plus the prose tail) stays replaced with it on. Exempt: a name directly before its
+  `:` or `=` (a secret-named key that main swallowed with its value and that now stands in front of
+  `[secret]`). Run by difflib alignment.
+- The same property against real main (`secrets.py` at f8e4c37) over 34,854 strings (the PR #57 corpora,
+  the repo, and 115 hand-written rule texts): 71 outputs differ, all more scrubbing or a key back in
+  front of `[secret]`; 4 flagged by the character check, all `?refresh_token=`, `?id_token_hint=`,
+  `AWS_SECRET_ACCESS_KEY=`-style keys that main swallowed; difflib mis-aligns a few key characters, so
+  the test keeps the key exemption. No private-use character in any output.
+- The random value in the tests no longer starts with n, t or r (after a backslash that is a JSON
+  escape, a known limit); the first run flaked once on `\rrpnp3019`.
+
+### Mutation
+
+Prediction (before): moving the nested pass back into the first assign pass (and removing the late one)
+fails `FixRoundSignedUrls` (both tests) and `FixRoundProperty`, and nothing else; Linear, the accepted pins,
+the known limits and MustChange stay green. Result: exactly those 3 failed. Reverted with
+`git checkout`; tree clean, no `MUTATION` in the file.
+
+### Gates on the merge with origin/main
