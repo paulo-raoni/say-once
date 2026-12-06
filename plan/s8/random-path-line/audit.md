@@ -43,3 +43,5 @@ Exact wording to use (the owner's sentence kept; one sentence added before the l
   as `[secret]` and never matches: the rule is not shown, not enforced and never marked stale. A long
   name that mixes words and digits, such as `build-output-folder-2024-final-v2`, can be caught too.
   The same redaction hides such a folder, a macOS temp folder for one, in any path say-once shows.
+
+Revision 1: added the sentence about long names that mix words and digits (the false positive above) to the README limit. ./check green.

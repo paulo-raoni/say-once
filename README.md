@@ -501,8 +501,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   target. Bash commands are parsed, not run.
 - A rule about a path with a long random-looking folder name (a content hash or UUID, 24 or more
   characters, such as `3f2504e04f8911d39a0c0305e82c3301` or a dashed UUID) is saved with that folder
-  as `[secret]` and never matches: the rule is not shown, not enforced and never marked stale. The
-  same redaction hides such a folder, a macOS temp folder for one, in any path say-once shows.
+  as `[secret]` and never matches: the rule is not shown, not enforced and never marked stale. A
+  long name that mixes words and digits, such as `build-output-folder-2024-final-v2`, can be caught
+  too. The same redaction hides such a folder, a macOS temp folder for one, in any path say-once shows.
 
 **Written rules and flag rules**
 - A wrapped list item is read line by line. A nested CLAUDE.md, a `.claude/rules/` subfolder, a rules
