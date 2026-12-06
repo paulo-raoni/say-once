@@ -403,3 +403,14 @@ changed in PR #38, `enforce.py` and `remember.py` in PR #36. Where a line moved,
 and say so in the audit; where a claim no longer holds, stop that item and report it as blocked.
 The lanes in flight now are jobs-2-3 (`expire.py`, `failures.py`) and written-rules (`enforce.py`,
 `remember.py`, `tidy.py`, `store.py` watch, `SKILL.md`, new `written.py`): touch none of those.
+
+## Revision 4 (author, fix round from the landing review; the newest revision wins)
+
+1. **Partial clones made by current git are seen** (landing review finding 1). Count the repo as
+   partial when `extensions.partialClone` or any `remote.<name>.promisor` key is set: one counted,
+   confined call such as `git config --get-regexp "^(extensions\.partialclone|remote\..*\.promisor)$"`;
+   exit 0 means partial; no answer (timeout, error other than "not found") also means partial and
+   the hash stays redacted. Widen the test's spy for the new call shape, and add a test proving the
+   check alone stops a real `--filter=blob:none` clone with `GIT_NO_LAZY_FETCH` removed from the
+   environment (no `cat-file` call, no program run).
+No other change. This is the lane's one fix round.

@@ -113,6 +113,37 @@ on both Opus and Sonnet.
   one example sentence each; an honest verified / not verified list (Claude Code version, models,
   Python versions, Linux; macOS not run); a "Design decisions" link to `docs/adr/`.
 
+### Usability pass (owner, 2026-12-06, about 04:00 UTC; drafted by the planning session, agreed by the owner)
+
+- The hook speed fix (4a) goes first. Measure each hook's time before and after on a large cloned
+  public repo with thousands of files, not the fixture, and put the numbers in the audit and later
+  in the README. The target is under 200 ms per hook. Watch WSL memory during the runs, which is
+  capped at 6 GB.
+- Then a usability pass for someone who has never seen the plugin, before the freeze, with one fix
+  round each. Items 1, 3 and 4 fold into the README lane (item 6). Item 2 is new code in main.py
+  and the parser, so it starts only after 4a and the refactors 4b-4e have landed, never in parallel
+  with them.
+  1. **Install line.** Verify on 2.1.336 the two-step in-session form (`/plugin marketplace add
+     paulo-raoni/say-once`, then `/plugin install say-once@say-once`) and the shell form. Lead the
+     Install section with what was actually verified, and say in the README which form was verified
+     on which version. A judge copying the first line must not hit an error.
+  2. **Status.** `say-once status` plus `/say-once:status`. One short screen: whether the plugin is
+     on, the Python it found (path and version), the project root, the counts of active, scoped,
+     blocked and retired rules, and the data folder. If Python is missing or too old, say so in
+     plain words and point to the README section. Read-only, no new writes; reuse list and the
+     existing Python detection. Unit tests, a CLI test, and a mutation check on the counts.
+     "Try it in five minutes" step 1 uses it instead of /say-once:rules.
+  3. **First-use approval.** "Try it in five minutes" says, before the first rule is saved, that
+     Claude Code asks to approve the `say-once` Bash call the first time, and that approving it is
+     what lets the rule be saved. If a plugin can legitimately ship that permission on 2.1.336,
+     report the finding to the owner first and add nothing on our own.
+  4. **A readable top.** Install keeps one line: "Needs macOS or Linux and Python 3.9 or later."
+     The fcntl, PATH, Homebrew and Command Line Tools details, the no-Python behaviour and the git
+     notes move to a Troubleshooting section near the end, linked from Install. Nothing is
+     removed, only moved.
+- When this is done, update plan/status.md and tell the owner which install form was verified,
+  and how.
+
 One fix round stands. A guard that needs more than two rounds stops and becomes a known limit.
 
 ## Process for this repo

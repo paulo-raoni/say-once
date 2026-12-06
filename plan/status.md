@@ -1,59 +1,62 @@
-# Status: Saturday 5 December, about 06:30 UTC (07:30 CET)
+# Status: Sunday 6 December, about 06:00 UTC (07:00 CET)
 
-## Landed on main since Friday night, each through its own PR merged with a merge commit
+The feature freeze is Sunday 22:00 UTC (23:00 CET).
+
+## Landed on main in S8, each through its own PR merged with a merge commit
 
 | PR | What |
 |---|---|
-| [#16](https://github.com/paulo-raoni/say-once/pull/16) | The secrets backstop: a secret written into an instruction file is reported, and Stop blocks once. |
-| [#17](https://github.com/paulo-raoni/say-once/pull/17) | Extension 1: retire unused rules. |
-| [#19](https://github.com/paulo-raoni/say-once/pull/19) | The README, the plugin's own. |
-| [#20](https://github.com/paulo-raoni/say-once/pull/20) | Code a judge can read; every output line scrubbed on its way out; recalled rules scrubbed field by field. |
-| [#22](https://github.com/paulo-raoni/say-once/pull/22) | Extension 2: a code rule can carry the code it forbids. `say-once check` lists breaks; after two strikes only adding that code is refused. |
-| [#23](https://github.com/paulo-raoni/say-once/pull/23) | Hardening 1: interpreter writes to CLAUDE.md; more password shapes; fast-forward merges end branch rules; `find` reads of the store; old session files pruned. |
-| [#24](https://github.com/paulo-raoni/say-once/pull/24) | Hardening 2: `.env` bracket globs; an allow-list for `find` on the store; reasons no longer cut short; placeholders keep punctuation. |
-| [#26](https://github.com/paulo-raoni/say-once/pull/26) | Hardening 3: a redacted reason in CLAUDE.md now matches the store; pipes and substitutions on lines naming the store are judged. |
+| #35 | Design decisions as ADRs in `docs/adr/` (17 records and an index). |
+| #36 | Job 6: a break is counted without a complaint (a strike, and two strikes block). The plugin points only at the project's CLAUDE.md. |
+| #38 | Red-team fixes: a `.env` value reaching CLAUDE.md, CLAUDE.local.md or `.say-once/` through echo, cp, cat >> or a symlink is refused. |
+| #40 | Written rules: concrete "never / don't / use X, not Y" lines in CLAUDE.md, CLAUDE.local.md and `.claude/rules/*.md` are enforced as remind-only rules and end when the line changes. |
+| #41 | Owner decisions: a command the rule recommends runs; a real commit hash of this repo stays readable; git calls stay local. |
+| #42 | The three 2/3 jobs: "PR #42 was merged" ends its rule; a rule without a reason is saved with "not given" and Claude asks; a piped failing test is noticed. |
+| #43 | Permissions: the skill pre-approves only add, list, why, strike, check, tidy and block. forget, unblock and rules grant only their own say-once subcommand. forget and unblock are person-only. Verified live on Sonnet and Opus (`plan/s8/permission-check.md`). |
+| #44 | Hook speed (S8 4a): no `.env` walk without a rule to show; one skip set and one cap; no project walk after read-only shell commands. On microsoft/TypeScript most hooks fell from about 175-260 ms to about 105-190 ms. SessionStart stays about 270 ms. Numbers are in `plan/s8/perf/audit.md`. |
 
-PRs #18, #21 and #25 carry the plan records and the work log. There are no third or later extensions:
-the feature freeze is Sunday 23:00 CET, and no candidate was worth the risk.
+Plan PRs #31-34, #37 and #39 carry the plan records.
 
-**State of main:** 653 fast tests pass, in about 29 s. `./check` is all good.
+**State of main (fcc7719):** about 902 fast tests pass, in about 39 s, within the 60 s budget.
+`./check` is all PASS, and `tests/run-py39` passes.
 
-## In flight
+## Install, verified
 
-Nothing. [#27](https://github.com/paulo-raoni/say-once/pull/27) narrowed the README's guard sentences to what the code holds.
+The shell forms were run for real on 2.1.336 and 2.1.337, with an empty `CLAUDE_CONFIG_DIR` and no
+sign-in. Both installed and showed the plugin enabled:
+- `claude plugin marketplace add paulo-raoni/say-once`, then `claude plugin install say-once@say-once`;
+- `claude plugin install say-once --marketplace paulo-raoni/say-once`.
 
-## Waiting for you (`plan/waiting-for-paulo.md`, nine items)
+The in-session `/plugin` forms are the owner's to test on Monday (`plan/look.md`, step 1). The repo
+is public.
 
-The two with the most effect:
-- **The fast suite** takes about 29 s, against the 10 s budget. Raise the budget, or spend time
-  speeding it up.
-- **A rule that names a command:** should the exact command it recommends be refused? Today it is
-  refused once.
+## Next, in order
 
-The rest each carry a default that is already built:
-- hash redaction;
-- Stop blocking once or every time;
-- a plain word in a failure signature;
-- Claude declining to remove a secret when told "do nothing else";
-- the hint line after `add`;
-- readers found through PATH.
+1. The refactors S8 4b-4e, one PR each. They start with the shared helper module.
+2. The status command (`say-once status`, `/say-once:status`). It starts only after 4b-4e have
+   landed.
+3. Investigate two end-to-end tests that fail on main itself: tidy's npm-to-pnpm switch fails on
+   both models, and the merged-PR job fails on Sonnet (`plan/hardening.md`, "S8 perf review").
+4. The second blind grading, on both models.
+5. The README lane: the pitch, badges, LICENSE, Mermaid diagram, before/after, the GIF spot, "Why
+   Python", the jobs table, verified on / not verified, the ADR link, the install line, the
+   first-use approval note, a readable top with a Troubleshooting section, the hook timings and
+   the known limits. A fresh agent checks it against the code.
 
-## Decided alone (`plan/slices.md`, "Decided while Paulo was away")
+## Waiting for you (`plan/waiting-for-paulo.md`)
 
-The ones worth a look:
-- **Extra review rounds** beyond your one-round rule for cleanup and hardening-2. Cleanup had a
-  regression and a secret path. Hardening-2 had the store guard, which deny patterns could not
-  finish, so it moved to an allow-list.
-- **H2 landed with one backstop test's glob forms swapped,** keeping every assertion.
-- **The hint line after `add`.**
-
-## Lessons
-
-A guard on shell text cannot be finished by deny patterns. Hardening-2 needed ten review rounds
-until it switched to an allow-list. Hardening-3 started from one and took three.
+- `say-once add --supersedes` retires a rule without a prompt. Keep it (recommended), or move
+  retiring out of `add`?
+- Auto mode: Claude Code may not ask before an unblock, and say-once's own hook is then what stops
+  it. Recommend saying this in the README.
+- The earlier items with defaults already built: a plain `.env` word under a key that doesn't look
+  secret, short words under PW/PIN keys, and a command rule Claude always obeys never reaching a
+  block.
+- Old `/tmp/say-once-test-*` folders. My deletion was refused by the permission check; the command
+  is in the file.
 
 ## Left on this machine
 
-- the `python:3.9-slim` docker image, kept until Tuesday's last 3.9 run;
-- `/tmp/say-once-test-csqtg4e4`, not shown to be ours and left alone;
-- two older data folders under `~/.claude/plugins/data/say-once-inline/`, not shown to be ours.
+- the `python:3.9-slim` docker image, kept for the 3.9 runs;
+- the worklog worktree `.worktrees/worklog` (branch `chore/worklog-s8`), still in use;
+- `/tmp/say-once-test-*` folders from the fast suite, for the code-quality lane.
