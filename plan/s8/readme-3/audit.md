@@ -114,3 +114,26 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). README wording only, Revision 1.
 Finding 10: the merge stands, as the task says; the standing contract's rebase rule conflicts with the
 task's "never rebase" order, named here.
 `./check`: see the commit; relative links unchanged.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer. Read the diff 707dc99..a73d5cd and
+re-ran the new claims against the code in a scratch repository.
+
+1. **Own-text sentence: true.** "Appears anywhere in the plugin's own text, even as part of a word or
+   phrase", 24 characters or fewer, matches `output_env_values` (substring of `own_text()`), as
+   shown in the landing review with `ule fi` and `ing sav`.
+2. **`config: DB_PASSWORD : value`: true.** Comes out unchanged with the full scrub.
+3. **Two added kept cases: true.** `config: "DB_PASSWORD"=<v>` and `{"a": "{\"DB_PASSWORD\": \"<v>\"}"}`
+   both come out unchanged with the full scrub.
+4. **Tag lists: true.** "v2.3.0 gets tagged" and "tag v2.3.0 is/gets created/pushed" each end the
+   rule against a real tag; the stop-word list now equals `TAG_STOP_WORDS`, and "this is tagged"
+   does not end a rule even with a tag named `this`.
+5. **Branch squash sentence: fixed.** It is its own limit bullet again.
+6. **Scope:** only README.md (the three hunks above) and the audit moved. `./check`: All good.
+   Links were not touched by the fix round.
+7. **Nits, not blocking:** one README line in the tag-limits bullet runs past the usual wrap width;
+   the fix-round audit says "`./check`: see the commit" instead of stating the result.
+8. **Finding 10** is closed by the owner's recorded rule for this project (Revision 1): the merge stands.
+
+**Verdict: land.**
