@@ -37,6 +37,13 @@ sign-in. Both installed and showed the plugin enabled:
 The in-session `/plugin` forms are the owner's to test on Monday (`plan/look.md`, step 1). The repo
 is public.
 
+## After the freeze (owner, ~17:00 UTC)
+
+- Native Windows: a failure report from the first Windows CI run, grouped by cause, with estimates. The owner decides.
+- vhs recordings (hero GIF, rules PNG, optional MP4) after 23:00 CET or Monday morning; installs need the owner's OK first.
+- Monday, after the owner's look: the README restructure into a short README plus `docs/`.
+- macOS fixes allowed until Tuesday's freeze.
+
 ## Timeline to the freeze (owner's order, 2026-12-06 about 16:25 UTC; times UTC)
 
 The freeze is 22:00 UTC (23:00 CET). No lane is merged after it. Three lanes at most at once,
@@ -48,6 +55,7 @@ file-disjoint. One fix round each; the secret lane has its second.
 | 16:45 | ImportError learning, then 8b (a recommended command goes through on first use; a forbidden one still refuses) | `failures.py`, `scope.py`, tests | 18:45 |
 | 16:45 | "Marta" credit: `add --said-by` | `remember.py`, `SKILL.md`, tests | 18:45 |
 | ~18:45 | git-tag end condition | `expire.py`, tests | 21:00 |
+| next slot after git-tag starts | CI: GitHub Actions, fast suite, ubuntu/macos/windows x Python 3.9-3.13; Windows informational | `.github/workflows/`, README badge and verified list | 21:30 |
 | ~18:45 | The status command | `main.py`/`cli.py`, a new command file, tests | 21:15 |
 | ~19:00 | Splitter comments: delete "N of 5" (4d is dropped; the shared lexer is not trivial, so it is not built) | comments only | 21:15 |
 | after the three features | Renamed-file rules (auto-anchor), only if ImportError, Marta and git-tag have landed | `remember.py`, tests | 21:30 |
