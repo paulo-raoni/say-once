@@ -54,6 +54,16 @@ TEXT_BRANCH = [
     re.compile(r"(?i)\b" + _NAME + r"(?:\s+branch)?\s+lands\b"),
     re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
 ]
+# A tag condition saved as text. "is tagged" and "tag X exists" take any safe name; "is
+# released" and "ships" take only a version-like one, so "the redesign ships" is no tag lookup.
+_TAG_NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
+_VERSION = r"(?P<name>[vV]?\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)"
+_LEAD = r"(?<![A-Za-z0-9._/-])"
+TEXT_TAG = [
+    re.compile(r"(?i)" + _LEAD + _TAG_NAME + r"\s+(?:is|has\s+been|gets)\s+tagged\b"),
+    re.compile(r"(?i)\btag\s+" + _TAG_NAME + r"\s+(?:exists|(?:is|gets)\s+(?:created|pushed))\b"),
+    re.compile(r"(?i)" + _LEAD + _VERSION + r"\s+(?:is\s+(?:released|shipped)|ships)\b"),
+]
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
                         r"no longer)\b", re.I)
@@ -390,6 +400,45 @@ def _text_branch(rule, ctx):
     return None
 
 
+def _safe_tag(name):
+    """A name fit to put after refs/tags/: no revision syntax, no option, no odd ref shape."""
+    return (_usable_name(name) and "//" not in name and not name.endswith((".lock", "/", "."))
+            and not name.startswith((".", "/")) and "/." not in name)
+
+
+def _text_tag(rule, ctx):
+    """The existing tag a text condition names ("v2.3.0 is tagged"), or None.
+
+    Only a real tag ref counts: one `for-each-ref` over the name (and its v-less or v-prefixed
+    twin for a version), compared exactly. Any other outcome (no tag, no git, not a repository,
+    budget spent) is None, so the rule stays live with today's ask line."""
+    text = _condition_text(rule)
+    if not isinstance(text, str):
+        return None
+    candidates = []
+    for pattern in TEXT_TAG:
+        for m in pattern.finditer(text):
+            name = m.group("name").rstrip(".,;:!?")
+            if _safe_tag(name) and name not in candidates:
+                candidates.append(name)
+            if re.match(r"(?i)v?\d", name):
+                bare = name[1:] if name[:1] in "vV" else name
+                for twin in (bare, "v" + bare):
+                    if _safe_tag(twin) and twin not in candidates:
+                        candidates.append(twin)
+    if not candidates:
+        return None
+    r = _git(ctx, "for-each-ref", "--format=%(refname)",
+             *["refs/tags/" + n for n in sorted(candidates)])
+    if r is None or r[0] != 0:
+        return None
+    found = set(r[1].split())
+    for name in candidates:
+        if "refs/tags/" + name in found:
+            return name
+    return None
+
+
 def _rel_exists(root, path):
     if not isinstance(path, str) or not path:
         return False
@@ -428,6 +477,9 @@ def _evaluate(rule, ctx):
             as_branch = dict(rule, until={"branch": {"name": name, "tip": None}})
             met, reason, _ = _branch(as_branch, ctx)
             return met, reason, {}
+        tag = _text_tag(rule, ctx)
+        if tag:
+            return True, "tag %s exists" % tag, {}
     return False, "", {}
 
 
