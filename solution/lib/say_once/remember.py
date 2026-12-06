@@ -13,9 +13,54 @@ import re
 import shlex
 import sys
 
-from say_once import common, gitrun, secrets, state
+from say_once import common, expire, gitrun, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+# ---------------------------------------------------------------- auto anchors
+
+# A rule saved without --anchor anchors the project files its text names, at most this many
+# (the first distinct ones in text order), so a later rename makes it stale (expire._anchors).
+AUTO_ANCHOR_MAX = 3
+_TICKS = re.compile(r"`([^`\n]+)`")
+_MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def _anchor_candidates(text):
+    """(token, quoted) for each backticked span, link target and bare word holding a "/"."""
+    out = [(m.group(1), True) for m in _TICKS.finditer(text)]
+    rest = _TICKS.sub(" ", text)
+    out += [(m.group(1), True) for m in _MD_LINK.finditer(rest)]
+    rest = _MD_LINK.sub(" ", rest)
+    out += [(w, False) for w in rest.split() if "/" in w]
+    return out
+
+
+def auto_anchors(ctx, text, env_values=()):
+    """Project-relative files that `text` names and that exist now, at most AUTO_ANCHOR_MAX.
+
+    Only regular files inside the project count: never a folder, a dangling symlink, a glob, a
+    URL, a missing path, or anything that resolves outside the root (`..`, a symlink out). A
+    token that the secret scrubber would change is dropped, not stored as `[secret]`. A bare
+    file name is anchored only when it sits at the project root; it is never looked up in the
+    index, because one name can match several files."""
+    root = os.path.realpath(ctx.root)
+    found = []
+    for raw, quoted in _anchor_candidates(text):
+        tok = expire.path_token(ctx, raw, quoted)
+        if not tok:
+            continue
+        rel = os.path.normpath(tok)
+        real = os.path.realpath(os.path.join(ctx.root, rel))
+        if rel in found or not real.startswith(root + os.sep) or not os.path.isfile(real):
+            continue
+        if secrets.scrub(rel, env_values)[0] != rel:
+            continue
+        found.append(rel)
+        if len(found) == AUTO_ANCHOR_MAX:
+            break
+    return found
+
 
 # ---------------------------------------------------------------- cues
 
@@ -267,19 +312,22 @@ def cmd_add(argv, ctx):
     from say_once import enforce, written  # lazy: enforce imports this module (cycle kept)
     probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
                                        "keywords": a.keyword}, "check": check}
-    copy = written.find(ctx.root, a.text, check or enforce.derive_command_check(probe)
-                        or enforce.derive_check(probe))
+    derived = check or enforce.derive_command_check(probe) or enforce.derive_check(probe)
+    copy = written.find(ctx.root, a.text, derived)
     if copy:
         return fail("not saved: %s line %d already says this, and say-once enforces it as rule "
                     "%s" % (copy["file"], copy["line"], copy["id"]))
 
+    anchors, auto = list(a.anchor), []
+    if not anchors and not derived:  # a rule with a check is not anchored: stale would switch it off
+        auto = anchors = auto_anchors(ctx, a.text, secrets.load_env_values(ctx.root))
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
         "said_by_name": said_by_name if said_by_name is not None
         else (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
         "source": {"session_id": ctx.session_id, "quote": a.quote},
         "scope": {"paths": a.path, "commands": a.command, "keywords": a.keyword},
-        "fails": a.fails, "until": until_value, "anchors": a.anchor,
+        "fails": a.fails, "until": until_value, "anchors": anchors,
         "supersedes": a.supersedes,
     }
     if check:
@@ -301,6 +349,9 @@ def cmd_add(argv, ctx):
             pass
 
     say(ctx, "saved %s" % rule["id"])
+    if auto:
+        say(ctx, "anchored to %s: if a file is renamed or removed, the rule is flagged stale."
+            % ", ".join("`%s`" % p for p in auto))
     if store.last_hits:
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
