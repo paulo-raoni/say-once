@@ -103,6 +103,44 @@ class TagWrittenAsText(ExpireCase):
             expire.applies(rule, self.ctx())
         tag.assert_not_called()
 
+    @needs_git
+    def test_bare_number_is_no_version(self):
+        self.repo()
+        self.git("tag", "v2")
+        self.git("tag", "2")
+        for phrase in ("part 2 is released", "phase 2 ships", "Python 2 is released",
+                       "step 1 is shipped"):
+            rule = self.text_rule(phrase)
+            self.assertIsNone(expire._text_tag(rule, self.ctx()), phrase)
+            self.assertTrue(expire.applies(rule, self.ctx()), phrase)
+        self.assertFalse(expire.applies(self.text_rule("v2 is released"), self.ctx()))
+        with mock.patch.object(expire, "_git", return_value=(0, "")) as git:
+            expire._text_tag(self.text_rule("2 is tagged"), self.ctx())
+        self.assertNotIn("refs/tags/v2", git.call_args[0])
+
+    @needs_git
+    def test_moving_or_common_names_never_end_a_rule(self):
+        self.repo()
+        for name in ("nightly", "release", "latest", "stable", "next", "the", "it"):
+            self.git("tag", name)
+        for phrase in ("the nightly is tagged", "release is tagged", "latest is tagged",
+                       "the stable is tagged", "next is tagged", "it is tagged",
+                       "tag release exists", "Nightly has been tagged"):
+            rule = self.text_rule(phrase)
+            self.assertIsNone(expire._text_tag(rule, self.ctx()), phrase)
+            self.assertTrue(expire.applies(rule, self.ctx()), phrase)
+
+    @needs_git
+    def test_name_glued_to_a_symbol_is_no_lookup(self):
+        self.repo()
+        for name in ("bar", "release", "v1", "x", "1"):
+            self.git("tag", name)
+        for phrase in ("foo~bar is tagged", "x:release is tagged", "v1~1 is tagged",
+                       "v1^ is tagged", "a@x is tagged", "v1@{1} is tagged"):
+            with mock.patch.object(expire, "_git") as git:
+                self.assertIsNone(expire._text_tag(self.text_rule(phrase), self.ctx()), phrase)
+            git.assert_not_called()
+
     def test_hostile_names_never_reach_git(self):
         refused = ("../x is tagged", "tag a..b exists", "tag v1^{tree} exists",
                    "tag x:path exists", "tag @{u} exists", "tag foo.lock exists",

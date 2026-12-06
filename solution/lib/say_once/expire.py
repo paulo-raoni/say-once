@@ -57,13 +57,16 @@ TEXT_BRANCH = [
 # A tag condition saved as text. "is tagged" and "tag X exists" take any safe name; "is
 # released" and "ships" take only a version-like one, so "the redesign ships" is no tag lookup.
 _TAG_NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
-_VERSION = r"(?P<name>[vV]?\d+(?:\.\d+)*(?:[-+][A-Za-z0-9._-]+)?)"
-_LEAD = r"(?<![A-Za-z0-9._/-])"
+_VERSION = r"(?P<name>(?:[vV]\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[-+][A-Za-z0-9._-]+)?)"
+_LEAD = r"(?<![A-Za-z0-9._/~:^@\\-])"
 TEXT_TAG = [
     re.compile(r"(?i)" + _LEAD + _TAG_NAME + r"\s+(?:is|has\s+been|gets)\s+tagged\b"),
     re.compile(r"(?i)\btag\s+" + _TAG_NAME + r"\s+(?:exists|(?:is|gets)\s+(?:created|pushed))\b"),
     re.compile(r"(?i)" + _LEAD + _VERSION + r"\s+(?:is\s+(?:released|shipped)|ships)\b"),
 ]
+# Names that never end a rule: the branch reading's stop words, and moving or common tag names.
+TAG_STOP_WORDS = ("the", "branch", "it", "this", "that", "next", "nightly", "release", "latest",
+                  "stable")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
                         r"no longer)\b", re.I)
@@ -419,12 +422,16 @@ def _text_tag(rule, ctx):
     for pattern in TEXT_TAG:
         for m in pattern.finditer(text):
             name = m.group("name").rstrip(".,;:!?")
+            if name.lower() in TAG_STOP_WORDS:
+                continue
             if _safe_tag(name) and name not in candidates:
                 candidates.append(name)
-            if re.match(r"(?i)v?\d", name):
+            # The v-less or v-prefixed twin, only for a real version (v2, 2.3), never a bare number.
+            if re.match(r"(?i)v\d|\d+\.\d", name):
                 bare = name[1:] if name[:1] in "vV" else name
                 for twin in (bare, "v" + bare):
-                    if _safe_tag(twin) and twin not in candidates:
+                    if _safe_tag(twin) and twin not in candidates and \
+                            re.match(r"(?i)v\d|\d+\.\d", twin):
                         candidates.append(twin)
     if not candidates:
         return None

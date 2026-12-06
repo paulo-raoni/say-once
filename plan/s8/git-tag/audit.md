@@ -114,3 +114,26 @@ scratch merge of d7e52d9 with origin/main dc921ad (said-by landed).
 ### Verdict: fix
 Finding 1 must be fixed before landing (a rule the person said ends silently in a common repo
 shape). Finding 8 needs one audit line. Findings 2, 4 and 6's "and" reading are the owner's call.
+
+## Fix round
+
+Correction to the first audit: its line "origin/main merged in" was wrong, the branch had no merge
+commit. origin/main (dc921ad, said-by landed) is merged in now, by a merge commit, no rebase.
+
+Landing review findings, by number:
+- 1 fixed: "is released / is shipped / ships" take a version only with a leading v/V or a dot
+  (`v2`, `2.3`). A bare number is never a version, and no v twin is made for one ("part 2 is
+  released", "phase 2 ships", "Python 2 is released" with a `v2` tag stay live).
+- 2 done: the tag reading drops the, it, this, that, branch (the branch reading's words) and
+  next, nightly, release, latest, stable, case-insensitively. "the nightly is tagged" and "release
+  is tagged" stay live with those tags present.
+- 4 fixed: a name glued to `~ : ^ @` or a backslash before it gives no lookup, not a lookup of the
+  tail.
+- 6 known limit: a rule naming two versions ends when either tag exists ("and" is read as "or").
+- 3, 5, 7, 9, 10 need no change.
+
+Fail-first: the three new tests (bare number, moving names, glued symbol) failed on the reviewed
+code merged with origin/main, and pass now. Gates after the fix, on the merged tree: suite 1097
+tests OK, 2 skipped, 53.6 s (49 to 54 s over runs); NO_GIT 1097 OK, 88 skipped, 49.4 s;
+`tests/run-py39` 1097 OK, 92 skipped, 92.2 s; `./check` All good; `claude plugin validate
+solution` passes; `git merge-tree` against origin/main clean; no __pycache__ left, tree clean.
