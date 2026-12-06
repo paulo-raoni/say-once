@@ -75,3 +75,13 @@ main eb0ab8c; commits 4e11f17 and c669b96.
 
 ### Verdict
 **Land.** Findings 3 and 4 are follow-ups for the planner, not blockers.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Tests only; the scrubber and the plugin are unchanged.
+
+- Cause: the plugin scrubs printed paths, and a random-looking temp folder name (macOS `/var/folders/xx/<32 chars>/T`) is redacted as `[secret]`. Expected paths now pass through the plugin's own scrubber: new helper `scrubbed()` in tests/support.py calls `secrets.scrub`, the call behind `backstop._shown` (with `max_len=120`) and `remember.say` (status lines). Used in test_backstop (above-the-project line), test_cleanup (`self.above`), test_s8_status (`Project root` and `Rules folder` lines, the latter also hit by the same cause). Assertions stay exact; nothing loosened or skipped.
+- Status NoPython tests: the wrapper env now sets SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS=1.
+- Stand-in: TMPDIR = `<scratch>/<symlink>/<32 lowercase+digit name>/T` (a link above a random-looking folder, as `/var/folders/..`). On the lane head, 5 tests failed: the 4 path tests and `Screen.test_the_whole_screen`. After the change all pass under the stand-in. The 2 status NoPython tests cannot fail on Linux (switch is a no-op there): proven only by the macOS CI column.
+- Gates: suite 1146 OK 48 s; NO_GIT 1146 OK 46 s; run-py39 1146 OK; ./check all good; merge-tree clean.
+- For the owner: whether a random-looking folder name inside a shown path should be redacted at all is a question for the owner; not changed.
