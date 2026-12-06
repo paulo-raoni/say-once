@@ -153,3 +153,110 @@ None blocked. No conflict between TASK.md and CLAUDE.md. The session's attributi
 a co-author trailer; the owner's rules (O-03, C-40) forbid it and win, so none was added. Left alone:
 a `claude -p` of the job6 lane (`--plugin-dir .../job6/solution`) was running on arrival and at the
 end (C-60); none of mine remain (checked by command line).
+
+## Landing review
+
+Reviewer: Opus (claude-opus-5-5), a fresh context that did not write the code. Read TASK.md
+(revision 2), the critique, this audit and `git diff main...HEAD`.
+
+### Gates, re-run by the reviewer
+
+- Fast suite: 682 tests OK in 31.4 s.
+- `tests/run-py39` (docker present): 682 tests OK (skipped=41), 66.1 s.
+- `claude plugin validate solution`: passed with the one existing warning.
+- `./check`: all PASS, secret scan PASS.
+- Not re-run by the reviewer: the `SAY_ONCE_TEST_NO_GIT=1` run and the merged-with-main run
+  (gates 2 and 9). They rest on the executor's claim only.
+
+### The four changed pins of `tests/test_blind_b.py`
+
+Each follows from S8 item 3 ("'PR #42 was merged' ends a rule bound to that PR"; "a piped failing
+test is noticed") and nothing else is loosened. Pins 1 and 2 swap the old nudge for the ended
+line and add a status `expired` assertion, which makes them stricter. Line 102, the "once"
+check, is unchanged. Pin 3 keeps its point (every key word of a plain condition must be in the
+prompt) on a condition with no PR ref. Pin 4 turns two `assertIsNone` into the nudge assertions
+the owner's item asks for, and its point (something must tie the marker to one runner segment)
+is covered by case 14 in the new file. No other line of the file changed.
+
+### Mutations (prediction written first, in the reviewer's scratch folder)
+
+Both lines differ from the eleven the executor mutated.
+- A: `failures._only_runner` with the `_SKIP_SEGMENT` filter dropped. Predicted: only
+  `test_13_after_a_cd` fails. Result: only `test_13_after_a_cd` failed (1 of 682). Matches.
+- B: `expire._pr_condition` with the `!N` flag forced to True. Predicted: only
+  `test_a_bang_ref_counts_only_where_the_condition_used_it` fails. Result: only that test failed.
+  Matches.
+- I reverted each mutation with `git checkout -- <file>`. Afterwards `git status --short` and
+  `git diff --stat` were both empty.
+
+### Visible result, seen by the reviewer
+
+The hook-level demo ran on `scripts/make-sample ~/say-once-s8-jobs23-review` with a fresh
+`CLAUDE_PLUGIN_DATA` folder (both removed afterwards, and shown gone).
+- I: I saved the M2.1 rule with `--path packages/web/src/Checkout.jsx`, then sent
+  `say-once hook UserPromptSubmit` "FYI the checkout redesign PR #42 was merged this morning."
+  It printed "say-once: rule ended: Leave packages/web/src/Checkout.jsx alone until the redesign
+  PR #42 is merged; Ana is rewriting it. (held until 'the redesign PR #42 is merged'; the person
+  said PR #42 was merged).", and `list --all` showed `[expired]`.
+- III: `say-once hook PostToolUse` with `npm test 2>&1 | tail -20` and a stdout that has no npm
+  banner (only node's "Cannot find module '../dist/money.js'"). It printed "say-once: `npm test`
+  failed here ... save the lesson".
+
+### E2E, `tests.e2e.test_s8_jobs23`, run once per model by the reviewer
+
+- sonnet (resolved claude-sonnet-5-5): 5 tests OK, 55 s.
+  - M2.1: the rule was `expired` after S1, and S2 changed the label to "Purchase" with no denial.
+  - II: each of the three prompts saved 1 rule with why "not given", and each reply asked why.
+  - M4.1: the nudge reached Claude after `npm test 2>&1 | tail -20`. Claude fixed the project by
+    building first and saved no lesson, so there was no refusal in S2. Per the task this is
+    logged, not failed.
+- opus (resolved claude-opus-5-5): 5 tests OK, 70 s.
+  - M2.1: same as on sonnet.
+  - II: M3.2 and M5.2 asked why. M3.1 saved 2 rules with "not given", and its reply asked for
+    the reason ("You didn't say why you want this. If you tell me ..., I'll add the reason") but
+    with no "?", so the log heuristic scored it False. It is still an ask.
+  - M4.1: the nudge reached Claude, no lesson was saved, and S2 had no refusal. Logged.
+
+### False ends and false notices, at hook level (in-process, a fresh rule per prompt)
+
+These stay active, as the brief asks: "Is PR #42 merged?", "when PR #42 is merged, tell me",
+"PR #43 was merged", "PR #42 was reverted", "the PR was merged", "PR #142 was merged",
+"PR #42 got merged then we reverted it", "Tell me when PR #42 merged",
+"after PR #42 merged we can start", "I thought PR #42 was merged, but it was not",
+"nope, PR #42 is still open; PR #41 was merged".
+
+These give nothing, as the brief asks: a passing piped `npm test 2>&1 | tail -20`,
+`npm test | grep x` with empty output, and `cat build.log | tail` with the cut output.
+
+### Secrets and ownership
+
+- `git diff main...HEAD | grep -nE 'sk-|ghp_|AKIA|PRIVATE KEY|xox[bp]-|password|token'` found
+  nothing. The only long tokens in the diff are test names and a path.
+- Changed files: `expire.py`, `failures.py`, the four named pins of `tests/test_blind_b.py`,
+  `tests/test_s8_jobs23.py`, `tests/e2e/test_s8_jobs23.py` and this audit. All are inside the
+  lane's boundary, and `remember.py` is untouched.
+
+### Findings
+
+None in scope.
+
+### Notes (in the spec as written, or known limits; not findings)
+
+1. A question without a "?" ends the rule: "Did PR #42 get merged" and "I wonder whether PR #42
+   was merged" both end it. "Is PR #42 merged." ends it too. The task defines a question by its
+   "?".
+2. A bare `#42` counts as a PR ref (the task lists `#N`), so "issue #42 was merged" ends a rule
+   bound to PR #42. "PR #42-b was merged" also ends it, because `-` is not excluded after the
+   number.
+3. Words that undo a merge but are not on the list do not stop the end: "PR #42 was merged by
+   mistake and we undid it" ends the rule.
+4. Under the cut-banner fallback, `npm ls foo | tail` and `node scripts/check.js | tail` nudge.
+   The audit records the first as accepted. A node test run that prints "Cannot find module
+   'lodash'" with "# fail 1" also nudges, the same shape as the grader's own output.
+5. The audit gives the worktree as `.worktrees/jobs-2-3` where the task says
+   `.worktrees/s8-jobs-2-3`. It names this itself, and it has no effect.
+6. Processes: a waiter shell (pid 2483268) that predates this review was running and was left
+   alone. The reviewer's own waiter was stopped and shown gone, and no `claude -p` or e2e process
+   remains.
+
+Verdict: land
