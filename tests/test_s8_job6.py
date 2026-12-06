@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from support import UUID, ProjectCase
+from support import UUID, ProjectCase, clean_env, needs_git
 
 from say_once import enforce, main
 
@@ -217,6 +217,61 @@ class UnscopedCommandStrikes(HookBase):
                 rule = self.read_rule(rid)
                 self.assertEqual((rule["strikes"], rule["check"]), (0, None))
                 self.fast("forget", rid)
+
+
+# ---------------------------------------------------------------- D: the complaint counts what was counted
+
+COMPLAINT = ("The migrations rule keeps getting broken: 001_init.sql was edited by hand three "
+             "times today. That has to stop.")
+
+
+class ComplaintLine(HookBase):
+    git = True
+
+    def line(self):
+        return self.turn(COMPLAINT).get("additionalContext", "")
+
+    @needs_git
+    def test_a_strike_the_hook_counted_is_shown_and_not_to_be_repeated(self):
+        for args in (("config", "user.name", "t"), ("config", "user.email", "t@t")):
+            subprocess.run(["git", "-C", self.proj] + list(args), check=True, env=clean_env())
+        page = self.write("migrations/001_init.sql", "colum\n")
+        subprocess.run(["git", "-C", self.proj, "add", "-A"], check=True, env=clean_env())
+        subprocess.run(["git", "-C", self.proj, "commit", "-qm", "init"], check=True,
+                       env=clean_env())
+        rid = self.saved("Never edit files in migrations/ by hand: applied migrations are "
+                         "immutable", "--path", "migrations/**")
+        self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": page}})
+        self.turn("fix it")
+        self.run_hook("PostToolUse", {"tool_name": "Edit", "tool_input": {
+            "file_path": page, "old_string": "colum", "new_string": "column"}})
+        self.assertEqual(self.strikes(rid), 1)
+        line = self.line()
+        self.assertIn("%s (Never edit files in migrations/ by hand: applied migrations are "
+                      "immutable) has 1 of 2 strikes already counted" % rid, line)
+        self.assertIn("counts a break it sees on its own", line)
+        self.assertIn("strike only the breaks it did not count", line)
+        # every sentence that was there stays
+        for old in ("strike the existing rule with `say-once strike <id>",
+                    "strike once per reported break, up to two",
+                    "Never supersede it with a new rule, never write a CLAUDE.md line for it",
+                    "do not add a second copy", "add `--forbid", "save it first with `say-once add"):
+            self.assertIn(old, line)
+
+    def test_a_rule_without_strikes_says_so(self):
+        rid = self.saved("migrations edited by hand break the build")
+        self.assertIn("%s (migrations edited by hand break the build) has 0 of 2 strikes already counted" % rid,
+                      self.line())
+
+    def test_a_blocked_candidate_is_marked_and_needs_no_strike(self):
+        rid = self.saved("never run npm publish by hand", "--command", "npm publish")
+        self.run_in_turn("npm publish")
+        self.run_in_turn("npm publish")
+        self.assertEqual(self.read_rule(rid)["mode"], "block")
+        line = self.line()
+        self.assertIn("%s (never run npm publish by hand) is already blocked: no strike is "
+                      "needed" % rid, line)
+        self.assertIn("nothing for a rule that is already blocked", line)
 
 
 if __name__ == "__main__":

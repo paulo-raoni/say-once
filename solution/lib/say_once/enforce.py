@@ -600,6 +600,13 @@ def on_UserPromptSubmit(payload, ctx):
         return None
 
 
+def _counted(rule):
+    if rule["mode"] == "block":
+        return "is already blocked: no strike is needed"
+    return "has %d of %d strikes already counted" % (min(rule["strikes"], STRIKES_TO_BLOCK),
+                                                      STRIKES_TO_BLOCK)
+
+
 def _cue_line(rules, words, ids):
     scored = []
     for rule in rules:
@@ -618,9 +625,12 @@ def _cue_line(rules, words, ids):
             "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
             "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
+    line += (" say-once counts a break it sees on its own: strike only the breaks it did not "
+             "count, and nothing for a rule that is already blocked.")
     if picks:
         line += " Candidates: " + "; ".join(
-            "%s (%s)" % (r["id"], " ".join(r["text"].split())) for r in picks) + "."
+            "%s (%s) %s" % (r["id"], " ".join(r["text"].split()), _counted(r))
+            for r in picks) + "."
     line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
              "say-once block: save it first with `say-once add … --by person`, then strike it.")
     return line
