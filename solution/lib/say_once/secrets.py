@@ -833,14 +833,18 @@ def _next_name(text, scan, end):
         return start, text[k:stop], tail
 
 
-def _sub_assign(text, assign):
-    """Like _ASSIGN.sub, but an assignment whose value is kept (its name is not secret) is looked
-    into: the value is scanned once for a nested assignment, which is judged on its own name
-    ("config: DB_PASSWORD=x", "https://h/p?access_token=x"). `assign` returns None to keep a match
-    or the replacement. It reads the whole text, so a glued tail past the outer value is seen. The
-    scan only moves forward and reads each character of a value a bounded number of times: a nested
-    name that is not secret costs only its own name, a nested value is read once, when it is
-    scrubbed or when it starts with [secret]."""
+_NESTED_CAP = 256
+
+
+def _sub_assign(text, assign, nested=False):
+    """Like _ASSIGN.sub, with `assign` returning None to keep a match or the replacement. With
+    `nested`, a kept match (its name is not secret) is looked into: its value is scanned once, left
+    to right, for an assignment, which is judged on its own name ("config: DB_PASSWORD=x",
+    "https://h/p?access_token=x"). It reads the whole text, so a glued tail past the outer value is
+    seen. The scan never goes back: a nested name that is not secret costs its own name; a nested
+    match is first read through a window of _NESTED_CAP characters, so a kept one (its value starts
+    with a location, "token:in:...") costs the window and not the rest of the value; a scrubbed one
+    is read whole once and the scan continues after it."""
     out, cur, pos = [], 0, 0
     while True:
         m = _ASSIGN.search(text, pos)
@@ -853,15 +857,23 @@ def _sub_assign(text, assign):
             cur = pos = m.end()
             continue
         span_end, scan = m.end(), m.end(1)
-        while True:
+        while nested:
             nm = _next_name(text, scan, span_end)
             if not nm:
                 break
             start, name, scan = nm
             if text.startswith(SECRET, scan) or not is_secret_name(name):
                 continue
-            inner = _ASSIGN.match(text, start)
+            cap = scan + _NESTED_CAP
+            inner = _ASSIGN.match(text, start, cap)
             r = assign(inner) if inner else None
+            if (r is None and (inner is None or inner.end() >= cap) and cap < len(text)
+                    and (inner is None or _only_weak_name(name))):
+                inner = _ASSIGN.match(text, start)  # a value longer than the window
+                r = assign(inner) if inner else None
+            elif r is not None and inner.end() >= cap and cap < len(text):
+                inner = _ASSIGN.match(text, start)
+                r = assign(inner)
             if r is None:
                 continue
             out.append(text[cur:start])
@@ -900,7 +912,7 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             return None
         hits.add("secret assignment")
         return m.group(1) + quote + SECRET + (mark if end > m.end() else "") + quote
-    text = _sub_assign(text, assign)
+    text = _sub_assign(text, assign)  # nested assignments wait until the passes below have run
 
     def prose(m):
         value = m.group("value")
@@ -939,6 +951,10 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + tail + quote
         text = _FLAG_SECRET.sub(flag, text)
         text = _MYSQL_P.sub(flag, text)
+
+    # A value hidden behind another name, last of the keyword passes: the prose and flag passes
+    # have seen the original text, and a keyword value keeps the extent they gave it.
+    text = _sub_assign(text, assign, nested=True)
 
     if use_entropy:
         def ent(m):

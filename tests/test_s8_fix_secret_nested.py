@@ -11,8 +11,15 @@ Part C: default-scrub pins that pass on both main and the branch.
 Part D: what must stay as on main.
 Part E: over-scrubbing the author accepted, pinned as it stands on 2026-12-06.
 Part F: known limits. Part G: linear time.
+Part H (fix round): the nested scrub never gives less than the prose pass gave, never hides text
+from the later passes, and the property "a character the scrub replaced without the re-scan stays
+replaced with it" holds over the repository's own strings.
 """
 
+import difflib
+import glob
+import os
+import re
 import secrets as rnd
 import time
 import unittest
@@ -26,7 +33,9 @@ SECRET = secrets.SECRET
 
 def val():
     """A short value: letters and digits, 8 to 10 characters, no provider shape."""
-    return "".join(rnd.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(5)) + str(rnd.randbelow(9000) + 1000)
+    # No first letter n, t or r: after a backslash it would read as a JSON escape (a known limit).
+    return rnd.choice("abcdefghjkmpqsuvwxyz") + "".join(
+        rnd.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(4)) + str(rnd.randbelow(9000) + 1000)
 
 
 def clean(text, **kw):
@@ -153,18 +162,128 @@ class KnownLimits(unittest.TestCase):
 
 
 class Linear(unittest.TestCase):
-    """The re-scan stays linear: 50 KB adversarial chains finish fast."""
+    """The re-scan stays linear: adversarial chains of 50, 100 and 200 KB finish fast."""
 
     def test_chains(self):
-        n = 25000
-        texts = ["a=" * n, "x:x=" * (n // 2), "token=[secret]" * (n // 7), "n=" + "abcdefgh=" * (n // 4),
-                 "a: " * (n // 2), "https://h/p?" + "k=v&" * (n // 2), "config: " + "a.b=" * (n // 3),
-                 "token=[secret]x=" * (n // 8), "x:" + "password=" * (n // 5)]
-        for t in texts:
-            start = time.perf_counter()
-            clean(t)
-            took = time.perf_counter() - start
-            self.assertLess(took, 0.25, (t[:20], took))
+        for kb in (50, 100, 200):
+            n = kb * 500
+            texts = ["a=" * n, "x:x=" * (n // 2), "token=[secret]" * (n // 7), "n=" + "abcdefgh=" * (n // 4),
+                     "a: " * (n // 2), "https://h/p?" + "k=v&" * (n // 2), "config: " + "a.b=" * (n // 3),
+                     "token=[secret]x=" * (n // 8), "x:" + "password=" * (n // 5),
+                     "x:" + "token:in:" * (n // 4), "x:" + "password:at:" * (n // 6),
+                     "x:" + "pin=abc " * (n // 4), "x:" + "token:in:token=" * (n // 8)]
+            for t in texts:
+                start = time.perf_counter()
+                clean(t)
+                took = time.perf_counter() - start
+                self.assertLess(took, 0.25 * kb / 50, (kb, t[:20], took))
+
+
+class FixRoundSignedUrls(unittest.TestCase):
+    """The reviewer's shapes: the prose pass scrubbed the value up to the next space, over the
+    next key's value. The nested scrub must not give less. These fail on the first commit."""
+
+    def test_keyword_value_runs_to_whitespace(self):
+        v, w = val(), val()
+        for t in ["curl https://x.io/?token={v}&sig={w}", "url: https://x.io/?api_key={v}&hash={w}",
+                  "export URL=https://x.io/?token={v};q={w}", "cfg: password={v};q={w}",
+                  "  db: password={v}&q={w}", "cfg: api_key={v},q:{w}", "cfg: token={v}|q={w}"]:
+            out = clean(t.format(v=v, w=w))
+            self.assertNotIn(v, out, t)
+            self.assertNotIn(w, out, (t, out))
+
+    def test_later_passes_still_see_the_text(self):
+        w = val()
+        out = clean("env: AUTH_TOKEN=--token %s" % w)
+        self.assertNotIn(w, out, out)
+        out = clean('x: DB_PASSWORD=apiKey:"%s"' % w)
+        self.assertNotIn(w, out, out)
+
+
+class FixRoundAcceptedOverScrubbing(unittest.TestCase):
+    """The author accepted these on 2026-12-06 (the same rule as at top level)."""
+
+    def test_pinned(self):
+        pins = {
+            "mongodb://h1:27017/db?authSource=admin": "mongodb://h1:27017/db?authSource=[secret]",
+            "https://a.io/?auth=none": "https://a.io/?auth=[secret]",
+            "?token_type_hint=access_token": "?token_type_hint=[secret]",
+            "config: TOKEN_EXPIRY=3600": "config: TOKEN_EXPIRY=[secret]",
+            "valueFrom: secretKeyRef: key=password": "valueFrom: secretKeyRef: [secret]",
+        }
+        for text, want in pins.items():
+            self.assertEqual(clean(text), want, text)
+
+
+class FixRoundKnownLimits(unittest.TestCase):
+    """Leaks on main and on the branch, left to another lane. Pinned on 2026-12-06."""
+
+    def test_leaks(self):
+        v = val()
+        for t in ["cfg: DB_PASSWORD = {v}", 'cfg: "DB_PASSWORD"={v}',
+                  '{{"a": "{{\\"DB_PASSWORD\\": \\"{v}\\"}}"}}']:
+            self.assertIn(v, clean(t.format(v=v), use_entropy=False), t)
+        self.assertIn("-p" + v, clean("config: password=mysql -u r -p" + v, use_entropy=False))
+
+
+def _corpus():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    import ast
+    seen = set()
+    for f in glob.glob(os.path.join(root, "tests", "*.py")) + glob.glob(os.path.join(root, "solution", "**", "*.py"), recursive=True):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and 3 < len(n.value) < 300:
+                seen.add(n.value)
+    for f in glob.glob(os.path.join(root, "**", "*.md"), recursive=True):
+        if ".worktrees" in f:
+            continue
+        with open(f, encoding="utf-8", errors="ignore") as fh:
+            for line in fh.read().splitlines():
+                if 3 < len(line) < 300:
+                    seen.add(line)
+    return sorted(t for t in seen if re.search(r"[:=]", t))
+
+
+_KEY = re.compile(r"[A-Za-z0-9_.-]+(?=[:=])")
+
+
+def _replaced(text, out):
+    """The indices of `text` that `out` does not keep."""
+    kept = set()
+    for a, _, size in difflib.SequenceMatcher(None, text, out, autojunk=False).get_matching_blocks():
+        kept.update(range(a, a + size))
+    return {i for i in range(len(text)) if i not in kept}
+
+
+class FixRoundProperty(unittest.TestCase):
+    def test_nothing_replaced_without_the_rescan_is_given_back(self):
+        v, w = val(), val()
+        shapes = [t.format(v=v, w=w) for t in [
+            "curl https://x.io/?token={v}&sig={w}", "cfg: password={v};q={w}", "cfg: api_key={v},q:{w}",
+            "cfg: token={v}|q={w}", "env: AUTH_TOKEN=--token {w}", 'x: DB_PASSWORD=apiKey:"{w}"',
+            "config: DB_PASSWORD={v}|mysql -u r -p{w}", "env:DB_PASSWORD={v};tail",
+            "https://a.io/?x=1&client_secret={v}&y=2"]]
+        original = secrets._sub_assign
+        checked = 0
+        for text in shapes + _corpus():
+            secrets._sub_assign = lambda t, a, nested=False: original(t, a)
+            try:
+                before = clean(text)
+            finally:
+                secrets._sub_assign = original
+            after = clean(text)
+            if before == after:
+                continue
+            gone = _replaced(text, before) - _replaced(text, after)
+            exempt = {i for m in _KEY.finditer(text) for i in range(m.start(), m.end())}
+            self.assertFalse(gone - exempt, (text, before, after))
+            checked += 1
+        self.assertGreater(checked, 5)
 
 
 if __name__ == "__main__":
