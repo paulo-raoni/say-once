@@ -48,7 +48,7 @@ finding. Each needs a change to the task before an executor is briefed.
    - `TOKEN=${TOKEN}<value>` and `X-Api-Key: $STAGING_API_KEY<value>` (a reference glued to a
      value);
    - `token=$(cat .token)` and `` token=`cat t` `` keep today's output (a command, not a name);
-   - `https://u:${PASS}@host` stays as main gives it.
+   - `https://u:${PASS}(at)host` stays as main gives it.
    And each must be kept: `$NAME`, `${NAME}`, `"$NAME"`, `'${NAME}'`, in assign (`=` and `:`),
    `export`, and prose (`the token is $GITHUB_TOKEN`).
 
