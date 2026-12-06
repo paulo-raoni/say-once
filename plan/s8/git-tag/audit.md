@@ -57,3 +57,60 @@ After:
 
 ## Conflicts with the contract
 None. Blocked: nothing.
+
+## Landing review
+
+Reviewer: Opus 5.5, a fresh context that did not write the lane. Read at d7e52d9; gates run on a
+scratch merge of d7e52d9 with origin/main dc921ad (said-by landed).
+
+### Findings
+1. **False end: a bare number in prose ends the rule when a major-version tag exists (fix).**
+   "is released / ships" accept `\d+` alone, and the twin step adds a `v`. So "Leave the old API
+   alone until part 2 is released" (also "phase 2 ships", "step 1 is shipped", "Python 2 is
+   released") ends at once with "tag v2 exists" in any repository that keeps moving major tags
+   (v1, v2, the common Actions convention). Checked end to end: `applies` False, reason
+   "tag v2 exists". Wanted: a version name for those two phrasings needs a leading v/V or a dot
+   (`v2`, `2.3`), and no `v` twin is made for a bare integer. Add the "part 2 is released" with
+   tag v2 test.
+2. **Moving or generic tag names end a rule on the "is tagged" phrasing (note, owner's call).**
+   "until the nightly is tagged" ends at once when a `nightly` tag already exists; likewise
+   "release", "it". `_text_branch` drops the/it/this/that; `_text_tag` drops nothing. A tag that
+   existed before the rule was said cannot be told apart cheaply (a lightweight tag's date is the
+   commit's). Suggest skipping a name preceded by "the" or a pronoun; not required to land.
+3. **Name safety holds.** Tried `-x`, `--output=x`, `..x`, `a..b`, `@{u}`, `x@{1}`, `v1~1`, `v1^`,
+   `v1^{tree}`, `v1:path`, `v1?`, `v*`, `v[12]`, backslash, spaces, unicode, newline, a 5000-char
+   name. Nothing but `refs/tags/<[A-Za-z0-9._/-]+>` ever reached git (spy on `_git`); `--format`
+   is the only option. The regex class is the real wall: with `_safe_tag` removed (mutation 2)
+   still no option or revision syntax reaches git. Regex cost on 200k-char texts: 5 to 22 ms, no
+   backtracking blow-up.
+4. **Substring capture can name a different tag (minor).** Text such as "foo~bar is tagged",
+   "x:release is tagged", "v1~1 is tagged" looks up the tail (`bar`, `release`, `v1`) because the
+   ASCII look-behind stops at `~ : ^ \`. Odd input; a false end only if that tail is a real tag.
+5. **Exact compare and prefixes hold.** `v2 is tagged` with only v2.3.0 present: no end.
+   `for-each-ref refs/tags/v2.3.0` prefix-matches `refs/tags/v2.3.0/x`; the exact set compare
+   rejects it (lane test covers `-rc1` and `/x`). Glob characters cannot enter a name.
+6. **Phrasings that must not end: hold.** "until the next tag", "until we tag it", "the next tag
+   exists": no git call, no end. Two versions ("v2.3.0 is tagged or v3.0.0 is released", "v3.0.0
+   is released and v2.3.0 is tagged"): one call for all four names; either tag ends the rule, so
+   "and" is read as "or" (limit, worth one line in the audit). Branch priority: `_evaluate` returns
+   on a branch name before `_text_tag` runs; lane test proves it.
+7. **Cost acceptable.** Real hook processes, 15 runs each, one tag rule, 30 unrelated tags, against
+   origin/main: SessionStart median 150 ms (lane) vs 153 ms (main); PreToolUse on the guarded file
+   median 139 ms vs 134 ms. A git shim shows PreToolUse spends exactly one extra git process
+   (`for-each-ref --format=%(refname) refs/tags/2.3.0 refs/tags/v2.3.0`), about 5 ms, inside the
+   200 ms target.
+8. **Audit claim wrong: origin/main is not merged into the branch.** The branch sits on 35549fd
+   with no merge commit; origin/main has since landed said-by (#64). The merge is clean and every
+   gate below was run on it, so this is a wording defect, not a blocker.
+9. **Mutations (different lines from the executor's).** Prediction written first (16:57 UTC).
+   M1, returncode check `r is None or r[0] != 0` to `r is None`: predicted and got exactly one
+   failure, `test_git_failure_or_missing_keeps_the_rule`. M2, drop `_safe_tag` from the candidate
+   loop: predicted and got exactly one failure, `test_hostile_names_never_reach_git`. Both run over
+   test_git_tag and test_expire (59 tests). Both reverted; the scratch tree's status was empty.
+10. **Gates on the merge.** Suite: 1071 tests OK, 2 skipped, 50.5 s (budget 60).
+    `SAY_ONCE_TEST_NO_GIT=1`: OK, 85 skipped, 53.4 s. `./check`: All good. Secrets search of the
+    diff against origin/main: no hit. Not rerun by me: `tests/run-py39`, `claude plugin validate`.
+
+### Verdict: fix
+Finding 1 must be fixed before landing (a rule the person said ends silently in a common repo
+shape). Finding 8 needs one audit line. Findings 2, 4 and 6's "and" reading are the owner's call.
