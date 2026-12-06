@@ -101,3 +101,30 @@ Claim table additions (code is expire._anchors/_enforced after merge):
 | no-git hint, active-again needs all anchors | landing review runs; code `all(...)`; not re-run |
 
 Gates: ./check run after the edit (result in the report).
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5). Diff 2864778..0fba173 read; sentences checked against main
+after the merge of PR #75 (expire._enforced, expire._anchors), and run in a scratch git project with
+the hooks fed by hand (CLAUDE_PLUGIN_DATA set).
+
+1. **The unrun claim holds.** Run: `--text 'Never run \`npm publish\` here' --anchor src/a.js`, no
+   strikes (stored `check` None, mode remind). After `git mv` on main, SessionStart marked it
+   `stale` with no "still enforced" sentence. A derived command check counts strikes through
+   enforce._count, which reads only active rules, so "its command check stops" is right.
+2. **Wording (fix, one word).** "a rule whose only check is derived from its text" is too broad: a
+   *path* check derived from the text is stored at `add` (remember.py stores `derive_check`), so it is
+   protected. Run: `--text 'Never edit \`src/b.js\`' --path 'src/**' --anchor src/b.js`, renamed on
+   main: stayed `active`, the stale line ended with "The rule is still enforced ...", and an Edit of
+   `src/b.js` was still denied. Say "whose only check is a command check derived from its text".
+3. **Holds:** rules with a stored check or in block mode are never marked stale and the line says so
+   (expire._enforced; run in 2); auto-anchor skip only when a check derives at save; `--fails`
+   bullet; one stale line per rule naming its first missing file (code: `missing[0]`, run earlier: 11
+   lines for 11 rules); without git a new place can be suggested and the rule is not marked stale
+   (run earlier); active again only when every anchor exists (code: `all(...)`, run earlier);
+   "Not built" text matches expire._enforced.
+4. **Nothing else moved.** Against main the branch differs only in README.md and this audit; the
+   other files in 2864778..0fba173 come from the merge of origin/main (PR #75 and plan notes).
+   `./check` green.
+
+**Verdict: fix**, for finding 2 only (one word). Everything else may land as it is.
