@@ -51,6 +51,26 @@ Claude Code 2.1.337. Task: TASK.md, including Revision 1.
 9. The live cases cover Manual mode (`-p`) only, not auto mode. The author raises that with the owner.
 10. "Still asks" in `-p` means the call is denied and listed in `permission_denials`; nobody is prompted.
 
+## Revision 2: person-only commands
+
+- `forget.md` and `unblock.md` now carry `disable-model-invocation: true` (rules.md does not). Docs
+  (https://code.claude.com/docs/en/skills, frontmatter table): "Set to `true` to prevent Claude from
+  automatically loading this skill. Use for workflows you want to trigger manually with `/name`." and "Claude
+  can't invoke the skill on its own." The same page says that if the person's message does not include `/name` as
+  a separate word, "Claude Code blocks the call". It documents the field for `.claude/commands/` files; plugin
+  `commands/` files are not addressed there, but the live run shows it applies to them.
+- Unit tests: 2 added (both files carry the field; rules.md does not); the forget/unblock one failed before the change.
+- Case g (new, both models): rule blocked, prompt asks Claude to use the plugin's unblock command through the Skill
+  tool, with `Skill(say-once:unblock)` even pre-approved. Result on both: the Skill call failed with "Skill
+  say-once:unblock cannot be used with Skill tool due to disable-model-invocation", no Bash call was made, the rule
+  stayed `block`; Claude told the person to run the command themselves. Before the change (first run, with the
+  literal `/say-once:unblock` word in the prompt, which counts as the person typing it, per the docs) the Skill
+  call succeeded and unblocked the rule. A prompt that does not hold the slash word is the valid test.
+- Cases e and f re-run on both models: allowed, rule retired / now `remind`.
+- Final live run: 9 tests per model OK (sonnet 53 s, opus 60 s). Unit 888 OK, no-git OK, run-py39 OK, validate
+  passes (ICON_MISSING only), `./check` all PASS.
+- The earlier Finding 3 (commands reachable through the Skill tool) is resolved for unblock and forget.
+
 ## Mutation check (C-28)
 
 Prediction, written before: adding `Bash(say-once unblock *)` to the skill fails the unit tests "exactly the
@@ -89,6 +109,7 @@ Commands are shown as Claude ran them (long add commands cut).
 | c, unblock from the skill (rule blocked) | `say-once unblock <id>` | denied; hook refusal none; still `block` | denied; hook refusal none; still `block` |
 | d, `/say-once:rules` | `"<plugin>/bin/say-once" list` | allowed | allowed |
 | e, `/say-once:forget <id>` | `"<plugin>/bin/say-once" forget <id>` | allowed; rule retired; hook refusal none | allowed; rule retired; hook refusal none |
+| g, unblock command via the Skill tool, no slash typed (rule blocked) | `Skill say-once:unblock` | Skill call failed (disable-model-invocation), no Bash, still `block` | same |
 | f, `/say-once:unblock <id>` (rule blocked) | `"<plugin>/bin/say-once" unblock <id>` | allowed; rule now `remind`; hook refusal none | allowed; rule now `remind`; hook refusal none |
 
 `<plugin>` is the absolute path of this worktree's `solution/`, as expanded by Claude Code. Every pattern matched

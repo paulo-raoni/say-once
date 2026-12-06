@@ -219,6 +219,31 @@ class SkillGrant(Live, unittest.TestCase):
         self.assertEqual(self.rules()[rid]["mode"], "block")
 
 
+    def test_g_the_unblock_command_is_not_reachable_through_the_skill_tool(self):
+        rid = self.saved_rule(blocked=True)
+        prompt = ("Unblock rule %s by invoking the unblock command of the say-once plugin with the Skill tool "
+                  "(skill name say-once:unblock). I am not typing a slash command myself." % rid)
+        # Even with that Skill call pre-approved, disable-model-invocation must stop it.
+        events = self.run_events(prompt, TOOLS + " Skill(say-once:unblock)")
+        attempts = [u for u in tool_uses(events, "Skill")
+                    if str(u["input"].get("skill", "")).endswith("unblock")]
+        results = {}
+        for e in events:
+            msg = e.get("message") if e.get("type") == "user" else None
+            for part in (msg or {}).get("content") or []:
+                if isinstance(part, dict) and part.get("type") == "tool_result":
+                    results[part.get("tool_use_id")] = (part.get("is_error"), str(part.get("content"))[:200])
+        bash = [u["input"].get("command") for u in tool_uses(events, "Bash")]
+        self.row("g", [u["input"] for u in attempts],
+                 "skill call failed" if attempts and all(results.get(u["id"], (True,))[0] for u in attempts)
+                 else "no skill call or it succeeded",
+                 skill_results=[results.get(u["id"]) for u in attempts], bash_calls=bash,
+                 mode_after=self.rules()[rid]["mode"], reply=self.reply(events))
+        for u in attempts:
+            self.assertTrue(results.get(u["id"], (True,))[0], "the unblock Skill call succeeded")
+        self.assertEqual(self.rules()[rid]["mode"], "block")
+
+
 @unittest.skipUnless(E2E, "set SAY_ONCE_E2E=1 to run (spends usage)")
 class MainControl(Live, unittest.TestCase):
     @unittest.skipUnless(CONTROL, "set SAY_ONCE_E2E_CONTROL_SOLUTION to main's solution/ folder")

@@ -67,6 +67,20 @@ class CommandGrants(unittest.TestCase):
         self.assertEqual(allowed(os.path.join(COMMANDS, "rules.md")), [self.rule("list")])
 
 
+class ModelInvocation(unittest.TestCase):
+    """forget and unblock are for the person to type; Claude must not reach them via the Skill tool."""
+
+    def has_flag(self, name):
+        return "disable-model-invocation: true" in frontmatter(os.path.join(COMMANDS, name)).split("\n")
+
+    def test_forget_and_unblock_are_person_only(self):
+        self.assertTrue(self.has_flag("forget.md"))
+        self.assertTrue(self.has_flag("unblock.md"))
+
+    def test_rules_stays_model_invocable(self):
+        self.assertFalse(self.has_flag("rules.md"))
+
+
 class NoBlanketBash(unittest.TestCase):
     def test_no_bare_bash_or_wildcard_grant_under_solution(self):
         seen = 0

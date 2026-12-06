@@ -1,6 +1,7 @@
 ---
 description: Lift a say-once block on a rule; only the person can (see /say-once:rules for ids)
 argument-hint: <rule id> [the reason]
+disable-model-invocation: true
 allowed-tools:
   - Bash("${CLAUDE_PLUGIN_ROOT}/bin/say-once" unblock *)
   - Bash("${CLAUDE_PLUGIN_ROOT}/bin/say-once" list *)
