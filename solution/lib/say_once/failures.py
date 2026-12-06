@@ -15,7 +15,7 @@ import os
 import re
 import shlex
 
-from say_once import scope, secrets, state, usage
+from say_once import common, scope, secrets, state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -553,7 +553,7 @@ def _command(payload):
 
 
 def _lessons(ctx):
-    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
+    rules = common.rules(ctx, "active")
     return [r for r in rules if r.get("fails")]
 
 
@@ -577,20 +577,8 @@ def _full(ctx, key):
     return isinstance(items, list) and len(items) >= state.MAX_ITEMS
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return rule["said_by_name"] or "the person"
-    return "Claude"
-
-
 def _flat(text):
     return " ".join(text.split())
-
-
-def _scrubbed(ctx, text):
-    """Every outgoing string: a rule edited by hand after SessionStart's rescan is still raw."""
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
-    return clean
 
 
 # ---------------------------------------------------------------- hooks
@@ -625,7 +613,7 @@ def _nudge(sig, ctx):
     if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
         return None
     state.add_item(ctx, FAILED, digest)
-    return {"context": _scrubbed(ctx, NUDGE % (sig, sig, sig))}
+    return {"context": common.scrubbed(ctx, NUDGE % (sig, sig, sig))}
 
 
 def on_PostToolUse(payload, ctx):
@@ -679,7 +667,7 @@ def on_PreToolUse(payload, ctx):
             field = lambda t: secrets.scrub(t, env)[0]  # noqa: E731
             line = DENY % (
                 field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
-                field(_who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
+                field(common.who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
                 way_on(_flat(rule["text"]), rule["fails"], field))
             return {"deny": secrets.scrub(line, env, use_prose=False)[0],
                     "fields_scrubbed": True}
@@ -695,6 +683,6 @@ def on_UserPromptSubmit(payload, ctx):
             return None
         if not is_correction(payload.get("prompt")):
             return None
-        return {"context": _scrubbed(ctx, CORRECTION_HINT)}
+        return {"context": common.scrubbed(ctx, CORRECTION_HINT)}
     except Exception:
         return None

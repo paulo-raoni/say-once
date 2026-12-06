@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 
-from say_once import state
+from say_once import common, state
 from say_once import store as store_mod
 
 MIN_AGE_DAYS = 14        # a rule must be at least this old to be judged
@@ -67,7 +67,7 @@ def _trim(ctx, data):
     if _size(data) <= MAX_BYTES:
         return
     try:
-        live = set(r["id"] for r in store_mod.Store(ctx.root, now=ctx.now).list("active"))
+        live = set(r["id"] for r in common.rules(ctx, "active"))
     except Exception:
         live = set(data["rules"])
     for rid in [k for k in data["rules"] if k not in live]:

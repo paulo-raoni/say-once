@@ -14,7 +14,7 @@ import sys
 import time
 from urllib.parse import quote, quote_plus
 
-from say_once import gitrun
+from say_once import common, gitrun
 
 SECRET = "[secret]"
 
@@ -226,8 +226,7 @@ _TOKEN_MIN_ENTROPY = 3.3
 
 # The folders both project walks skip (the .env walk here, the instruction-file walk in
 # backstop) and the most folders either one enters, so the two see the same tree.
-SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", ".tox", "dist", "build",
-             "target", "vendor", "__pycache__", ".worktrees"}
+SKIP_DIRS = common.SKIP_DIRS
 MAX_FOLDERS = 5000
 _ENV_MAX_FILES = 200
 _ENV_SKIP_FILES = {".env.example", ".env.sample", ".env.template"}

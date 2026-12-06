@@ -18,9 +18,9 @@ import json
 import os
 import re
 
-from say_once import guard, secrets, state
+from say_once import common, guard, secrets, state
 
-SKIP_DIRS = secrets.SKIP_DIRS  # one set for the .env walk and this one (S8 4b moves it)
+SKIP_DIRS = common.SKIP_DIRS  # one set for the .env walk (secrets) and this one
 MAX_FOLDERS = secrets.MAX_FOLDERS
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 50

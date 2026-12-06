@@ -23,7 +23,7 @@ import os
 import re
 import time
 
-from say_once import gitrun, secrets, state
+from say_once import common, gitrun, secrets, state
 from say_once import store as store_mod
 
 ID_RE = re.compile(r"^w-[0-9a-f]{8}$")
@@ -447,7 +447,7 @@ def load(ctx, force=False, texts=False, blame=False, saved=None):
     state move to `ended` with their reason."""
     root = ctx.root
     if saved is None:
-        saved = store_mod.Store(root, now=ctx.now).list("active")
+        saved = common.rules(ctx, "active")
     states = _states(root)
     data_dir = getattr(ctx, "data_dir", None)
     if not data_dir:
@@ -547,7 +547,7 @@ def session_line(ctx, active_saved, scrub):
                                             scrub(str(e.get("reason", "")))))
         if seen:
             now = {r["id"] for r in active_saved}
-            store = store_mod.Store(ctx.root, now=ctx.now)
+            store = common.store(ctx)
             for rid in seen:
                 if rid in now:
                     continue

@@ -394,6 +394,20 @@ def in_block_on_disk(root, rule):
 
 # ---------------------------------------------------------------- the store
 
+# One count of every change to the rules folder, from any Store or from the watcher. The per-dispatch
+# rule list (common.rules) is valid only while it matches, so a read after a write sees the write.
+_WRITES = 0
+
+
+def writes():
+    return _WRITES
+
+
+def _changed():
+    global _WRITES
+    _WRITES += 1
+
+
 class Store(object):
     def __init__(self, root, now=None, env_values=None):
         self.root = root
@@ -415,8 +429,11 @@ class Store(object):
     def _write(self, rec):
         rec, hits = scrub_record(validate(rec), self.env_values)
         os.makedirs(self.dir, exist_ok=True)
-        state.atomic_write(self._file(rec["id"]),
-                           json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        try:
+            state.atomic_write(self._file(rec["id"]),
+                               json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        finally:
+            _changed()
         return rec, hits
 
     def add(self, fields):
@@ -507,7 +524,10 @@ class Store(object):
 
     def _write_raw(self, path, text):
         """Atomically replace a file the re-scan skipped with its scrubbed text."""
-        state.atomic_write(path, text)
+        try:
+            state.atomic_write(path, text)
+        finally:
+            _changed()
 
     @staticmethod
     def _take_system(rec, env_values=(), hits=None):
@@ -707,9 +727,12 @@ def _is_link(path):
 def _remove_link(path):
     """Remove the link, never its target. A folder link on Windows needs rmdir."""
     try:
-        os.unlink(path)
-    except OSError:
-        os.rmdir(path)
+        try:
+            os.unlink(path)
+        except OSError:
+            os.rmdir(path)
+    finally:
+        _changed()
 
 
 def _count_files(path):
@@ -721,15 +744,18 @@ def _count_files(path):
 
 def _remove_entry(path):
     """Remove one entry and return how many files that was. Never follows a link."""
-    if _is_link(path):
-        _remove_link(path)
+    try:
+        if _is_link(path):
+            _remove_link(path)
+            return 1
+        if os.path.isdir(path):
+            n = _count_files(path)
+            shutil.rmtree(path)
+            return n
+        os.unlink(path)
         return 1
-    if os.path.isdir(path):
-        n = _count_files(path)
-        shutil.rmtree(path)
-        return n
-    os.unlink(path)
-    return 1
+    finally:
+        _changed()
 
 
 def _temp_is_clean(path, st, root, env_values):

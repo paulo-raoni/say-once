@@ -24,7 +24,7 @@ import re
 import subprocess  # noqa: F401  (tests patch expire.subprocess.run; the calls are in gitrun)
 import time
 
-from say_once import gitrun, secrets, state
+from say_once import common, gitrun, secrets, state
 from say_once import store as store_mod
 
 # One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
@@ -40,6 +40,8 @@ WALK_DEPTH = 6
 DELETED_LOOKBACK = 300
 HISTORY_MAX = 20000
 HISTORY_TIMEOUT = 0.8  # its own, apart from GIT_BUDGET
+# Its own set, not common.SKIP_DIRS: the walk for a branch's files skips .next and still enters
+# .tox, vendor and .worktrees, so switching it would change what expire finds.
 SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
              "__pycache__", ".next"}
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
@@ -512,10 +514,6 @@ def _env(ctx):
     return c.env
 
 
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now)  # it reads the .env values when it saves
-
-
 def _salted(ctx, *parts):
     text = "\0".join((ctx.session_id or "unknown",) + parts)
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:32]
@@ -538,11 +536,6 @@ def _scrub(ctx, lines):
         clean, _ = secrets.scrub(line, _env(ctx), use_entropy=True)
         out.append(clean)
     return out
-
-
-def _answer(ctx, lines):
-    lines = [ln for ln in _scrub(ctx, lines) if ln]
-    return {"context": "\n".join(lines)} if lines else None
 
 
 def _head_hash(ctx):
@@ -937,7 +930,7 @@ def on_SessionStart(payload, ctx):
         if payload.get("source") == "compact":
             for key in COMPACT_RESETS:
                 state.reset(ctx, key)
-        store = _store(ctx)
+        store = common.store(ctx)
         lines, ended = [], set()
         if os.path.isdir(store.dir):
             ended_lines, ended = _end_rules(ctx, store)
@@ -948,7 +941,7 @@ def on_SessionStart(payload, ctx):
         digest = _head_hash(ctx)
         if digest:
             state.set(ctx, "head", digest)
-        return _answer(ctx, lines)
+        return common.answer_lines(_scrub(ctx, lines))
     except Exception:
         return None
 
@@ -1082,7 +1075,7 @@ def _pr_merged(ctx, store, prompt):
 def on_UserPromptSubmit(payload, ctx):
     try:
         _cache(ctx, fresh=True)
-        store = _store(ctx)
+        store = common.store(ctx)
         if not os.path.isdir(store.dir):
             return None
         lines = []
@@ -1093,7 +1086,7 @@ def on_UserPromptSubmit(payload, ctx):
             lines += ended_lines
         lines += _pr_merged(ctx, store, payload.get("prompt"))
         lines += _nudges(ctx, store, payload.get("prompt"))
-        return _answer(ctx, lines)
+        return common.answer_lines(_scrub(ctx, lines))
     except Exception:
         return None
 
@@ -1122,15 +1115,15 @@ def on_PostToolUse(payload, ctx):
         if not m:
             return None
         rule_id = m.group(1)
-        rule = _store(ctx).get(rule_id)
+        rule = common.store(ctx).get(rule_id)
         if rule is None or rule.get("until") is not None:
             return None
         cond = _ends_in_text(rule["text"])
         if not cond:
             return None
-        return _answer(ctx, [
+        return common.answer_lines(_scrub(ctx, [
             "say-once: rule %s says it ends '%s' but has no end condition saved; re-add it with "
             "`--supersedes %s` and `--until-branch <name>`, `--until-date YYYY-MM-DD` or "
-            "`--until-text \"<condition>\"`." % (rule_id, cond, rule_id)])
+            "`--until-text \"<condition>\"`." % (rule_id, cond, rule_id)]))
     except Exception:
         return None

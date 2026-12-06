@@ -22,7 +22,7 @@ import shlex
 import stat
 import time
 
-from say_once import gitrun, remember, scope, secrets, state
+from say_once import common, gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -74,36 +74,8 @@ def _env(ctx):
     return secrets.load_env_values(ctx.root)
 
 
-def _scrubbed(ctx, text):
-    clean, _ = secrets.scrub(text, _env(ctx))
-    return clean
-
-
-def _answer(ctx, contexts, denies, fields_scrubbed=False):
-    """The hook answer. With `fields_scrubbed`, every rule field in the lines was scrubbed one by
-    one already, so the joined lines are scrubbed without the prose pass, and the answer says so."""
-    out = {}
-    if fields_scrubbed:
-        def clean(text):
-            return secrets.scrub(text, _env(ctx), use_prose=False)[0]
-    else:
-        def clean(text):
-            return _scrubbed(ctx, text)
-    if contexts:
-        out["context"] = clean("\n".join(contexts))
-    if denies:
-        out["deny"] = clean("\n".join(denies))
-    if out and fields_scrubbed:
-        out["fields_scrubbed"] = True
-    return out or None
-
-
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now)
-
-
 def _rules(ctx):
-    return [r for r in _store(ctx).list("active") if scope._applies(r, ctx)]
+    return [r for r in common.store(ctx).list("active") if scope._applies(r, ctx)]
 
 
 def _has_state(ctx):
@@ -615,7 +587,7 @@ def on_UserPromptSubmit(payload, ctx):
             return None
         rules = _rules(ctx)
         wrules = _written_rules(ctx, rules)
-        known = {r["id"] for r in _store(ctx).list()} | {r["id"] for r in wrules}
+        known = {r["id"] for r in common.store(ctx).list()} | {r["id"] for r in wrules}
         ids = [i for i in _ID_IN_TEXT.findall(prompt) if i in known]
         if ids and _LIFT_WORDS.search(prompt):
             for rid in ids:
@@ -629,7 +601,7 @@ def on_UserPromptSubmit(payload, ctx):
         scrub = scope.field_scrubber(ctx)
         if wrules:
             wrules = _written_rules(ctx, rules, texts=True)
-        return _answer(ctx, [_cue_line(rules, words, ids, wrules, scrub)], [],
+        return common.answer(ctx, [_cue_line(rules, words, ids, wrules, scrub)], [],
                        fields_scrubbed=True)
     except Exception:
         return None
@@ -734,7 +706,7 @@ def on_PreToolUse(payload, ctx):
                                 % (scrub(_check_text(rule)), rule["id"], scope._body(rule, scrub)))
         if denies and contexts:
             denies, contexts = denies + contexts, []
-        return _answer(ctx, contexts, denies, fields_scrubbed=True)
+        return common.answer(ctx, contexts, denies, fields_scrubbed=True)
     except Exception:
         return None
 
@@ -843,7 +815,7 @@ def _count(payload, ctx, post=False):
     tool, tool_input, cwd = _call(payload, ctx)
     if not isinstance(tool_input, dict):
         return None
-    store = _store(ctx)
+    store = common.store(ctx)
     lines = []
     rules = _rules(ctx)
     for rule in rules:
@@ -881,8 +853,8 @@ def _count(payload, ctx, post=False):
     wlines = _count_written(ctx, tool, tool_input, cwd, payload, post, rules)
     if wlines:
         scrub = scope.field_scrubber(ctx)
-        return _answer(ctx, [scrub(line) for line in lines] + wlines, [], fields_scrubbed=True)
-    return _answer(ctx, lines, [])
+        return common.answer(ctx, [scrub(line) for line in lines] + wlines, [], fields_scrubbed=True)
+    return common.answer(ctx, lines, [])
 
 
 def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
@@ -944,13 +916,13 @@ def on_SessionStart(payload, ctx):
     try:
         if not _has_state(ctx):
             return None
-        active = _store(ctx).list("active")
+        active = common.store(ctx).list("active")
         written = _written()
         written.load(ctx, force=True, blame=True, saved=active)
         if payload.get("source") == "compact":
             return None
         line = written.session_line(ctx, active, scope.field_scrubber(ctx))
-        return _answer(ctx, [line], [], fields_scrubbed=True) if line else None
+        return common.answer(ctx, [line], [], fields_scrubbed=True) if line else None
     except Exception:
         return None
 
@@ -958,7 +930,7 @@ def on_SessionStart(payload, ctx):
 def on_Stop(payload, ctx):
     try:
         if _has_state(ctx):
-            _written().note_saved(ctx, _store(ctx).list("active"))
+            _written().note_saved(ctx, common.store(ctx).list("active"))
     except Exception:
         pass
     return None
@@ -989,7 +961,7 @@ def cmd_strike(argv, ctx):
         return 0
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return remember.fail("no active rule with that id in this project")
@@ -1059,7 +1031,7 @@ def cmd_unblock(argv, ctx):
         return _unblock_written(a.id, ctx)
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return remember.fail("no active rule with that id in this project")
@@ -1080,6 +1052,8 @@ def cmd_unblock(argv, ctx):
 SCAN_MAX_FILES = 5000
 SCAN_MAX_SECONDS = 2.0
 SCAN_READ_MAX = 1 << 20
+# Its own filter, not common.SKIP_DIRS: it drops three folder names from `git ls-files` output, and
+# git already leaves out what it ignores; the wider set would hide tracked files in vendor, dist...
 _SCAN_SKIP = (".git", ".say-once", "node_modules")
 
 
@@ -1164,7 +1138,7 @@ def cmd_check(argv, ctx):
                description="List every file and line that breaks a rule's code check. Exits 1 "
                            "when any does. A literal match, comments and strings included.")
     p.parse_args(argv)
-    store = _store(ctx)
+    store = common.store(ctx)
     rules = code_rules(store)
     if not rules:
         remember.say(ctx, "no rule has a code check")

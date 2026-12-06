@@ -12,7 +12,7 @@ import re
 import shlex
 import sys
 
-from say_once import gitrun, secrets, state
+from say_once import common, gitrun, secrets, state
 from say_once import store as store_mod
 from say_once.main import Parser
 
@@ -97,10 +97,6 @@ COMPACT_RESETS = ("shown", "refused", "fails_refused")
 
 # ---------------------------------------------------------------- helpers
 
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now)
-
-
 GIT_TIMEOUT = 5  # seconds for one git call here (the branch tip, the person's name)
 
 
@@ -112,15 +108,9 @@ def _git(root, *args):
     return result[1].strip()
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return rule["said_by_name"] or "the person"
-    return "Claude"
-
-
 def _describe(rule):
     return "%s [%s] %s (why: %s; %s, %s)" % (
-        rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
+        rule["id"], rule["status"], rule["text"], rule["why"], common.who(rule), rule["said_at"][:10])
 
 
 def _scrubbed_rule(rule, env):
@@ -250,7 +240,7 @@ def cmd_add(argv, ctx):
     elif a.until_text is not None:
         until_value = {"text": a.until_text}
 
-    store = _store(ctx)
+    store = common.store(ctx)
     for rid in a.supersedes:
         if store.get(rid) is None:
             return fail("--supersedes names no rule in this project")
@@ -340,7 +330,7 @@ def cmd_why(argv, ctx):
         return fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
     if not a.reason.strip():
         return fail("why takes the reason as its second word")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return fail("no active rule with that id in this project")
@@ -361,7 +351,7 @@ def cmd_list(argv, ctx):
     p = Parser(prog="say-once list", allow_abbrev=False, description="List the rules.")
     p.add_argument("--all", action="store_true", help="include retired, expired, superseded")
     a = p.parse_args(argv)
-    store = _store(ctx)
+    store = common.store(ctx)
     rules = store.list(None if a.all else "active")
     if not rules:
         say(ctx, "No rules yet." if a.all else "No active rules.")
@@ -392,7 +382,7 @@ def cmd_forget(argv, ctx):
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
         return fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None:
         return fail("no rule with that id in this project")
@@ -420,7 +410,7 @@ def cmd_block(argv, ctx):
     p = Parser(prog="say-once block", allow_abbrev=False,
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
-    store = _store(ctx)
+    store = common.store(ctx)
     say(ctx, _block_report(store, ctx.root))
     return 0
 
@@ -435,7 +425,7 @@ def on_SessionStart(payload, ctx):
     if payload.get("source") == "compact":
         for key in COMPACT_RESETS:
             state.reset(ctx, key)
-    store = _store(ctx)
+    store = common.store(ctx)
     parts = []
     if os.path.isdir(store.dir):
         kinds, skipped, unknown = store.rescan()
@@ -460,7 +450,7 @@ def on_SessionStart(payload, ctx):
         for r in sorted(recall, key=lambda r: (r["said_at"], r["id"])):
             r = _scrubbed_rule(r, env)
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
-                         % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
+                         % (r["text"], r["why"], common.who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
