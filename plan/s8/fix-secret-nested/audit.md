@@ -264,3 +264,9 @@ the known limits and MustChange stay green. Result: exactly those 3 failed. Reve
 `git checkout`; tree clean, no `MUTATION` in the file.
 
 ### Gates on the merge with origin/main
+
+Run on a detached merge commit of HEAD and origin/main (`git merge-tree` clean; the scratch worktree is
+removed): unittest discover 1062 tests OK in 44.3 s; with `SAY_ONCE_TEST_NO_GIT=1` OK in 42.5 s;
+`tests/run-py39` OK; `claude plugin validate solution` passed with warnings; `./check` all PASS (no
+secrets: 456 files looked at). `git diff f8e4c37 -- tests/` shows only the new file. Added lines searched
+for secrets: none. No process left, no `__pycache__` left.
