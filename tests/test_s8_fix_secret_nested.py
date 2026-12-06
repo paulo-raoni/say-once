@@ -167,36 +167,47 @@ class Linear(unittest.TestCase):
     """The re-scan stays linear: adversarial chains of 50, 100 and 200 KB finish fast."""
 
     @staticmethod
-    def timed(t):
+    def shapes(kb):
+        n = kb * 500
+        return ["a=" * n, "x:x=" * (n // 2), "token=[secret]" * (n // 7), "n=" + "abcdefgh=" * (n // 4),
+                "a: " * (n // 2), "https://h/p?" + "k=v&" * (n // 2), "config: " + "a.b=" * (n // 3),
+                "token=[secret]x=" * (n // 8), "x:" + "password=" * (n // 5),
+                "x:" + "token:in:" * (n // 4), "x:" + "password:at:" * (n // 6),
+                "x:" + "pin=abc " * (n // 4), "x:" + "token:in:token=" * (n // 8),
+                "x:" + "pin:in:" * (n // 6), "x:" + "seed:at:" * (n // 8), "cfg=" + "signature:on:" * (n // 13),
+                "x:" + "passcode:in:" * (n // 12), "x:" + "db_pin:in:" * (n // 10),
+                "x:" + "PIN:in:" * (n // 6), 'x: "' + "pin:in:" * (n // 6),
+                "x:" + "api_key:no:" * (n // 10), "x:" + "secret_seed:to:pass:" * (n // 20)]
+
+    @staticmethod
+    def timed(t, times=1):
         start = time.perf_counter()
-        clean(t)
+        for _ in range(times):
+            clean(t)
         return time.perf_counter() - start
 
     def test_chains(self):
-        base = {}
-        for kb in (50, 100, 200):
-            n = kb * 500
-            texts = ["a=" * n, "x:x=" * (n // 2), "token=[secret]" * (n // 7), "n=" + "abcdefgh=" * (n // 4),
-                     "a: " * (n // 2), "https://h/p?" + "k=v&" * (n // 2), "config: " + "a.b=" * (n // 3),
-                     "token=[secret]x=" * (n // 8), "x:" + "password=" * (n // 5),
-                     "x:" + "token:in:" * (n // 4), "x:" + "password:at:" * (n // 6),
-                     "x:" + "pin=abc " * (n // 4), "x:" + "token:in:token=" * (n // 8),
-                     "x:" + "pin:in:" * (n // 6), "x:" + "seed:at:" * (n // 8), "cfg=" + "signature:on:" * (n // 13),
-                     "x:" + "passcode:in:" * (n // 12), "x:" + "db_pin:in:" * (n // 10),
-                     "x:" + "PIN:in:" * (n // 6), 'x: "' + "pin:in:" * (n // 6),
-                     "x:" + "api_key:no:" * (n // 10), "x:" + "secret_seed:to:pass:" * (n // 20)]
-            for i, t in enumerate(texts):
-                took = min(self.timed(t) for _ in range(2 if kb > 50 else 3))
-                if kb == 50:
-                    base[i] = took
-                    continue
-                # Relative to the same shape at 50 KB, measured in this run, so a slow runner
-                # moves both sides: linear growth is kb / 50, the limit is 3 times that. A
-                # quadratic pass is 4 times over at 100 KB and 16 times at 200 KB (limit 12).
-                # The absolute ceiling is only a backstop, about 20 times a local run.
-                limit = 3 * (kb / 50) * max(base[i], 0.002)
-                self.assertLess(took, limit, (kb, t[:20], took, base[i]))
-                self.assertLess(took, 5 * kb / 50, (kb, t[:20], took))
+        # Relative, not wall-clock, so a slow or busy runner cannot turn it red. A round is k = kb / 50
+        # back-to-back calls on the 50 KB text, then one call on the large text: the two sides last
+        # about as long, so a scheduler slice or steal time hits both alike. The best large call must be
+        # under 2.5 times the best of the k small ones; a round under the limit ends the shape (a quiet
+        # machine pays one round), up to 5 rounds. A quadratic pass is 4 times over at 200 KB, but only
+        # 2 times at 100 KB: that size guards against gross blow-ups only, and n^1.5 growth is not
+        # caught at these sizes. The 5 s x kb / 50 ceiling is a backstop about 20 times a local run.
+        small = self.shapes(50)
+        for kb in (100, 200):
+            k = kb // 50
+            for i, t in enumerate(self.shapes(kb)):
+                big_best = small_best = None
+                for _ in range(5):
+                    s = self.timed(small[i], k)
+                    big = self.timed(t)
+                    small_best = s if small_best is None else min(small_best, s)
+                    big_best = big if big_best is None else min(big_best, big)
+                    if big_best < 2.5 * small_best:
+                        break
+                self.assertLess(big_best, 2.5 * small_best, (kb, t[:20], big_best, small_best))
+                self.assertLess(big_best, 5 * kb / 50, (kb, t[:20], big_best))
 
 
 class FixRoundSignedUrls(unittest.TestCase):

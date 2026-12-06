@@ -49,3 +49,19 @@ uncontended worst 1.24; three pinned busy loops 4 of 5 runs green (one run had o
 so 5 rounds rather than 3 is advisable; full O(n^2) plant all 22 shapes red at 200 KB (ratio
 about 4.3); partial plant 4 shapes over 2.5. 100 KB only checks for gross blow-ups (a quadratic
 is 2x there), which the comment should say.
+
+## Fix round
+
+Executor: Sonnet 5.5. Built the reviewer's design: per shape, for 100 and 200 KB, rounds of k = kb/50
+back-to-back calls on the 50 KB text then one large call; assert min(large) < 2.5 x min(small sum);
+stop at the first round under the limit, up to 5; 5 s x kb/50 backstop kept. The comment says 100 KB
+guards only against gross blow-ups and n^1.5 is not caught. Prediction written first (scratch file).
+
+- Full O(n^2) plant (monkeypatched in a scratch script, never in the repo): red, as predicted.
+  The run stops at the first failure; worst ratio seen 2.87. My plant is lighter than the reviewer's,
+  so its ratios are lower than his 4.3.
+- Partial plant (quadratic on about a tenth of the text): red, worst ratio seen 2.85 (marginal, as predicted).
+- 10 quiet runs: all green, worst ratio 1.55 (typically 1.2-1.3), about 3.7 s per run.
+- 5 runs with one busy loop pinned to the same core (taskset, killed by PID, verified gone): all green,
+  worst ratio 1.67.
+- Suite: 1146 tests OK (2 skipped) in 49.4 s, under the 60 s budget; ./check All good. The planted checks left nothing in the repo.
