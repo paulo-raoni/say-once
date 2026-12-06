@@ -98,3 +98,19 @@ runs of `expire._evaluate` on a throwaway repository with tags and of `secrets.s
 **Verdict: fix.** Findings 1-3 are untrue or incomplete statements in the secrets limits, the part a
 reader relies on most; each is a one-line README edit. 6 and 7 are optional in the same round.
 Everything else is true against the code.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). README wording only, Revision 1.
+1. Own-text sentence: now "a `.env` value of 24 characters or fewer that appears anywhere in the
+   plugin's own text, even as part of a word or phrase" (`output_env_values`: substring test).
+2. The kept case is written behind another name: `config: DB_PASSWORD : value`. Re-run with
+   `secrets.scrub`: `cfg: DB_PASSWORD : Zk81mqTr0` comes out unchanged.
+3. "Still kept" gains the quoted nested name (`config: "DB_PASSWORD"=value`) and the nested secret in a
+   JSON-escaped string; both re-run with `secrets.scrub` and checked against the output.
+4. Tag lists completed against `expire.TEXT_TAG` and `TAG_STOP_WORDS`: "gets tagged", "tag X is/gets
+   created/pushed"; stop words add "branch", "this", "that".
+5. The squash/rebase branch sentence is its own limit bullet, no longer closing the tag bullet.
+Finding 10: the merge stands, as the task says; the standing contract's rebase rule conflicts with the
+task's "never rebase" order, named here.
+`./check`: see the commit; relative links unchanged.

@@ -186,7 +186,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   redesign branch is merged", saved with no condition, is read as a branch condition when that
   branch exists here; other "until" events are asked about, and saying one happened brings a
   nudge to retire. Text like "once" or "after" an event gets a hint to re-add with a condition.
-- **A git tag:** a text condition of the form "X is tagged", "X has been tagged" or "tag X exists" ends
+- **A git tag:** a text condition of the form "X is tagged", "X has been tagged", "X gets tagged",
+  "tag X exists" or "tag X is (or gets) created (or pushed)" ends
   the rule when a tag named X exists locally; a version name (`v2.3.0`, `2.3`) also ends it on "is
   released", "is shipped" or "ships". The end shows at the next session start or commit, as "tag
   v2.3.0 exists".
@@ -530,12 +531,13 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   the next lines) is not ended by the plugin; it asks you once per session.
 - The git-tag end reads only local tags: a tag not fetched is unseen, and the rule keeps its ask
   line. A rule naming two versions ("v2.3.0 is tagged or v3.0.0 is released") ends when either tag
-  exists, so "and" is read as "or". The words "the", "it", "next", "nightly", "release", "latest" and
-  "stable" are never taken as a tag name, but other moving names (`canary`, `beta`, `main`) are, and
+  exists, so "and" is read as "or". The words "the", "branch", "it", "this", "that", "next", "nightly",
+  "release", "latest" and "stable" are never taken as a tag name, but other moving names (`canary`, `beta`, `main`) are, and
   end the rule when such a tag exists. A dotted version of another product ("Django 5.0 is
   released") ends the rule when this repository has a tag `5.0`. A name in backticks or quotes is not
   read, so the rule keeps its ask line. A `#`, `=` or non-ASCII letter glued before a name makes it
-  look up only what follows. A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
+  look up only what follows.
+- A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
 - A rule saved without `--anchor` is not marked stale when a file it names is renamed; only the
   hand-written CLAUDE.md is checked against the tree.
 - A proposal to fix a stale CLAUDE.md line repeats in each session until it is accepted.
@@ -561,8 +563,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A secret behind another name is scrubbed: `config: DB_PASSWORD=...`, `env:GITHUB_TOKEN=...` and a
   token that is the first parameter of a URL query (`?access_token=...`). The scan is capped per
   value, so a very long chain of nested names is left to the earlier passes. Still kept: an
-  empty-user password in a URL (`redis://:<value>@host`), a `sig=` query parameter, a name with spaces
-  before its separator (`DB_PASSWORD : value`), a tail after a backslash (`\tiger99`), and a nested
+  empty-user password in a URL (`redis://:<value>@host`), a `sig=` query parameter, a name behind
+  another name with spaces before its separator (`config: DB_PASSWORD : value`), a quoted name
+  behind another name (`config: "DB_PASSWORD"=value`), a nested secret inside a JSON-escaped string
+  (`{"a": "{\"DB_PASSWORD\": \"v\"}"}`), a tail after a backslash (`\tiger99`), and a nested
   secret that the entropy pass cut together with the front of its value
   (`config: DB_PASSWORD=<24 high-entropy characters>.lowpart99` keeps `.lowpart99`).
 - A tail glued to a scrubbed value is eaten only in some forms. `PASSWORD=Tr0ub4&x=9` keeps
@@ -578,9 +582,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   look secret is kept, so such a word can reach CLAUDE.md through `echo`. A letters-only value under 6
   letters under a key that looks secret only through a short ending such as PW or PIN is kept. Both
   are the owner's defaults, built and not yet confirmed.
-- A plain-word password (`sshpass hunter2`) cannot be detected. A short `.env` value equal to a word
-  of the plugin's own text (such as `rule`, 24 characters or fewer) is not redacted in output that is
-  not a rule field, such as the status screen (a project folder named after it shows as it is). Rule
+- A plain-word password (`sshpass hunter2`) cannot be detected. A `.env` value of 24 characters
+  or fewer that appears anywhere in the plugin's own text, even as part of a word or phrase (such as
+  `rule`), is not redacted in output that is not a rule field, such as the status screen (a project
+  folder named after it shows as it is). Rule
   fields are always scrubbed with every `.env` value.
 - A commit hash shows only for a commit git finds in this project's own repository. A `.git` file
   pointing at another repository, or an alternates file, makes that repository's commits count as
