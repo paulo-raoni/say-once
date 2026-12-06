@@ -154,3 +154,40 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 2.
   - "Never commit with `--no-verify`; also never push with `--no-verify`." enforces the commit half.
   - Flags of another program's arguments now match in any position (`docker run x --privileged`
     against a saved `docker run --privileged`).
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer. Reviewed 9ee59d7..da4a761.
+
+### What I ran
+- Scope: the fix round touches only `tests/test_s8_fix_flag_rules.py` and this audit. The only
+  removed lines are the two weak assertions that finding 5 named, and the replacements are stricter.
+  No other test changed, and no code changed.
+- Leading-words mutation, re-run (the `words[:i] != want[:i]` guard in `prefix_matches` removed):
+  `PrefixMatches.test_match` now fails ("True is not false"), and the other 996 tests stay green. I
+  also checked the second pair on its own under the mutation:
+  `prefix_matches("git push --force", "git pull --force")` gave True, and False once the guard was
+  restored. Reverted; `git status` is empty.
+- End-reason assertion: I mutated `_end_reason` to compare `_value` (the full command) instead of
+  the flag. `test_end_reason_names_the_flag` then fails with "its line was removed from CLAUDE.md",
+  where "its line in CLAUDE.md changed" is wanted. Reverted; `git status` is empty.
+- Main-format fixture: I ran main's (bef3913) SessionStart hook on a scratch project with the same
+  line. The top-level keys (`ended`, `rules`, `saved_seen`, `sig`) and the rule keys (`check`,
+  `date`, `file`, `id`, `line`) match the fixture exactly, and so does the id (`w-883cade2`). The
+  fixture differs from main's real file in two values (finding R1).
+- Gates: unittest 997 OK in 42.7 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `claude plugin validate solution` passed with warnings; `./check` all PASS. After a fetch,
+  origin/main is 7d726e6 and `git merge-tree` is clean; the merged tree's suite is 1019 OK in
+  41.6 s.
+- Secrets: none in the fix round's added lines.
+
+### Findings
+- R1. **Info.** The fixture writes `"saved_seen": null` and an empty `sig.files`, while main writes
+  `[]` and one entry per file. `_read_ledger` accepts both, and the rules part, which the test is
+  about, is identical to main's. No change needed.
+- R2. **Info.** Revision 2 asked for both new pairs to be watched failing, and the executor watched
+  only the first. I closed that gap above: the pull pair fails under the mutation too.
+- Findings 2, 3, 4 and 7 of the landing review are now in the known-limits list, as Revision 2
+  ruled. Finding 1 and finding 5 are fixed.
+
+### Verdict: land
