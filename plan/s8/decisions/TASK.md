@@ -359,3 +359,38 @@ this file and of the contract that disagree.
 - Push nothing, open no pull request. Never `git stash`.
 - Stop every process you started and verify it is gone by command line or port (C-23, C-24).
 - End with a clean tree, `TASK.md` untouched, everything committed.
+
+## Revision 2 (author, from `plan/s8/decisions/critique.md`; the newest revision wins)
+
+Every finding of the critique is accepted, with one change to finding 4. Read the critique for each
+finding's detail; this revision makes them part of the task.
+
+1. Negation anywhere earlier in the sentence (sentences end at `;:!?` or `. `; commas and `(` do
+   not end one); words are `[a-z']` runs in lower case with a curly apostrophe read as `'`; every
+   list matches in any case. Add must-refuse cases A16-A21; name the two remaining known limits.
+2. Add A22 (only the positive-word check refuses it) and A23 (only the strictly-longer check
+   refuses it); the mutation prediction for A4 names A22. Fix the note under A4.
+3. A recommended segment sets a "read" hit only when the rule has no hit yet. Test
+   `cat src/a.js; npm run lint -- --fix=false`.
+4. **Ref names must never count as commits.** Changed from the critique: short hashes in rule text
+   are common, so they stay candidates, but never through a name lookup. A 7-39 hex run is kept only
+   when `git rev-parse --disambiguate=<hex>` lists exactly one object and `git cat-file -t` on that
+   full name says `commit`. A 40- or 64-hex run is checked with `git cat-file -e <hex>^{commit}`
+   only after the executor proves, in a test, that a branch or tag with a 40-hex name does not make
+   a non-commit hex count; if it does, use the same disambiguate route for those too. Attacks: a
+   24-character prefix of a real hash that is also a tag name, and a 28-hex tag name that is not a
+   commit prefix; both stay redacted. Drop B14.
+5. `gitrun.py` moves into this lane. In confined mode: `GIT_NO_LAZY_FETCH=1`,
+   `GIT_NO_REPLACE_OBJECTS=1`, and drop `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`
+   and every `GIT_CONFIG_*` variable. Skip the check (redact) when
+   `git config --get extensions.partialClone` succeeds. Add B17, B18, and widen attack 6's spy.
+   This also covers `expire._commit_exists`.
+6. `dispatch` and `run_cli` reset the root to None in a `finally`; attack 10 dispatches a hook
+   first, then scrubs.
+7. `_is_commit` returns False when the hex equals, contains or is contained in any `.env` value of
+   the root, loaded by the function itself. Add a no-env-values variant to attack 1.
+8. The audit names the four known limits of critique finding 8.
+9. Branch from main after the redteam-fix lane lands; re-check every Facts line against that main;
+   if B16 already passes there, record that and keep the test.
+10. E2E B also asserts that the SessionStart hook output holds the full hash. Both models.
+11. Stop calling git in a hook once its git calls have taken 1.5 s in total (redact the rest).

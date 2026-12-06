@@ -605,3 +605,40 @@ Never cut:
   - Delete the scratch folder and the throwaway live projects.
   - Stop every process you started, and check each by its command line.
   - Show that all of it is gone.
+
+## Revision 2 (author, from `plan/s8/redteam-fix/critique.md`; the newest revision wins)
+
+Every finding of the critique is accepted, with one note on finding 12. Read the critique for each
+finding's detail; this revision makes them part of the task.
+
+1. Hard links: match instruction files by `(st_dev, st_ino)` as well as by real path. Case A10.
+2. `cp -t DIR` and `--target-directory=DIR`: any operand or the `-t` value is the target. Case C15.
+3. `ln` into an existing folder resolves the link from that folder. Case C16.
+4. Heredoc bodies and `echo`/`printf` arguments are never read as source files. Controls: a
+   lockfile or `go.sum` named in an echoed line is allowed.
+5. Under a rules root only `*.md` counts; binary sources (a NUL byte in the first 8 KiB) are
+   skipped. Controls: an SVG with base64 data, a binary file.
+6. A source whose real name is an env file (`_is_env_file`, widened in this lane) is refused when
+   copied into an instruction file, whatever its values look like. Case C17, with values under keys
+   that do not look secret.
+7. Drop C13 from the "holds by the env name or the loaded values" sentence of the mutation
+   prediction.
+8. "Write target" means: redirect targets, `tee` and `sed -i` operands, the last operand or `-t`
+   value of `cp`/`mv`/`install`/`rsync`/`ln`, and `of=` of `dd`.
+9. The alias form replaces each word's raw span, quotes included, from the last to the first; a
+   leading `~/` is expanded.
+10. Narrow the triggers: ignore `&N` and `/dev/null` redirect targets and `sed` without `-i`. The
+    5,000-folder timing through the real binary cannot be cut. If a hook is over 200 ms, report it in
+    the audit for the owner; do not build a cache.
+11. Do not move the walker or merge skip sets (S8 items 4a, 4b). Extend `backstop._walk_project` in
+    place and call it from the guard through the same lazy import rule 2 already uses.
+12. The live check on both Sonnet and Opus cannot be cut; the lane does not land without it. The
+    throwaway project goes under `/tmp/say-once-s8fix-<pid>/` (not a Claude scratchpad folder).
+    Note: the owner's global `~/.claude/CLAUDE.md` may still be loaded wherever the project lives;
+    record in the audit whether Claude refused on its own before the guard was reached, and add a
+    hook-level replay of the exact command each live run attempted.
+13. The demo asserts return code 0 and empty stderr for every row.
+14. Add: a rules file that is a link, a link target outside the project, a relative path from a
+    subfolder `cwd`, a link made in the same command as the write.
+15. Known limit: content produced by a program (`git show HEAD:x > CLAUDE.md`, `curl`) is not
+    read by the guard; the backstop still reports it after the write.
