@@ -36,3 +36,27 @@ first, e.g. ignore the option), then revert.
 unittest tests.e2e.test_s1_remember` alone (never two live tests at once, never set
 CLAUDE_CONFIG_DIR, never read a credentials file). Visible result: `say-once why <id>` naming Marta,
 in the audit. Conventional Commit, no attribution, clean tree, no push.
+
+---
+
+## Revision 1 (author, after `plan/s8/said-by/critique.md`; this section wins)
+
+Read the critique at `/home/raoni/projects/say-once/plan/s8/said-by/critique.md` (main checkout,
+read-only). Every finding's "Change wanted" applies. In particular:
+- `say-once why <id>` sets a reason and does not show a rule. Replace every "why shows Marta" (the
+  test and the visible result) with `say-once list` and the SessionStart reminder, plus the
+  scoped-rule context where the critique says so.
+- Never cut a name before it is scrubbed. Refuse an over-long `--said-by` with a plain error,
+  saving nothing; do not truncate it.
+
+---
+
+## Revision 2: the fix round (author, after the landing review in the audit; this section wins)
+
+Fix landing-review finding 1. Refuse a `--said-by` name that contains any non-printable character
+(`not c.isprintable()`: newline, carriage return, tab, ESC, BEL and the rest), with a plain error.
+Exit non-zero and save nothing. The check goes in `remember.py`, before the store opens.
+
+Add tests for `\n`, `\r`, ESC and a tab. Show them failing on the reviewed code first. Run the
+gates again, including `tests/run-py39` and `claude plugin validate solution`, which the reviewer
+did not run. Append "## Fix round" to the audit and commit. This is the one fix round.

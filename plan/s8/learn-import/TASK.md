@@ -50,3 +50,15 @@ unittest tests.e2e.test_s3_failures` alone (never two live tests at once, never 
 CLAUDE_CONFIG_DIR, never read a credentials file). The visible result for the audit: the hook's
 nudge text for the ImportError payload, and the first `npm test` allowed with the rule shown.
 Leave a clean tree; do not push.
+
+---
+
+## Revision 1 (author, after `plan/s8/learn-import/critique.md`; this section wins)
+
+Read the critique at `/home/raoni/projects/say-once/plan/s8/learn-import/critique.md` (main checkout,
+read-only). Every finding's "Change wanted" applies. In particular:
+- `No module named` is already in `_UNUSABLE` and pinned by a test. It stays exactly as it is; drop
+  the "decide" step.
+- Part A's fail-first applies only to the nudge test. The other two (a saved `--fails` lesson is
+  refused; a plain failing test gets no nudge) are regression guards that pass on main; say so in
+  the audit.

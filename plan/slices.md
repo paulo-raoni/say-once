@@ -495,3 +495,32 @@ video's script.
    Whatever has not landed by 23:00 CET is cut and listed in the README's known limits; no lane is
    merged after 23:00 CET. One fix round each, except the secret lane's second.
 6. The owner checks the README's rendering on GitHub.
+
+### Queue additions (owner, 2026-12-06 about 17:00 UTC; drafted by the planning session from the owner's notes, reviewed and agreed by the owner)
+
+The running lanes, the order above and the three-lane cap stand.
+- **README rendering:** the owner checked GitHub; the diagram and badges render.
+1. **CI**, in the next free slot after git-tag has started, ahead of the status command: a GitHub
+   Actions workflow running the fast suite on ubuntu-latest, macos-latest and windows-latest, Python
+   3.9 to 3.13. No live tests, no secrets or tokens. Ubuntu and macOS must pass; Windows is
+   informational (allowed to fail). Any macOS failure goes to the owner; macOS fixes are allowed
+   until Tuesday's freeze. A true CI badge once Ubuntu and macOS are green, and "Verified and not
+   verified" updated.
+2. **Native Windows** is not decided out. From the first Windows CI run, bring the owner what fails,
+   grouped by cause (fcntl locking; the sh wrapper and how Claude Code on Windows runs plugin hooks;
+   finding Python as python/py; drive-letter and backslash paths; anything else), with an estimate
+   each. Not a lane until the owner decides.
+3. **After the 23:00 CET freeze or Monday morning, not before:** vhs recordings of real sessions in
+   WSL, no mocked output: a 15-20 s hero GIF (say "never edit generated/", new session, Claude tries
+   to edit there, the refusal shows the rule with who, when and why); a `/say-once:rules` PNG with two
+   or three real rules; optionally the same flow as an MP4. Waits may be sped up; caption "recorded
+   with vhs from a real session, waits sped up". A throwaway sample project, never the owner's real
+   config, no secrets on screen. If vhs, ttyd or ffmpeg need installing, tell the owner what and from
+   where first.
+4. **Monday, after the owner's look:** a README restructure, docs only, under 200 lines (pitch, hero
+   GIF, install, try it in five minutes, the six jobs as a short table, a simple five-step diagram in
+   plain words, links). Move to `docs/`: secrets, what it writes and where, hook timings, verified and
+   not verified, the full commands reference, the full known limits grouped by kind, and the
+   detailed Mermaid diagram as `docs/how-it-works.md`. The README keeps the 5 to 7 limits a user
+   would hit, with a link. Windows: "works through WSL2 (verified)", plus item 2's decision. A fresh
+   agent checks every moved fact against the code and that no fact is lost.
