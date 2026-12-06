@@ -65,7 +65,27 @@ on both Opus and Sonnet.
 3. **The three 2/3 jobs:** "PR #42 was merged" ends a rule bound to that PR; a rule said without a
    reason is saved with the reason "not given" and Claude asks for it; a piped failing test
    (`npm test | tail`) is noticed.
-4. **Code a judge can read:** the planning session's refactor list, done after 1-3 have landed.
+4. **Code quality** (owner, 2026-12-06, from an independent Opus code review; each point verified
+   before acting). Only after 1-3 have landed. No behaviour change and no weakened test; one pull
+   request each:
+   a. **Performance, before the Sunday freeze (a bug):** `scope.on_PreToolUse` loads `.env` values
+      through an unbounded walk of the repo before checking whether any rule exists; most
+      PostToolUse calls run `backstop._walk_project`. Check for rules first, load `.env` values
+      lazily with one bounded walk and one shared set of skipped folders (including build, dist,
+      target), and run the backstop walk only when a command could have written an instruction file
+      or the store. Measure hook time on a large public repo before and after; target under 200 ms
+      per hook.
+   b. One shared module for the copied helpers (`_who`, which differs today; `_store`;
+      `_scrubbed`; `_answer`; one `SKIP_DIRS`); read the active rule list once per hook call.
+   c. `Parser` out of `main.py` into `cli.py`, so no domain module imports the dispatcher; public
+      or moved cross-module private calls; no hidden import cycles.
+   d. One splitter for remember, failures and scope. Guard's over-splitting splitter stays separate
+      on purpose, with one comment saying why; every "splitter N of 5" comment goes.
+   e. No tolerance for missing modules; no `expire.subprocess` test hook (tests patch
+      `gitrun.subprocess`); delete `backstop._SESSION_KEYS`, `scope.READ_TOOLS`,
+      `guard._FIND_ACTION_WORD`.
+   Optional if cheap: bytecode cached in the plugin's data folder. Not now: rewriting guard's shell
+   heuristics, and native Windows (the README says it runs on macOS and Linux).
 5. **A second blind grading** on both models, by a fresh agent with moments the first did not use;
    scores into `plan/status.md`.
 6. **The README:** a short pitch, honest badges (Claude Code plugin, Python 3.9+, no network, MIT,
