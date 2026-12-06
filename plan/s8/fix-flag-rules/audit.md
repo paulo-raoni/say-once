@@ -133,3 +133,24 @@ main bef3913.
 ### Verdict: fix
 One small round for finding 1: add the missing assertion, and watch it fail against M2. Findings
 2 to 5 go to the planner as known limits or follow-ups; they do not block the land.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 2.
+- Finding 1: `PrefixMatches.test_match` now asserts `git commit --no-verify` does not match
+  `git push --no-verify`, `git push --force` does not match `git pull --force`, and
+  `git push --force` matches `git push origin main --force`. With the leading-words check
+  (`words[:i] != want[:i]`) removed the test fails (the first new assertion trips; the pull pair
+  holds the same condition and was not watched separately); restored, `git diff` of `scope.py` empty.
+- Finding 5: `test_a_ledger_from_main_loads` now writes a literal ledger in main's format (no
+  `flag` key) and checks `_read_ledger` and `load`; `test_end_reason_names_the_flag` asserts the
+  ended entry equals `{"check": "git commit --no-verify", "reason": "its line in CLAUDE.md
+  changed"}`.
+- Known limits added (findings 2, 3, 4, 7):
+  - A saved rule plus a CLAUDE.md line on the same command (`git commit --no-verify`) both strike
+    one call: noise only, same block point; the key stays as the critique specified.
+  - A verb read as a noun gives a rule on the wrong verb ("Never push a commit with `--force`."
+    gives `git commit`; "Never push the merge with `--force`." gives `git merge`).
+  - "Never commit with `--no-verify`; also never push with `--no-verify`." enforces the commit half.
+  - Flags of another program's arguments now match in any position (`docker run x --privileged`
+    against a saved `docker run --privileged`).

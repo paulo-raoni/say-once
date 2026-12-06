@@ -90,6 +90,10 @@ class PrefixMatches(unittest.TestCase):
         self.assertTrue(pm("kubectl -n prod delete", w("kubectl -n prod delete pod x")))
         self.assertFalse(pm("kubectl -n prod delete", w("kubectl delete -n prod pod")))
         self.assertFalse(pm("git commit -m wip", w("git commit x -m")))
+        # the leading plain words must match too
+        self.assertFalse(pm("git commit --no-verify", w("git push --no-verify")))
+        self.assertFalse(pm("git push --force", w("git pull --force")))
+        self.assertTrue(pm("git push --force", w("git push origin main --force")))
 
 
 
@@ -149,14 +153,21 @@ class Ids(Base):
                                                                  "prefix": "git commit"}))
 
     def test_a_ledger_from_main_loads(self):
+        # A literal ledger as main's SessionStart wrote it (no `flag` key anywhere).
         self.claude("Never run `npm publish` by hand.\n")
-        rid = self.wid()
+        rid = written._hash_id(written._norm("Never run `npm publish` by hand."))
+        main_ledger = {"ended": {}, "saved_seen": None, "sig": {"files": {}, "names": []},
+                       "rules": [{"check": {"prefix": "npm publish", "tool": "Bash"},
+                                  "date": "2026-01-15", "file": "CLAUDE.md", "id": rid,
+                                  "line": 1}]}
         path = os.path.join(self.ctx().data_dir, written.LEDGER)
-        led = _load(path)
-        self.assertNotIn("flag", json.dumps(led))
-        self.assertEqual(self.wid(), rid)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(main_ledger, f)
         led = written._read_ledger(path)
-        self.assertEqual(led["rules"][0]["check"], {"tool": "Bash", "prefix": "npm publish"})
+        self.assertEqual(led["rules"], main_ledger["rules"])
+        self.assertEqual(self.wid(), rid)
+        self.assertEqual(self.rules()[0]["check"], {"prefix": "npm publish", "tool": "Bash"})
 
     def test_the_flag_survives_the_ledger(self):
         self.claude(BATTERY + "\n")
@@ -172,8 +183,10 @@ class Ids(Base):
         # an edited line is a new id; the old one ends with a reason naming the flag
         self.rules()
         text = _load(os.path.join(self.ctx().data_dir, written.LEDGER))["ended"]
-        self.assertTrue(text and all("git commit --no-verify" in v["check"]
-                                     for v in text.values()), text)
+        self.assertEqual(len(text), 1, text)
+        self.assertEqual(list(text.values())[0], {
+            "check": "git commit --no-verify",
+            "reason": "its line in CLAUDE.md changed"})
 
 
 if __name__ == "__main__":
