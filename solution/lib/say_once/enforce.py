@@ -753,7 +753,8 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
                     and rule["id"] in written.line_ids(new, ctx.root, env):
                 continue
         out.append("say-once: rule %s is blocked and its line is in %s: \"%s\". Only the person "
-                   "can change that line or lift the block by typing `/say-once:unblock %s`."
+                   "can lift the block by typing `/say-once:unblock %s`. This call may drop or "
+                   "change that line. Use Edit: an Edit that keeps the line goes through."
                    % (rule["id"], scrub(rule["written"]["file"]),
                       scrub(" ".join(rule["text"].split())), rule["id"]))
     return out

@@ -289,6 +289,7 @@ def bash_touches(command, root, cwd=None):
         words, targets = _split_redirects(strip_assignments(tokens))
         if not words and not targets:
             continue
+        targets = [t for t in targets if t != "/dev/null"]  # the exact device writes nothing
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
                 new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
