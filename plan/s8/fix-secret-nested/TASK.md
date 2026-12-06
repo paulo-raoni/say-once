@@ -180,3 +180,41 @@ PRs only.
 
 Append "## Second fix round" to the audit and commit. Never use git stash. This is the last round:
 if the re-review still finds a value kept that main removed, or a quadratic shape, the lane is cut.
+
+---
+
+## Revision 4: the owner's addition (owner, 2026-12-06 about 17:35 UTC; this section wins)
+
+The owner's words: "Yes, accept it: the new check runs last, after all of main's checks. That
+meets what I wanted, nothing main redacts is kept. One addition, no new review round needed for it:
+keep that guarantee as a permanent test in the fast suite, a fixed-seed comparison against main's
+redaction (every span main redacts is still redacted) on a sample small enough to stay inside the
+60-second budget, plus the 200 KB timing case with a generous limit. Then land it."
+
+1. **The guarantee must not depend on git history.** CI checks out shallow, and `tests/run-py39` has
+   no history, so a `git show f8e4c37` baseline would be skipped there. Freeze main's redaction as a
+   reference copy:
+   - put `secrets.py` as it was at the lane's base in `tests/fixtures/` under a clear name, with a
+     header comment saying what it is and from which commit;
+   - load it under its own module name, so it never shadows `say_once.secrets`;
+   - check that `./check`'s secret scan and the job6 string tests stay green with it.
+
+   If the frozen copy imports other plugin modules, satisfy those imports from the live package and
+   record that in the audit.
+2. **The test.** Use a fixed seed and a generated sample, plus the repo strings if they are cheap.
+   Every letter or digit that the reference redacts must be redacted by the live code. Size the
+   sample so that the test takes 3 s or less. Keep it in the default suite, never behind an
+   environment variable, and remove or fold in any history-dependent duplicate.
+3. **Timing.** One 200 KB case of the worst shape the reviewer found (`a:pin:in:x ` repeated), with a
+   generous limit of 2 s. Keep the existing Linear test.
+4. **Fail-first.** Show the new guarantee test failing when the nested pass is moved back before
+   entropy. Revert.
+
+**Gates:**
+- the full suite under 60 s (report the time);
+- `SAY_ONCE_TEST_NO_GIT=1`, and `tests/run-py39`, where the guarantee test must run, not skip;
+- `claude plugin validate solution` and `./check`;
+- `git merge-tree` against `origin/main`, which has moved: merge it in, never rebase.
+
+Append "## Owner's addition" to the audit and commit. No push. There is no review round for this
+addition; the author checks the diff before landing.
