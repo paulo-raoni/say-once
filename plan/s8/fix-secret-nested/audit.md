@@ -379,3 +379,59 @@ with the entropy pass on or off. The whole suite stayed green: 1062 tests OK. Re
 Findings 1 and 2 block the landing. Finding 2 breaks the character rule that Revision 2 set, and
 finding 1 is the same quadratic class on a sibling path. Finding 3 should come with the same fix.
 Revision 2 called the fix round the only one, so the author decides how these are handled.
+
+## Second fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 3 of TASK.md (owner-approved). `origin/main` was
+merged in first (merge commit, no rebase; README and plan files only).
+
+### What changed
+
+- **Finding 1 (quadratic on weak names).** The work the scan spends on a match it keeps is now charged
+  to a budget per outer value: 2000 plus 8 per character of the outer value (`_NESTED_BASE`,
+  `_NESTED_PER_CHAR`). Charged: the window read of a kept match, and the full re-read of a weak name
+  or a quoted value (so the weak re-read cannot escape the cap). A match that scrubs makes progress
+  and is not charged. When the budget is spent the scan of that outer value stops, and the rest of it
+  is left to the passes that already ran, as on main. So nothing below main is kept. Timings, seconds,
+  main / branch, at 50, 100 and 200 KB: `pin:in:` 0.004 / 0.005, 0.009 / 0.011, 0.015 / 0.022;
+  `seed:at:` and `signature:on:`, `passcode:in:`, `db_pin:in:`, `PIN:in:`, `"pin:in:`: all within
+  0.025 at 200 KB (reviewer's branch before: 3.4 to 6.6 s); `token:in:` 0.004 / 0.015, 0.007 / 0.034,
+  0.015 / 0.075. The Linear test adds the reviewer's chains and two of mine (`api_key:no:` strong,
+  `secret_seed:to:pass:` mixed), each under the same gate (0.25 s per 50 KB), and fails on the
+  second-round code.
+- **Finding 2 (entropy).** Instead of a second entropy pass after the nested one, the nested pass now
+  runs last: after prose, flag and main's whole entropy block (`_ENTROPIC` and password tokens). Those
+  passes see exactly the text main gave them, so every character main's entropy pass replaced is still
+  replaced; the nested pass only adds. This is the same guarantee as the owner's "second net", without
+  merging spans of two outputs, and I judged it simpler and safer. Deviation from the wording of
+  Revision 3: noted here for the author. The reviewer's `env: DB_PASSWORD=seed:'mz81&kq'` now gives no
+  more of the value than main (main: `env: [secret]'`).
+- **Finding 3 (long nested value).** Test `test_long_nested_value_scrubbed_to_its_end`: nested values
+  of 255, 256, 257, 360 and 5,000 characters, bare and in a URL before `&page=2`, entropy on and off,
+  scrubbed to their end. With the long re-read turned off, it fails.
+- **Finding 4 (long `$` value)** stays: not below main (main keeps it). Pinned as a known limit
+  (`cfg: DB_PASSWORD=$AAAA...zz9q`, 300 capitals).
+- **Finding 5 (property test).** The exemption now follows the critique's rule: a secret-named key (by
+  `is_secret_name`) followed by its separator, kept only when the output holds that key and separator
+  directly in front of `[secret]`. The comparison is against real main: `git show f8e4c37:...` is
+  loaded as a module (the test skips without git history), over the repository strings and `.md`
+  lines, the reviewer's shapes, and a seeded fuzz (seed 20261206, 6,000 generated strings from keys,
+  separators, quotes, glued tails, `--token` and the reviewer's `seed:'...&...'` shape, default mode).
+  The old patched-baseline property test stays.
+
+### Judgement call in the property test
+
+It counts only letters and digits that main replaced and the branch kept. Main's password-token
+pass sometimes takes a quote, a bracket or a separator next to a value with it (`'[[secret]`,
+`[[secret]: [secret]|`); a branch that keeps such a punctuation mark is not keeping a secret. The
+reviewer's `&` case is still covered, since its letters are checked. The comparison also masks
+`[secret]` before aligning (difflib otherwise matches its letters with the text's letters).
+
+### Mutation
+
+Predictions, written before each run (from the plan for the round): (a) the budget set huge: only
+`Linear.test_chains` fails; (b) the long re-read branch off (`elif False`): only the long-value
+test fails; (c) the nested pass moved back before entropy: the reviewer's entropy case, the fuzz, the
+shapes and the repository-strings tests against main, and the old property test fail; the rest
+green. Results: (a) exactly `test_chains`; (b) exactly the long-value test; (c) exactly those 5.
+Each reverted with `git checkout`; tree clean; `MUTATION` occurs 0 times.
