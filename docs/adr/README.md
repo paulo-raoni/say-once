@@ -1,0 +1,29 @@
+# Architecture decision records
+
+The decisions behind say-once, one per file, in the short form: Status, Context, Decision,
+Alternatives considered, Consequences, and where it was originally decided. They record decisions
+already taken in `plan/` (the design, its critiques, the slices and their reviews); nothing is
+decided here. Where today's code differs from a record, the ADR says so under Consequences.
+
+"The owner" is the person who set the goal and records decisions; "the author" is the planning
+and landing session, which decided some forks while the owner was away (each ADR says which).
+
+| ADR | Status | Decision |
+|---|---|---|
+| [0001](0001-no-model-or-network-calls.md) | Accepted, 2026-12-04 | No model calls and no network calls: Claude in the session does the language work. |
+| [0002](0002-python-stdlib-runtime.md) | Accepted, 2026-12-04 | Python 3.9 standard library, no dependencies, over Node, bash or perl. |
+| [0003](0003-one-json-file-per-rule-committed.md) | Accepted, 2026-12-04 | One JSON file per rule in `.say-once/rules/`, committed in the project. |
+| [0004](0004-hooks-notice-claude-writes.md) | Accepted, 2026-12-04 | Hooks notice, Claude writes, through one guarded and scrubbed write path. |
+| [0005](0005-secret-policy.md) | Accepted, 2026-12-04 | Exact `.env` values, known token shapes and random-looking strings are guaranteed; prose is best effort. |
+| [0006](0006-env-value-rules.md) | Accepted, 2026-12-04 | Which `.env` values are redacted, and which harmless values are kept. |
+| [0007](0007-commit-hashes-redacted-unless-confirmed.md) | Accepted, 2026-12-05 | Commit hashes stay redacted unless git confirms a commit in this repo (not built yet). |
+| [0008](0008-failures-keep-signature-only.md) | Accepted, 2026-12-04 | A failed command keeps only its scrubbed signature, never its output. |
+| [0009](0009-refuse-once.md) | Accepted, 2026-12-04; amended 2026-12-05 | Refuse once, narrowly, with the rule and its why. |
+| [0010](0010-two-strikes-become-a-block.md) | Accepted, 2026-12-04; extended 2026-12-05 | Remind first; two strikes make a block that only the person lifts. |
+| [0011](0011-stop-backstop-once-per-turn.md) | Accepted, 2026-12-04 | The Stop backstop blocks at most once per turn, only on a strong cue. |
+| [0012](0012-plugin-never-rewrites-claude-md.md) | Accepted, 2026-12-04; confirmed 2026-12-05 | The plugin never rewrites CLAUDE.md itself; Claude applies, the person accepts. |
+| [0013](0013-scoped-rules-only-in-say-once.md) | Accepted, 2026-12-04 | Scoped rules live only in `.say-once/`, never as `.claude/rules` files. |
+| [0014](0014-allow-list-guard.md) | Accepted, 2026-12-05 | Guard the store with allow-lists, not deny patterns: the hardening lesson. |
+| [0015](0015-one-fix-round.md) | Accepted, 2026-12-04; extended 2026-12-05 | One fix round per slice; edge cases go to `plan/hardening.md`. |
+| [0016](0016-plan-committed.md) | Accepted, 2026-12-04 | `plan/` is committed, task and audit files included. |
+| [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |
