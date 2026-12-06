@@ -65,3 +65,25 @@ guards only against gross blow-ups and n^1.5 is not caught. Prediction written f
 - 5 runs with one busy loop pinned to the same core (taskset, killed by PID, verified gone): all green,
   worst ratio 1.67.
 - Suite: 1146 tests OK (2 skipped) in 49.4 s, under the 60 s budget; ./check All good. The planted checks left nothing in the repo.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5, the same reviewer as the landing review. Verdict: **land**.
+
+The diff since be3ce18 changes only the test file and this audit. It matches Revision 1: interleaved
+rounds of k small calls and one large call, limit 2.5x, stop early once under the limit, up to
+5 rounds, 5 s backstop kept, and the comment states the 100 KB and n^1.5 limits. Stopping early
+only ends rounds that pass, so it cannot hide a regression that stays over the limit.
+
+- Harsh load (three busy loops pinned to the test's core, 5 runs, loops killed by PID and
+  confirmed gone): 4 runs green; 1 run red on one shape at 100 KB, ratio 6.66 after all 5 rounds.
+  The other runs had worst ratios of 1.36-2.05. Before the fix, the same load turned all 10 of 10
+  runs red with 11-17 failures each. This load (four processes on one core) is far beyond a CI
+  runner. The executor's one-loop runs reached at most 1.67.
+- Full O(n^2) plant at my strength (an extra n x n/400 loop per call): 22 of 22 shapes red,
+  worst ratio 4.35. Partial plant (quadratic on the first tenth of the text): 4 red, worst 3.26.
+  The executor's 2.87 came from a lighter plant, so the two results agree.
+- Time: the Linear test takes 3.8 s (about 4.8 s before the fix round). Suite 1146 OK (2 skipped)
+  in 49.7 s, under 60 s. `./check` All good. Tree clean apart from the ignored TASK.md.
+- Residual risk: a sustained heavy oversubscription across all 5 rounds can still fail one shape.
+  A single transient pause like the original macOS failure is absorbed by the retry rounds.
