@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 20:00 UTC (21:00 CET)
+# Status: Sunday 6 December, about 20:35 UTC (21:35 CET)
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -35,7 +35,10 @@ The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
 Plan PRs #31-34, #37, #39, #61-63 and #71 carry the plan records.
 
-**State of main (c47e066):** 1146 fast tests pass, in about 49 s, within the 60 s budget. CI is green on Ubuntu and macOS.
+| #79 | README Install: native Windows not yet; use WSL2; never install on native Windows without Git Bash (every tool call would be blocked). |
+| #80 | The secret-scrub timing test is relative (interleaved rounds), so a slow CI runner cannot turn the badge red; a planted O(n^2) still fails it. |
+
+**State of main (e10cd25):** 1146 fast tests pass, in about 49 s, within the 60 s budget. CI is green on Ubuntu and macOS.
 `./check` is all PASS, and `tests/run-py39` passes.
 
 ## Install, verified
@@ -50,8 +53,9 @@ is public.
 
 ## After the freeze (owner, ~17:00 UTC)
 
-- Native Windows: the plan and breakdown are in `plan/s8/windows/PLAN.md`, waiting for the owner's yes and one answer (Git for Windows required, or not). Decision point Tuesday 12:00 CET.
-- Owner question: should a random-looking folder name inside a path the plugin shows be redacted (macOS temp folders show as `[secret]`)?
+- Native Windows: approved with Git for Windows required (`plan/s8/windows/PLAN.md`). Before W1, the no-Git-Bash fail-open: a sh/PowerShell polyglot hook command, 2-3 h, verified in real PowerShell (`plan/s8/win-failopen/investigation.md`); waiting for the owner's yes to build. Decision point Tuesday 12:00 CET.
+- Random-looking folder names are redacted in stored rules too, not only on screen (`plan/s8/redact-paths/investigation.md`): rules about such folders never fire. Waiting for the owner: the exists-on-disk exception (0.5-1 day) or also the re-scrub-on-update gap (2-3 days), and whether to list it in the README tonight.
+- A stray `solution/lib/say_once/__pycache__` keeps appearing in the main checkout when a helper imports the plugin without `-B`; it fails `test_no_bytecode_written` until removed.
 - Follow-ups from the macOS review: `relpath_of` raises on a null character on Python 3.13+ (fail-open, no refusal lost); a link inside the project to another inside folder matches by its own name (as before); the `test_chains` timing test flaked once on a slow macOS runner.
 - vhs recordings (hero GIF, rules PNG, optional MP4) after 23:00 CET or Monday morning; installs need the owner's OK first.
 - Monday, after the owner's look: the README restructure into a short README plus `docs/`.
