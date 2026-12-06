@@ -125,3 +125,58 @@ Read the landing review appended to your audit.
 
 Write a prediction first, then make a mutation on the finding-1 change, revert it, and run all the
 gates on the merge with origin/main. Commit. This is the one fix round.
+
+---
+
+## Revision 3: the second fix round (owner-approved, 2026-12-06 about 16:25 UTC; this section wins)
+
+The owner allowed this lane a second fix round. The record is in `plan/slices.md`, "Owner answers
+and the order to the freeze". The owner's direction, word for word: "cap the work (input length or
+number of labels scanned) so the time stays linear, and keep main's old whole-run entropy pass as a
+second net after the new one, so nothing main caught is missed. A kept password zeroes a try; a
+README limit doesn't save it."
+
+Start by merging `origin/main` into the branch (never rebase). Main moved on with README and plan
+PRs only.
+
+1. **Re-review finding 1, linear time.** Bound the nested re-scan so that no shape is quadratic:
+   - cap the number of labels scanned per value, or the length re-read, or both;
+   - the weak-name full re-read must not escape the cap;
+   - past the cap, fall back to main's behaviour for the rest of the value. Main's behaviour scrubs
+     at least what main scrubbed, so nothing below main is kept.
+
+   Add to the Linear test, at 50, 100 and 200 KB:
+   - the reviewer's chains: `pin:in:`, `seed:at:`, `signature:on:`, `passcode:in:`, `db_pin:in:`,
+     `PIN:in:` and a quoted `"pin:in:`;
+   - one weak-name chain and one strong-name chain of your own.
+
+   Each must stay within the existing gate. Watch each new case fail on the second-round code
+   first.
+2. **Re-review finding 2, entropy.** After the nested pass, run main's whole-run entropy pass on the
+   original text and apply its spans as well, as a second net. Every character main's entropy pass
+   replaced must be replaced on the branch too.
+   - Add the reviewer's case: `env: DB_PASSWORD=seed:'mz81&kq'` must give no more of `mz81&kq`
+     than main does.
+   - Add a fuzz-style test, seeded and deterministic, over at least 5,000 generated strings in
+     default mode. No character main replaced may be kept.
+3. **Re-review finding 3.** Add a test of a nested secret longer than 256 characters (about 360)
+   that must be scrubbed to its end. Show it failing with the long re-read branch turned off.
+4. **Re-review finding 5.** Narrow the property test's exemption to the critique's rule: a
+   secret-named key that sits directly in front of `[secret]`. Compare against real main's output
+   (`git show origin/main:solution/lib/say_once/secrets.py` loaded as a module) rather than only
+   the patched baseline.
+5. **Finding 4** (a long `$` value) stays as it is, because it is not below main. Record it in the
+   audit.
+
+**Mutation:**
+- Predict first, in writing, which tests must fail. Then remove the entropy second net, run, compare
+  the result with the prediction, and revert.
+- Do the same for the cap.
+
+**Gates:**
+- On the merge with `origin/main`: the suite, `SAY_ONCE_TEST_NO_GIT=1`, `tests/run-py39`,
+  `claude plugin validate solution` and `./check`.
+- `git diff` against the first-round base shows no weakened test.
+
+Append "## Second fix round" to the audit and commit. Never use git stash. This is the last round:
+if the re-review still finds a value kept that main removed, or a quadratic shape, the lane is cut.
