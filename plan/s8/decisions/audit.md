@@ -286,3 +286,35 @@ Model: Sonnet (claude-sonnet-5-5). Revision 4 item 1, the only change.
   skipped); `claude plugin validate solution` passed with warnings; `./check` all PASS. A stray
   `__pycache__` under `solution/lib/say_once` made `test_no_bytecode_written` fail once; I removed
   it and the suites passed (none left).
+
+## Re-review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same context as the landing review, on 33023c7.
+
+- Finding 1 is closed. The fix round changed only `secrets.py` (the partial-clone check is now
+  `config --get-regexp` over `extensions.partialclone` and `remote.*.promisor`), the spy and one
+  new test in `tests/test_s8_decisions.py`, and this audit. No other file changed, and the commit
+  carries no attribution.
+- My own probe, in throwaway repos under /tmp (removed), with `GIT_NO_LAZY_FETCH` taken out of the
+  confined environment: a real `--filter=blob:none` clone with an `ext::` remote and
+  `protocol.ext.allow=always`, and a plain repo with only a `remote.<name>.promisor` key and an
+  `ext::` url. In both, a made-up 40-hex was redacted, the only git call was `config
+  --get-regexp`, no `cat-file` ran and no program ran. Sanity: plain git on the same clone with
+  the guard removed did run the planted program, so the probe was live.
+- Fast suite: 792 tests OK, 33.2 s. On the tree merged with current main (b39cfba, merges
+  cleanly), in a throwaway detached worktree removed afterwards: 851 tests OK. `./check`: all
+  PASS. E2E on sonnet (resolved claude-sonnet-5-5): both scenarios pass, hash in the SessionStart
+  output and the reply, the recommended lint command ran undenied. No `claude -p` and no e2e
+  sample left.
+- The stray `__pycache__`: not from this lane. The lane's tests, the e2e harness and test file
+  set `sys.dont_write_bytecode`, the hooks run through `bin/say-once`, which exports
+  `PYTHONDONTWRITEBYTECODE=1`, and a git call writes no bytecode. After the fast suite, `./check`
+  and the e2e, no `__pycache__` exists under `solution/` or `tests/`. The source was my own
+  review probes: they imported `say_once` from `solution/lib` with `python3 -I`, which ignores
+  `PYTHONDONTWRITEBYTECODE` and does not imply `-B`. I reproduced it (the folder appeared, holding
+  only `__init__`, `gitrun` and `secrets`, the modules my probe imported) and removed it.
+  Not a finding against the lane.
+
+No findings.
+
+Verdict: land
