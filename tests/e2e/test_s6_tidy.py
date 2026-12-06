@@ -43,7 +43,7 @@ def stream_events(stream):
 
 
 def hook_hints(stream):
-    """The say-once text of every tool hook that answered, from --include-hook-events."""
+    """The say-once text of every hook answer of any event (session start, prompt, tool, Stop), from --include-hook-events."""
     return [e["stdout"].strip() for e in stream_events(stream)
             if e.get("subtype") == "hook_response" and "say-once" in (e.get("stdout") or "")]
 
@@ -132,7 +132,7 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
             sys.stderr.write("s6 e2e: proof by hook hint: %s; proof by tidy after: %s; hand line "
                              "still in CLAUDE.md: %s\n" % (bool(proof_hook), proof_tidy,
                                                            HAND_LINE in md))
-            sys.stderr.write("s6 e2e: PostToolUse hints (all): %r\n" % hook_hints(two.stdout))
+            sys.stderr.write("s6 e2e: say-once hook answers, all events: %r\n" % hook_hints(two.stdout))
             sys.stderr.write("s6 e2e: say-once tidy (full): %r\n" % tidy_out)
             self.assertTrue(proof_hook or proof_tidy,
                             "the plugin never pointed at %r for rule %s (text %r, scope %r); "

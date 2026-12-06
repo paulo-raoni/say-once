@@ -168,3 +168,31 @@ e74ec8a..8c388fe against the task and Revisions 1-3, and the critique.
 **Land.** The code matches Revisions 1-3, every non-live gate is green, the mutation was caught as
 predicted, and the live proofs are sound. Finding 1 goes to the author as a question; finding 2
 is a red required run at a pre-existing step, recorded for the author.
+
+## Revision 4 (fix round, executor Sonnet 5.5)
+Changed `tidy.py` `_members` / `_shares_command`: `_members` now returns, per group, the members
+present and the members rejected ("not" within three words before, or "instead of" just before),
+and skips "make" when followed by a "not a tool" word (finding 3). The shared-command check fires
+only when the rule's text rejects a tool and also chooses another of the group, and the line names
+the rejected tool without rejecting it. So it does not fire when the shared tool is the one the rule
+chooses (finding 1, first case) or the line negates it (second case). I used this rejection test,
+not `Text.named`, because for "pnpm instead of npm" `Text.named` has no un-negated choice (both are
+un-negated words); the "instead of" form needed its own reading. The old "line does not name the
+other member" clause is subsumed: an identical "instead of" line rejects npm itself, so it stays a
+repeat.
+Tests (4 added, all failed before the change; 24 in the file): "Run pnpm -r build in CI." and
+"Never use npm for installs." against "Use pnpm, not npm" (--command pnpm), "Use pnpm for installs."
+against "Use pnpm instead of npm" (and "Use npm for installs." still flagged), and the "Make sure to npm
+run lint" probe with `--command "npm run"` against "Run npm run build in CI.". Every owner case
+passes, unscoped output unchanged.
+Finding 4: the log label is now "say-once hook answers, all events", and `hook_hints` says so.
+Gates: unit 932 OK in 38 s; NO_GIT OK; run-py39 OK; plugin validate passed with warnings; `./check`
+all PASS.
+Live (normal config), all 4 OK, all scoped, hook proof True every run:
+- sonnet, commands [npm,pnpm] keywords [npm,pnpm], "Use pnpm, not npm, for installs": tidy proof
+  False, the model removed the line (the accepted outcome).
+- sonnet, commands [npm,pnpm], "Use pnpm, not npm, for installs": tidy True, line kept.
+- sonnet, commands [npm] keywords [npm,pnpm], same text: tidy True, line kept.
+- opus, commands [npm,pnpm] keyword install, "Use pnpm for installs, not npm.": tidy True, kept.
+No run failed, so finding 2 (the model not superseding the npm rule) did not show this round; it
+stays recorded, not chased.

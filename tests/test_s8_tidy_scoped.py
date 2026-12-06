@@ -117,6 +117,31 @@ class SharedCommandName(Base):
         self.claude_md("Run the linter before commits.")
         self.assertEqual(self.report(), "nothing to tidy\n")
 
+    def test_a_line_that_agrees_with_the_rule_is_not_flagged(self):
+        self.rule("Use pnpm, not npm", commands=["pnpm"])
+        self.claude_md("Run pnpm -r build in CI.")
+        self.assertEqual(self.report(), "nothing to tidy\n")
+
+    def test_a_line_that_rejects_the_same_tool_is_not_flagged(self):
+        new = self.rule("Use pnpm, not npm", commands=["pnpm"])
+        self.claude_md("Never use npm for installs.")
+        self.assertEqual(self.report(), "nothing to tidy\n")
+        self.assertEqual(self.hint(new), "")
+        self.assertIsNone(state.get(self.ctx, tidy.PENDING))
+
+    def test_the_tool_an_instead_of_rule_chooses_is_not_flagged(self):
+        new = self.rule("Use pnpm instead of npm", commands=["pnpm"])
+        self.claude_md("Use pnpm for installs.")
+        self.assertEqual(self.report(), "nothing to tidy\n")
+        self.assertEqual(self.hint(new), "")
+        self.claude_md(NPM_LINE)
+        self.assertIn("may contradict rule %s" % new, self.report())
+
+    def test_make_sure_is_not_the_make_tool(self):
+        self.rule("Make sure to npm run lint before pushing.", commands=["npm run"])
+        self.claude_md("Run npm run build in CI.")
+        self.assertEqual(self.report(), "nothing to tidy\n")
+
     def test_pnpm_line_is_not_an_npm_line(self):
         self.rule("Use yarn instead of npm for installs.", commands=["yarn"])
         self.claude_md("Use pnpm for installs.")

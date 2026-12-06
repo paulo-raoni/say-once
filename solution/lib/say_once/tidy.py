@@ -206,25 +206,34 @@ def _scoped_by_name(rule):
 
 
 def _members(toks):
-    """{group index: the members of ALTERNATIVES[group] present in toks as whole words}."""
+    """{group index: (members present, members rejected)} for the ALTERNATIVES members present in
+    toks as whole words. A member is rejected when "not" or "instead of" comes just before it."""
     found = {}
     for g, group in enumerate(ALTERNATIVES):
         for member in group:
             parts = member.split()
             n = len(parts)
-            if any(toks[i:i + n] == parts for i in range(len(toks) - n + 1)):
-                found.setdefault(g, set()).add(member)
+            for i in range(len(toks) - n + 1):
+                if toks[i:i + n] != parts:
+                    continue
+                if member == "make" and toks[i + 1:i + 2] and toks[i + 1] in _NOT_A_TOOL_AFTER_MAKE:
+                    continue
+                present, rejected = found.setdefault(g, (set(), set()))
+                present.add(member)
+                if "not" in toks[max(0, i - 3):i] or toks[max(0, i - 2):i] == ["instead", "of"]:
+                    rejected.add(member)
     return found
 
 
 def _shares_command(rule, text):
-    """True when the line names a tool the rule's text also names, whole word, while the rule's
-    text names another tool of that group and the line does not: "pnpm instead of npm" against
-    "Use npm for installs." """
+    """True when the rule's text rejects a tool ("use pnpm, not npm", "pnpm instead of npm") and
+    the line names that tool without rejecting it, while the rule's text chooses another tool of
+    the group: "Use npm for installs." against either. A line that agrees with the rule, or that
+    rejects the same tool, is not flagged."""
     mine, theirs = _members(tokens(rule["text"])), _members(tokens(text))
-    for g, members in mine.items():
-        line = theirs.get(g, set())
-        if line & members and members - line:
+    for g, (present, rejected) in mine.items():
+        line_present, line_rejected = theirs.get(g, (set(), set()))
+        if present - rejected and (rejected & line_present) - line_rejected:
             return True
     return False
 
