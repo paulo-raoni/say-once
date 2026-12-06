@@ -39,6 +39,7 @@ saw.
 - **S8 wording not yet changed:** `remember.py` still says "This rule is global, so it belongs in
   CLAUDE.md", where "global" means "no scope" but can read as the person's global file. The S8
   `job6` lane fixes it; planned, not landed.
+- **Update (2026-12-06):** the wording was fixed (PR #36): `say-once add` now says the rule belongs in the project's own CLAUDE.md, never in `~/.claude/CLAUDE.md`.
 
 ## Decided in
 

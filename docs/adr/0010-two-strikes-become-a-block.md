@@ -37,6 +37,7 @@ first reminder, so counting it as a strike would block rules Claude never ignore
   rules get no check at `add`, so they are struck only when Claude runs `say-once strike` (blind
   grading, job 6). The S8 `job6` lane builds this; planned, not landed.
 - Disguised lifts that no text check can catch are listed in `plan/hardening.md`.
+- **Update (2026-12-06):** the `job6` lane landed (PR #36): a break is counted without a complaint, and a command rule gets its check when the break is first counted. Written rules (PR #40, #55) strike and block the same way.
 
 ## Decided in
 

@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 06:00 UTC (07:00 CET)
+# Status: Sunday 6 December, about 13:30 UTC (14:30 CET)
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -14,6 +14,13 @@ The feature freeze is Sunday 22:00 UTC (23:00 CET).
 | #42 | The three 2/3 jobs: "PR #42 was merged" ends its rule; a rule without a reason is saved with "not given" and Claude asks; a piped failing test is noticed. |
 | #43 | Permissions: the skill pre-approves only add, list, why, strike, check, tidy and block. forget, unblock and rules grant only their own say-once subcommand. forget and unblock are person-only. Verified live on Sonnet and Opus (`plan/s8/permission-check.md`). |
 | #44 | Hook speed (S8 4a): no `.env` walk without a rule to show; one skip set and one cap; no project walk after read-only shell commands. On microsoft/TypeScript most hooks fell from about 175-260 ms to about 105-190 ms. SessionStart stays about 270 ms. Numbers are in `plan/s8/perf/audit.md`. |
+| #45-#48 | Read-only list hardening, live-test triage, a skill-supersede fix and a tidy e2e fix. |
+| #49 | Tidy flags a CLAUDE.md line that contradicts a scoped rule. |
+| #50-#52 | Refactors 4b, 4c and 4e: shared helpers in `common.py`, the parser in `cli.py`, no silent missing module. No behaviour change. |
+| #53 | Refuse-once ignores `/dev/null`; clearer refusal wording. |
+| #54, #57 | Secret scrubbing: `$NAME` references kept, short Bearer tokens scrubbed, glued separator tails scrubbed. |
+| #55 | Written rules with a banned flag after a git verb (`git push --force`). |
+| #59, #60 | The hand-in README, the MIT license and the dated ADR update notes. Every sentence checked against the code by a fresh reviewer. |
 
 Plan PRs #31-34, #37 and #39 carry the plan records.
 
@@ -32,17 +39,12 @@ is public.
 
 ## Next, in order
 
-1. The refactors S8 4b-4e, one PR each. They start with the shared helper module.
-2. The status command (`say-once status`, `/say-once:status`). It starts only after 4b-4e have
-   landed.
-3. Investigate two end-to-end tests that fail on main itself: tidy's npm-to-pnpm switch fails on
-   both models, and the merged-PR job fails on Sonnet (`plan/hardening.md`, "S8 perf review").
-4. The second blind grading, on both models.
-5. The README lane, which starts no later than 17:00 CET (16:00 UTC) today, in its own worktree,
-   whatever is in flight: the pitch, badges, LICENSE, Mermaid diagram, before/after, the GIF spot, "Why
-   Python", the jobs table, verified on / not verified, the ADR link, the install line, the
-   first-use approval note, a readable top with a Troubleshooting section, the hook timings and
-   the known limits. A fresh agent checks it against the code.
+1. The owner's answers (`plan/waiting-for-paulo.md`): a second fix round for the nested-secret lane
+   (`fix/s8-secret-nested`, unmerged; the leak is a README known limit meanwhile), 8b, the
+   grading-2 features, and dropping 4d so the status command can start.
+2. The status command (`say-once status`, `/say-once:status`), after the 4d answer.
+3. Owed: a look at GitHub's render of the README's Mermaid diagram and badges. A README nit for the
+   next README change: the data-folder sentence reads as if session state held `storewatch.json`.
 
 ## Waiting for you (`plan/waiting-for-paulo.md`)
 

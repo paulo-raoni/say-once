@@ -33,6 +33,7 @@ files.
   to read rules a person already wrote there as remind-only rules (S8 item 2b), without writing
   any.
 - Matches the code: no module writes under `.claude/rules`.
+- **Update (2026-12-06):** the plugin now reads rules a person wrote in CLAUDE.md, CLAUDE.local.md and `.claude/rules/*.md` (PR #40, `written.py`). They are struck and blocked like saved rules, not remind-only, and are never written back.
 
 ## Decided in
 

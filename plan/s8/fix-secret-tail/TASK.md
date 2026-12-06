@@ -87,3 +87,33 @@ Read the critique in full at `/home/raoni/projects/say-once/plan/s8/fix-secret-t
 - **Out of scope (finding 8).** A secret glued after another name, as in
   `config: DB_PASSWORD=...`, is NOT this lane. Do not fix it here, and leave it out of the
   comparison. It is the author's next lane.
+
+---
+
+## Revision 2: the fix round (author, after the landing review in the audit; this section wins)
+
+Read the landing review appended to your audit.
+
+1. **Finding 1 (blocker, a regression).** The tail must never hide a secret from a later pass. In
+   `DB_PASSWORD=Zk81mq7T;mysql -u root -phunter42 app`, `--token X;mysql ... -phunter42` and
+   `DB_PASSWORD=X;password is hunter42`, the second secret must stay scrubbed, as on main.
+   - **The recommended shape:** every other pass runs first, on the text as main sees it. Eating
+     the glued tail is the last step, on the already-scrubbed text, and it eats only characters
+     that are not themselves part of a later `[secret]`.
+   - **Another shape is acceptable** if it meets this rule: a secret that main finds anywhere in the
+     text is still found.
+   - **Tests:** every reviewer case, with each separator (`;`, `&&`, `|`, `||`, `&`, `,`, backquote)
+     and with `mysqldump` and `mariadb`. Each test must fail first.
+2. **Finding 2, the head deviation (author decision).** Narrow it. A head takes no tail only when it
+   is made entirely of the structural characters `$ [ ] ( ) { }`. Any other head, such as `#` or
+   `%`, takes the tail, so `DB_PASSWORD=#&kd93JslQ` and `SECRET_KEY=%;Zx81kQpw` are scrubbed whole.
+   Pin both, plus the `"sessions":[[` and `DB_PASSWORD=$<x>` shapes that motivated the deviation.
+   Re-run your 33,375-string comparison: any new difference must again be more scrubbing.
+3. **Findings 3 and 4:**
+   - record the quoted-head tail as a known limit;
+   - add the three extra over-scrubbing shapes to the audit;
+   - finding 5 stays as recorded.
+4. **Mutation:** write a prediction first, then mutate the new ordering and revert it. Run the gates
+   again, and commit.
+
+This is the one fix round.

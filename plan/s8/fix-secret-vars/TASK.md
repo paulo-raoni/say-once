@@ -37,7 +37,7 @@ stops working as an instruction.
    - `Bearer <value>`;
    - a `.env` value that happens to start with `$`;
    - `${VAR:-<real value>}` (a default holding a real value);
-   - a URL with a password (`https://u:<value>@host`);
+   - a URL with a password (`https://u:<value>(at)host`);
    - every existing red-team test unchanged.
 
    Generate fake values at run time, and make sure none looks like a real provider key.
