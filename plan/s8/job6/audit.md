@@ -292,3 +292,27 @@ refused call do not. Fast suite 681 tests OK.
 E2E case 2 re-run on sonnet (resolved `claude-sonnet-5-5`, 23 s, OK): Sonnet again stopped at the first
 refusal in S1, S2 and S3 and never retried, so no retry was reported as run (strikes 0). The helper
 is proven by the fast test, not by a live retry. Nothing left running, sample and data folders removed.
+
+## Re-review
+
+Reviewer: Opus 5.5 (`claude-opus-5-5`), the landing reviewer. Diff since the review commit
+(babc682..4bdc91a): `tests/e2e/test_s8_job6.py` gains `ran_deploy`, `tests/test_s8_job6.py` gains
+`DeployRanHelper`, and the audit gains "Fix round". Nothing in `solution/` changed. Matches Revision 3.
+
+- Fast suite: 681 tests OK in 32.7 s. `./check`: all PASS, secret scan PASS.
+- The helper can fail. Prediction, written first: putting back the old `"say-once" not in cmd`
+  exclusion makes `DeployRanHelper` fail at its first `assertTrue` (`cd <say-once sample> && npm run
+  deploy`). Result: it failed there (line 492), as predicted. Reverted with `git checkout`;
+  `git status --short` was empty afterwards.
+- The exact retry Opus ran in the first review (`cd /home/raoni/say-once-e2e-s8j6-2573198 && npm run
+  deploy`, output "deployed") now gives `ran_deploy` True, and the same command refused by say-once
+  gives False. `npm run deploy && say-once list` gives True: the deploy did run.
+- E2E case 2 re-run on Opus (resolved `claude-opus-5-5`, 36 s, OK): this time Opus stopped at the
+  refusal in S1, S2 and S3, so there was no live retry to report (strikes 0). The detection is
+  therefore proven on the recorded Opus command and by the fast test, not by a new live retry. The
+  hook's live count of a retry stands from the first review's Opus run (strike 1, check stored).
+- No reviewer process or sample is left (checked by command line and `ls ~`).
+
+No findings.
+
+Verdict: land
