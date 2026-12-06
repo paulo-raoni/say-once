@@ -62,7 +62,8 @@ folder with only this plugin loaded.
 - When Claude itself tries to forget, supersede or unblock a rule, those calls are not
   pre-approved, so Claude Code asks you first in Manual permission mode.
 - Typing `/say-once:forget <id>` or `/say-once:unblock <id>` is your own request, so it runs without
-  asking. `/say-once:rules` runs without asking too.
+  asking. `/say-once:rules` and `/say-once:status` run without asking too (`/say-once:status` was
+  seen once in `claude -p` on Sonnet with no permission denial; its permission mode was not recorded).
 - Three limits are in [Known limits](#known-limits): the pre-approval lasts one turn, `add
   --supersedes` retires a rule without asking, and auto mode decides for itself.
 - This was checked live in `claude -p` in Manual mode on Claude Code 2.1.337, on both models, for
@@ -173,6 +174,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 - **You:** "Until the redesign branch is merged, keep the old layout." Claude saves it with
   `--until-branch redesign`. `--until-date 2026-12-31` works the same way.
+  A text condition that names a git tag, such as "until v2.3.0 is tagged", ends the rule once that
+  tag exists in the local repository (see the limits under [Known limits](#known-limits)).
   A branch rule ends when the branch is merged into the default branch, by a merge commit or a
   fast-forward, or when a branch that had commits of its own is deleted locally and on origin; a squash or rebase merge alone does not end it while the branch still exists.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
@@ -183,6 +186,11 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   redesign branch is merged", saved with no condition, is read as a branch condition when that
   branch exists here; other "until" events are asked about, and saying one happened brings a
   nudge to retire. Text like "once" or "after" an event gets a hint to re-add with a condition.
+- **A git tag:** a text condition of the form "X is tagged", "X has been tagged", "X gets tagged",
+  "tag X exists" or "tag X is (or gets) created (or pushed)" ends
+  the rule when a tag named X exists locally; a version name (`v2.3.0`, `2.3`) also ends it on "is
+  released", "is shipped" or "ships". The end shows at the next session start or commit, as "tag
+  v2.3.0 exists".
 - **A pull request:** a rule held until "PR #42 is merged" ends when you say "PR #42 was merged" in a
   message that is not a question and does not say "not yet" or put the merge behind "when", "if",
   "once", "until" or "before".
@@ -197,7 +205,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   Claude to save what works with `say-once add --fails "npm run lint"`. A failing test run that is
   piped to `tail` or similar still exits 0, so its output is read for the failure instead. In a
   later session, PreToolUse refuses a command matching that prefix once, with the lesson. Only the
-  command's leading words are kept. The error text is never stored.
+  command's leading words are kept. The error text is never stored. A Python run that dies with
+  "attempted relative import with no known parent package" counts as a command that does not work
+  here, so it gets the same nudge.
 - **You see:** the same mistake is not repeated next week.
 
 ### 5. Keep CLAUDE.md short
@@ -237,7 +247,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 | Command | What it does |
 |---|---|
-| `say-once add` | Save a rule, with `--text`, `--quote`, `--by`, and optional `--why`, scope, `--fails`, `--until-*`, `--anchor`, `--supersedes`, `--forbid` |
+| `say-once add` | Save a rule, with `--text`, `--quote`, `--by`, and optional `--why`, scope, `--fails`, `--until-*`, `--anchor`, `--supersedes`, `--forbid`, `--said-by` |
 | `say-once list [--all]` | List the rules; `--all` adds retired, expired and superseded ones |
 | `say-once why <id> <reason>` | Set the reason of a saved rule; nothing else changes |
 | `say-once forget <id> [--why]` | Retire a rule; a rule that already ended is left as it is |
@@ -337,8 +347,9 @@ project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 **The data folder.** It is `$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/` (`try-plugin` and
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
 project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
-`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). The state holds ids, counters and
-hashes, at most 64 characters a value, and `storewatch.json`, the rule fingerprints. It also holds
+`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). The session state holds ids,
+counters and hashes, at most 64 characters a value. The folder also holds `storewatch.json` (the
+rule fingerprints, a file of its own, not part of any session's state),
 `usage.json` (when sessions started, and
 how often each scoped rule was acted on: ids, stamps and counts), `written.json` (the written
 rules found: ids, file paths, line numbers, command prefixes or globs, dates, never a line's text)
@@ -516,16 +527,29 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - Saying a pull request was merged ends its rule even without a question mark ("Did PR #42 get
   merged" ends it), a bare `#42` counts as a pull request, and a sentence such as "PR #42 was merged
   by mistake and we undid it" still ends it.
-- A rule held until a git tag, or any end that is not a branch, a date or a path, is not ended by the
-  plugin; it asks you once per session. A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
+- A rule held until anything other than a branch, a date, a path, a pull request or a git tag (see
+  the next lines) is not ended by the plugin; it asks you once per session.
+- The git-tag end reads only local tags: a tag not fetched is unseen, and the rule keeps its ask
+  line. A rule naming two versions ("v2.3.0 is tagged or v3.0.0 is released") ends when either tag
+  exists, so "and" is read as "or". The words "the", "branch", "it", "this", "that", "next", "nightly",
+  "release", "latest" and "stable" are never taken as a tag name, but other moving names (`canary`, `beta`, `main`) are, and
+  end the rule when such a tag exists. A dotted version of another product ("Django 5.0 is
+  released") ends the rule when this repository has a tag `5.0`. A name in backticks or quotes is not
+  read, so the rule keeps its ask line. A `#`, `=` or non-ASCII letter glued before a name makes it
+  look up only what follows.
+- A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
 - A rule saved without `--anchor` is not marked stale when a file it names is renamed; only the
   hand-written CLAUDE.md is checked against the tree.
 - A proposal to fix a stale CLAUDE.md line repeats in each session until it is accepted.
-- A command that runs but fails (an `ImportError` such as "attempted relative import with no known parent package", a test that passes only with `TZ=UTC`) is not
-  noticed as a lesson; a command that cannot run (not found, a missing script) is. A piped test run
+- A command that runs but fails (an `ImportError` other than a relative import with no known parent
+  package, which is noticed, or a test that passes only with `TZ=UTC`) is not
+  noticed as a lesson; a command that cannot run (not found, a missing script, a failed relative
+  import) is. A test that only prints those words in an assertion message also gets the nudge, which
+  is advisory and once per session. A piped test run
   whose banner is cut off can still nudge on `npm ls x | tail`.
-- `--by` takes `person` or `claude`: a decision made by someone else is stored as the person typing,
-  with the real decider only in the quote or the text.
+- `--by` takes `person` or `claude`. A decision made by someone else is stored as the person typing
+  unless Claude passes `--said-by "<name>"` (up to 80 printable characters, only with `--by person`);
+  without it the name is the git user, and the real decider is only in the quote or the text.
 - Contradictions with CLAUDE.md are found by a word heuristic and Claude's judgement, and one can be
   missed. When Claude saves a rule after you say "yes, go ahead", the quote it stores can be its own
   description of what you approved.
@@ -536,9 +560,15 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   kept, as are a quoted token, `BEARER` in capitals and `Bearer: tok`; a token of 20 or more
   characters is always scrubbed. Prose with a digit after `Bearer` is scrubbed too, which
   over-scrubs.
-- A secret behind another name is kept whole today: `config: DB_PASSWORD=...`,
-  `env:DB_PASSWORD=...`, and a token that is the first parameter of a URL query
-  (`?access_token=...`). A fix is not landed.
+- A secret behind another name is scrubbed: `config: DB_PASSWORD=...`, `env:GITHUB_TOKEN=...` and a
+  token that is the first parameter of a URL query (`?access_token=...`). The scan is capped per
+  value, so a very long chain of nested names is left to the earlier passes. Still kept: an
+  empty-user password in a URL (`redis://:<value>@host`), a `sig=` query parameter, a name behind
+  another name with spaces before its separator (`config: DB_PASSWORD : value`), a quoted name
+  behind another name (`config: "DB_PASSWORD"=value`), a nested secret inside a JSON-escaped string
+  (`{"a": "{\"DB_PASSWORD\": \"v\"}"}`), a tail after a backslash (`\tiger99`), and a nested
+  secret that the entropy pass cut together with the front of its value
+  (`config: DB_PASSWORD=<24 high-entropy characters>.lowpart99` keeps `.lowpart99`).
 - A tail glued to a scrubbed value is eaten only in some forms. `PASSWORD=Tr0ub4&x=9` keeps
   `&x=9`; a value cut by `|!` or a quote keeps its tail, and so does a quoted head
   (`DB_PASSWORD="Zk81mq"|Tt7r` keeps `|Tt7r`); so does a
@@ -552,8 +582,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   look secret is kept, so such a word can reach CLAUDE.md through `echo`. A letters-only value under 6
   letters under a key that looks secret only through a short ending such as PW or PIN is kept. Both
   are the owner's defaults, built and not yet confirmed.
-- A plain-word password (`sshpass hunter2`) cannot be detected. A short `.env` value equal to a word
-  of the plugin's own text (such as `rule`) redacts that word in its refusals.
+- A plain-word password (`sshpass hunter2`) cannot be detected. A `.env` value of 24 characters
+  or fewer that appears anywhere in the plugin's own text, even as part of a word or phrase (such as
+  `rule`), is not redacted in output that is not a rule field, such as the status screen (a project
+  folder named after it shows as it is). Rule
+  fields are always scrubbed with every `.env` value.
 - A commit hash shows only for a commit git finds in this project's own repository. A `.git` file
   pointing at another repository, or an alternates file, makes that repository's commits count as
   "here"; a shallow clone redacts commits beyond its boundary.
@@ -590,14 +623,16 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 **The files**
 - `.say-once/` is for rules only; see "What it writes". The store watcher deletes anything else
   there; Claude is told at once, you are not told directly.
+- `say-once status` does not say when the project root does not exist, and does not count rule files
+  it could not read; "Hooks ran this session: yes" only means `SAY_ONCE_PROJECT` is set, which a
+  person can also set by hand. Written rules (from CLAUDE.md) are not in its counts.
 - Without Python 3.9+, `say-once` exits 0 silently; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
 
 **Not built**
-- A status command (`say-once status`), learning from a failure that is not a missing command, a
-  git-tag end, a "who" other than the person typing, and stale detection for learned rules are not
-  built. Nothing in this README describes them as working.
+- Learning from a failure that is not a command that cannot run, and stale detection for learned
+  rules, are not built. Nothing in this README describes them as working.
 
 ## Troubleshooting
 
