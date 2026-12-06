@@ -329,12 +329,26 @@ def _scrub_password_tokens(text):
     return _TOKEN.sub(tok, text), bool(found)
 
 
+_ENV_NAMED = {".env", ".envrc", ".flaskenv", ".dev.vars"}
+_ENV_STAGE = re.compile(r"^env\.(?:local|dev|development|test|testing|stage|staging|prod|production"
+                        r"|qa|uat|preview|ci)(?:\.local)?$")
+_ENV_CODE_EXT = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt",
+                 "php", "md"}
+
+
 def _is_env_file(name):
-    if name in _ENV_SKIP_FILES:
+    """True for .env, .envrc, .flaskenv and .dev.vars; a name that starts with .env and then
+    `.`, `-` or `_`; one that ends in .env; one that holds `.env.` (not when it ends in a code or
+    text extension); and env.<stage> or env.<stage>.local. Not the example, sample and template
+    files."""
+    low = name.lower()
+    if name in _ENV_SKIP_FILES or re.split(r"[._-]", low)[-1] in ("example", "sample", "template"):
         return False
-    if name.endswith((".example", ".sample", ".template")):
-        return False
-    return name == ".envrc" or name == ".env" or name.startswith(".env.") or name.endswith(".env")
+    if low in _ENV_NAMED or low.endswith(".env") or _ENV_STAGE.match(low):
+        return True
+    if low.startswith(".env") and low[4:5] in (".", "-", "_"):
+        return True
+    return ".env." in low and low.rsplit(".", 1)[-1] not in _ENV_CODE_EXT
 
 
 def _parse_env_value(raw):
@@ -448,7 +462,8 @@ def _read_env_values(root):
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
     taken, at any length; under any other key only values that are not clearly harmless.
 
-    Reads .env, .env.*, *.env and .envrc at any depth, at most 200 files, skipping .git,
+    Reads the env-file family at any depth (see _is_env_file: .env, .env.*, .env-*, .env_*,
+    *.env, *.env.*, env.<stage>, .envrc, .flaskenv, .dev.vars), at most 200 files, skipping .git,
     node_modules, vendored folders and the example/sample/template files.
     """
     values = set()

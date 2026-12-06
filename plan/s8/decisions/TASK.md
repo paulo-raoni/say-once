@@ -394,3 +394,12 @@ finding's detail; this revision makes them part of the task.
    if B16 already passes there, record that and keep the test.
 10. E2E B also asserts that the SessionStart hook output holds the full hash. Both models.
 11. Stop calling git in a hook once its git calls have taken 1.5 s in total (redact the rest).
+
+## Revision 3 (author, at dispatch; the newest revision wins)
+
+redteam-fix landed (PR #38) and job6 landed (PR #36). Branch from current main. As revision 2 item
+9 says, re-check every Facts line against this main before building: `secrets.py` and `guard.py`
+changed in PR #38, `enforce.py` and `remember.py` in PR #36. Where a line moved, use the new one
+and say so in the audit; where a claim no longer holds, stop that item and report it as blocked.
+The lanes in flight now are jobs-2-3 (`expire.py`, `failures.py`) and written-rules (`enforce.py`,
+`remember.py`, `tidy.py`, `store.py` watch, `SKILL.md`, new `written.py`): touch none of those.
