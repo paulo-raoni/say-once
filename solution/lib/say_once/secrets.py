@@ -158,6 +158,46 @@ _ASSIGN = re.compile(
     r"(\"[^\"\n]*\"|'[^'\n]*'|\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|\"'<>`,\\]*|"
     r"[^\s;&|\"'<>`,}\\]+)")
 
+# The tail of a value that a shell separator cut: one or more of ; & | < > ` , } \\ glued to the
+# value with no space, then a letter or digit and the run up to the next space, quote or separator,
+# repeated. It is eaten only when the value itself is scrubbed. It stops before a separator that
+# opens a new NAME= or NAME: (a second assignment, a URL query), before a JSON escape (\\n, \\t,
+# \\r), and when the character after the separators is not a letter or digit.
+_SEPS = r";&|<>`,}\\"
+_TAIL_UNIT = re.compile(
+    r"(?![" + _SEPS + r"]+[A-Za-z_][A-Za-z0-9_.-]*[:=])(?![" + _SEPS + r"]*\\[ntr])"
+    r"[" + _SEPS + r"]+[A-Za-z0-9][^\s\"'" + _SEPS + r"]*")
+
+
+def _tail_end(text, pos):
+    """The end of the glued tail that starts at `pos`, or `pos` when there is none."""
+    while True:
+        m = _TAIL_UNIT.match(text, pos)
+        if not m:
+            return pos
+        pos = m.end()
+
+
+def _sub_tail(pattern, text, fn):
+    """Like pattern.sub(fn, text), but `fn(m)` returns None to keep the match or a pair
+    (replacement, end): the match is replaced and the text up to `end` is consumed with it, so a
+    glued tail is never kept and never left unscanned on the keep path."""
+    out, copied, pos = [], 0, 0
+    while True:
+        m = pattern.search(text, pos)
+        if not m:
+            break
+        res = fn(m)
+        if res is None:
+            pos = m.end()
+            continue
+        out.append(text[copied:m.start()])
+        out.append(res[0])
+        copied = pos = res[1]
+    out.append(text[copied:])
+    return "".join(out)
+
+
 # A reference to an environment variable, not a value: $NAME or ${NAME} (capitals, digits and
 # underscore; braces both or neither), with one closing mark of the sentence after it. Anything
 # else that starts with "$" is a value: "$Tr0ub4dor", "${X:-default}", "$(cat t)". Known limit: an
@@ -744,19 +784,22 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     def assign(m):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        if (not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET)
-                or _is_var_ref(value)):
-            return m.group(0)
-        if bare.lower() == "bearer" and _BEARER_TAIL.match(m.string, m.end()):
-            return m.group(0)  # "Authorization: Bearer <token>": the word stays, the token is judged
-        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
-            return m.group(0)
-        if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
-            return m.group(0)
-        hits.add("secret assignment")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(1) + quote + SECRET + quote
-    text = _ASSIGN.sub(assign, text)
+        end = m.end() if quote else _tail_end(m.string, m.end())
+        if len(bare) < 4 and not any(c.isalnum() for c in bare):
+            end = m.end()  # a head of punctuation ("[[", "$") is no value to take a tail
+        if (not is_secret_name(name) or len(bare) + end - m.end() < 4 or bare.startswith(SECRET)
+                or _is_var_ref(value)):
+            return None
+        if bare.lower() == "bearer" and _BEARER_TAIL.match(m.string, m.end()):
+            return None  # "Authorization: Bearer <token>": the word stays, the token is judged
+        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
+            return None
+        if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
+            return None
+        hits.add("secret assignment")
+        return m.group(1) + quote + SECRET + quote, end
+    text = _sub_tail(_ASSIGN, text, assign)
 
     def prose(m):
         value = m.group("value")
@@ -781,17 +824,18 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             value = m.group("value")
             bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
             if not bare or _FLAG_NOT_VALUE.match(bare):
-                return m.group(0)
+                return None
             # One closing mark of the sentence around a placeholder: "--token TOKEN." or
             # "(--token TOKEN)". Only an all-caps word or a short number is exempt that way, and
             # never "!" or "?": "--password Sunflower!" and "--pass 123!" are values.
             if bare[-1] in ".,;:)" and _FLAG_PLACEHOLDER.match(bare[:-1]):
-                return m.group(0)
+                return None
             hits.add("secret in a flag")
             quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
-        text = _FLAG_SECRET.sub(flag, text)
-        text = _MYSQL_P.sub(flag, text)
+            end = m.end() if quote else _tail_end(m.string, m.end())
+            return (m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote, end)
+        text = _sub_tail(_FLAG_SECRET, text, flag)
+        text = _sub_tail(_MYSQL_P, text, flag)
 
     if use_entropy:
         def ent(m):
