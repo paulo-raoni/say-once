@@ -343,3 +343,14 @@ revision makes them part of the task.
    before matching.
 9. The audit lists plainly which rule kinds still need a complaint (critique finding 9's list,
    minus what item 1 closes).
+
+## Revision 3 (author, fix round from the landing review; the newest revision wins)
+
+1. **The e2e's "ran" check can never fail** (landing review finding 1). In
+   `tests/e2e/test_s8_job6.py` `deploy_session`, a Bash call counts as "ran" only when
+   `"say-once" not in cmd`, and the sample folder's name holds "say-once", so every call is
+   excluded. Exclude only calls to the say-once program itself (a `say-once` word at a command
+   position, or a path ending in `/bin/say-once`), never a match inside a path. Add a fast test
+   for that helper with a `cd <sample with say-once in its name> && npm run deploy` command (counts
+   as ran) and a `say-once strike …` command (does not). Re-run e2e case 2 on one model and record
+   that a retry is reported as run. No other change.
