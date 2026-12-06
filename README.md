@@ -99,7 +99,10 @@ at SessionStart, never the current
 session's, and a session that comes back after that starts without its marks, so its rules show
 again. The `say-once` command line keeps no state there.
 
-**Reads.** `.env`, `.env.*`, `*.env` and `.envrc` files in the project (up to 200); values stay in
+**Reads.** The env files in the project (up to 200): `.env`, `.envrc`, `.flaskenv`, `.dev.vars`,
+names that start with `.env.`, `.env-` or `.env_`, names that end in `.env` or hold `.env.`
+(not when they end in a code or text extension such as `.ts` or `.md`), and `env.<stage>`
+(`env.production`, `env.local`). Example, sample and template files are skipped. Values stay in
 memory, to keep them out of what it stores or prints.
 
 ## The six jobs
