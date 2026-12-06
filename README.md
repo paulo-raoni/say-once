@@ -51,8 +51,8 @@ folder with only this plugin loaded.
 
 ## Try it in five minutes
 
-1. After installing, start a new session in a project. Run `/say-once:rules`. It answers "No active
-   rules." If it never runs, or Claude says say-once is off, see
+1. After installing, start a new session in a project. Run `/say-once:status`. It shows the Python it
+   uses, the project folder and the rule counts, with "Hooks ran this session: yes". If it never runs, or Claude says say-once is off, see
    [Troubleshooting](#troubleshooting).
 
 **About permission prompts, before you save the first rule.**
@@ -247,6 +247,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 | `say-once block` | Print the CLAUDE.md block as it should be now |
 | `say-once check` | List each file and line that breaks a rule saved with `--forbid`; exit 1 when any does |
 | `say-once tidy` | Report duplicates, contradictions and repeated CLAUDE.md lines |
+| `say-once status` | Show the Python, project root, rules folder and rule counts; read-only |
+| `/say-once:status` | Slash command: the same screen |
 | `/say-once:rules [--all]` | Slash command: list the rules, with who, when and why |
 | `/say-once:forget <id> [--why "..."]` | Slash command: retire a rule |
 | `/say-once:unblock <id> [reason]` | Slash command: lift a block |
@@ -603,7 +605,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
-- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
+- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0 (`say-once status` alone prints
+  one line saying so); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
   "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session.
 - **`/say-once:rules` never runs:** the plugin may not be enabled; run `claude plugin list`, then

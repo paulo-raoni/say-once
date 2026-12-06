@@ -1,6 +1,6 @@
 """Remember what was agreed, and why.
 
-CLI (from Claude's Bash): add, why, list, forget, block.
+CLI (from Claude's Bash): add, why, list, forget, block, status.
 Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
 PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
 """
@@ -8,6 +8,7 @@ PostToolUse (a save clears the pending cue), Stop (backstop when nothing was sav
 import datetime
 import hashlib
 import os
+import platform
 import re
 import shlex
 import sys
@@ -434,8 +435,49 @@ def cmd_block(argv, ctx):
     return 0
 
 
+def status_counts(rules):
+    """The counts `status` shows, from every rule the store holds. `list` shows `active`;
+    `list --all` shows `active` plus `ended`. `scoped` and `blocked` are parts of `active`."""
+    active = [r for r in rules if r["status"] == "active"]
+    ended = {}
+    for r in rules:
+        if r["status"] != "active":
+            ended[r["status"]] = ended.get(r["status"], 0) + 1
+    return {"active": len(active),
+            "scoped": sum(1 for r in active if not store_mod.is_global(r)),
+            "blocked": sum(1 for r in active if r["mode"] == "block"),
+            "ended": ended}
+
+
+def cmd_status(argv, ctx):
+    p = Parser(prog="say-once status", allow_abbrev=False,
+               description="Show whether say-once works here: read-only, writes nothing.")
+    p.parse_args(argv)
+    store = common.store(ctx)
+    counts = status_counts(store.list(None))
+    folder = os.path.join(ctx.root, ".say-once")
+    hooked = bool(os.environ.get("SAY_ONCE_PROJECT"))
+    say(ctx, "say-once status")
+    say(ctx, "Hooks ran this session: " + (
+        "yes (SAY_ONCE_PROJECT is set; a person can also set it by hand)" if hooked
+        else "not seen (SAY_ONCE_PROJECT is not set)"))
+    say(ctx, "Python: %s %s" % (sys.executable, platform.python_version()))
+    say(ctx, "Project root: " + ctx.root)
+    say(ctx, "Rules folder: " + folder + ("" if os.path.isdir(folder) else " (not created yet)"))
+    say(ctx, "Per-person data folder: known only to the hooks, not shown here")
+    ended = counts["ended"]
+    names = ("retired", "expired", "stale", "superseded")
+    say(ctx, "Active rules: %d (what `list` shows)" % counts["active"])
+    say(ctx, "  scoped: %d (active, limited to paths, commands or keywords)" % counts["scoped"])
+    say(ctx, "  blocked: %d (active, mode block; written rules are not counted)"
+        % counts["blocked"])
+    say(ctx, "Ended rules: %d (`list --all` adds them): %s" % (
+        sum(ended.values()), ", ".join("%s %d" % (n, ended.get(n, 0)) for n in names)))
+    return 0
+
+
 COMMANDS = {"add": cmd_add, "why": cmd_why, "list": cmd_list, "forget": cmd_forget,
-            "block": cmd_block}
+            "block": cmd_block, "status": cmd_status}
 
 
 # ---------------------------------------------------------------- hooks
