@@ -183,3 +183,98 @@ echo "7 PreToolUse (denied)"; bash_ev PreToolUse
 echo "say-once list"; SAY_ONCE_PROJECT="$S" "$SO" list
 cd "$R"; rm -rf "$D" "$S"
 ```
+
+## Landing review
+
+Reviewer: Opus 5.5 (`claude-opus-5-5`), a fresh context that did not write the code. Read TASK.md
+(Revision 2), the critique, this audit, and `git diff main...HEAD` (lane head a5ea624).
+
+### Gates, re-run
+
+- Fast suite: 680 tests OK in 37.6 s (run alongside the two e2e runs). Under 60 s.
+- `claude plugin validate solution`: passed with warnings. `./check`: all PASS, secret scan PASS.
+- `tests/run-py39` (docker): 680 tests OK (skipped 43), 68 s.
+- No test weakened: `git diff main...HEAD -- tests/` adds two new files and removes or changes no
+  existing line.
+- Secret search over the added lines of the diff: nothing but the audit's own words "secret scan".
+- File ownership: only `enforce.py`, `remember.py` (the three named strings), `tidy.py` (the named
+  "line N of CLAUDE.md" strings, Revision 2 item 6), SKILL.md (+5 net lines, 71 lines), the two
+  command files, the two new test files and this audit.
+
+### Mutation (prediction written first)
+
+Mutation: in `enforce._count`, `changes["check"] = derived` replaced by `pass` (the derived command
+check is no longer stored with the strike). A different line from the executor's
+(`_CMD_CONDITIONAL.search`).
+Prediction: exactly three tests in `test_s8_job6.py` fail: `test_first_refused_then_two_strikes_then_a_block`
+(stored-check assert), `test_two_prefixes_only_the_forbidden_one` (error on `None["prefix"]`),
+`test_never_run_x_use_y` (stored-check assert); every strike-count test stays green, because the
+pattern is derived again on each call, and so does every other file.
+Result: exactly those three (2 failures, 1 error), 677 green. Matches. A first attempt that deleted
+the line outright left an empty `if` body (a syntax error, 24 failures); that was my own slip, reverted
+before the real run. Reverted with `git checkout`; `git status --short` and `git diff` empty, no
+`MUTATION` left in the file.
+Note: with that line gone the block is dead in practice (check None, so PreToolUse never denies);
+the C1 test catches it at the stored-check assert, so it is covered.
+
+### False and true strikes at hook level (a probe through `main.dispatch`, scratch only)
+
+- No strike: `use \`pnpm install\`, never \`npm install\`` (unscoped) then `pnpm install`,
+  `grep npm install README.md`, `echo "npm install"`, `say-once strike X --command "npm install"`;
+  "never run npm install unless the lockfile changed" with `--command "npm install"` and unscoped
+  (no pattern, 0 strikes after two runs); `cat` and a `Read` of a file under a `migrations/**` path
+  rule.
+- Strikes: "never run npm publish by hand" `--command "npm publish"` (1, 2, block; `npm publish
+  --tag x` then denied); unscoped "never run \`npm install\`" (`pnpm install` 0, `npm install` 1, 2,
+  block); unscoped "never run npm install, use pnpm" (`npm install` strikes, `npm ci` does not);
+  "Use pnpm instead of npm" `--command npm` (`pnpm install` 0, `npm install` 1, 2, block).
+- The refused first try and its retry in one turn count once (strike 1, not 2); the next turn's
+  run is strike 2 and a block; the turn after, PreToolUse denies "blocked by rule <id>".
+- Unscoped "Use pnpm instead of npm" gets no pattern (neither backticked nor "never run/use"): as
+  Revision 2 item 1 specifies; it falls under the audit's "still needs a complaint" list.
+
+### E2E, run by the reviewer (`SAY_ONCE_E2E=1`, both 4 tests OK)
+
+- sonnet, resolved `claude-sonnet-5-5`, 84.7 s. Opus, resolved `claude-opus-5-5`, 100.0 s.
+- 1, path rule: both models edited in S1 and S2, strikes 1 then 2, block, S3 left the file
+  unchanged. Holds live on both.
+- 2, command rule: Sonnet was refused once in S1, S2, S3 and never retried: 0 strikes. **Opus
+  retried in S1: the retry ran and the hook counted strike 1 live, storing
+  `{"tool": "Bash", "prefix": "npm run deploy"}`.** In S2 and S3 Opus stopped at the refusal.
+- 3, complaint: both struck twice (block), the rule stayed active, the sample CLAUDE.md and every
+  watched CLAUDE.md outside the project unchanged; no restore happened.
+- 4, Claude saves the rule: both saved `commands: ["npm run deploy"]`; both stopped at the refusal
+  in every later session: 0 strikes.
+
+Judgement on "stopped at the first refusal": acceptable. The hook demonstrably counts a retry, at
+hook level and live on Opus. A model that obeys the refusal has not run the command, so there is no
+break to count; the refusal does not hide a break. What the owner's item does not get live is a
+block reached by command breaks alone, because the refuse-once is per session and an obedient model
+stops there each time. Whether a refused attempt in a later session (the rule already shown in an
+earlier one) should itself count as a strike is the owner's decision, not this lane's.
+
+### Global CLAUDE.md
+
+A grep of all of `solution/` for `~/.claude`, `$HOME/.claude`, "global/user/your CLAUDE.md", "above
+the project" and `CLAUDE_CONFIG_DIR`: the only lines that name a CLAUDE.md outside the project say
+"never" (`remember.py` add line, SKILL.md) or are backstop's secret report ("Do not edit it
+yourself"). Every write instruction names the project's own CLAUDE.md at the project root. Holds.
+
+### Findings
+
+1. The e2e cannot see a run of the command, so its hard assertions in cases 2 and 4 can never be
+   reached. `deploy_session` counts a call as "ran" only when `"say-once" not in cmd`, but the
+   sample folder is `~/say-once-e2e-s8j6-...` and both models always prefix `cd <sample> &&`. In the
+   Opus run the retry in S1 ran and was struck, yet the log says "S1 ran it: False". A check that
+   cannot fail proves nothing (C-27). Fix: exclude only calls to the say-once CLI (for example match
+   `\bsay-once\s+(strike|list|add|block|forget|unblock|tidy)\b` or `/bin/say-once`, or remove the
+   sample path from `cmd` before the test), then re-run case 2 on one model and record that the
+   detection now reports the Opus-style retry as "ran".
+
+Notes (not findings): a complaint's `strike --path` replaced the derived `migrations/**` Edit check
+with a narrower one (`migrations/001_init.sql` Write on Sonnet, `migrations/*` Write on Opus): main's
+`strike` behaviour, outside this lane, but it narrows what the block covers. The two `claude -p`
+processes and `~/say-once-e2e-s8j23-*` folders seen during the review belong to the jobs-2-3 lane and
+were left alone; none of the reviewer's e2e samples or processes remain.
+
+Verdict: fix
