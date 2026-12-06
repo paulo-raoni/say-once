@@ -749,6 +749,13 @@ def _in_default(ctx, path):
 
 # ---------------------------------------------------------------- stale anchors
 
+def _enforced(rule):
+    """True when the rule holds a stored check or is blocked: a rename must not lift a block or
+    switch a check off. A command check that is only derived from the text is not seen here,
+    because expire cannot import enforce (an import cycle the tests forbid)."""
+    return bool(rule.get("check")) or rule.get("mode") == "block"
+
+
 def _anchors(ctx, store, ended):
     lines = []
     for rule in store.list("stale"):
@@ -769,7 +776,8 @@ def _anchors(ctx, store, ended):
         if not _once(ctx, "asked", _salted(ctx, "anchor", rule["id"], path)):
             continue
         in_default = _in_default(ctx, path)
-        if in_default is False and path not in _ignored(ctx, [path]):
+        enforced = _enforced(rule)
+        if in_default is False and path not in _ignored(ctx, [path]) and not enforced:
             store.update(rule["id"], {"status": "stale",
                                       "status_reason": "%s no longer exists" % path})
         line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
@@ -778,6 +786,9 @@ def _anchors(ctx, store, ended):
         found = _likely_new_place(ctx, path)
         if found:
             line += " It may now be `%s`." % found
+        if enforced:
+            line += (" The rule is still enforced until the person updates or retires it: a "
+                     "rename does not lift a block or switch off a check.")
         lines.append(line)
     return lines
 
