@@ -134,3 +134,154 @@ Source codes: P = plan record or audit; T = test file; C = code. "carried" = unc
 ## Cleanup
 
 Scratch `/tmp/claude-1000/s/210135349012/scratchpad/readme-exec/` removed at the end; background test runs finished.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane or the task. Diff
+0b58d9c..b6e03b4. The claim table was not trusted: each claim below was re-derived from the code, and
+the risky ones were run.
+
+### What I ran
+
+- Gates: `./check` all PASS; `claude plugin validate solution` passed with one warning (files in
+  `bin/`, as on main). The fast suite: 1046 run in 40 s. My first run had 1 failure,
+  `test_packaging...test_no_bytecode_written`. It was caused by a `__pycache__` my own probes made.
+  I deleted it, and the test passes.
+- Every CLI command in Commands and in "Try it", in scratch git projects: add (global, scoped,
+  `--until-branch`, `--until-date`, `--fails`), list, list --all, why, strike x2, block, check, tidy
+  (contradiction found), unblock, supersede, forget, and forget on an ended rule. The output matches
+  the README.
+- Hook probes (`bin/say-once hook <Event>`, JSON on stdin, CLAUDE_PLUGIN_DATA in scratch):
+  - refuse-once for a scoped rule's first write, and the retry goes through;
+  - `2>/dev/null` reads are context only;
+  - a rule's exact own command is refused once, and the longer recommended form runs with context;
+  - auto-strike on PostToolUse, then a block in the next turn, then every Edit, Write and Bash write
+    refused;
+  - Claude's `say-once unblock` is refused, and allowed after a prompt that holds the id and "unblock";
+  - Claude's forget of a non-block rule is allowed;
+  - a branch rule ends when the branch is deleted;
+  - written rules: three `w-` rules found, "audit fix --force" gives none, strike 1, then strike 2
+    and a block;
+  - flag-rule escapes (`-C`, `-c`, `-n`) pass, and `commit -m --no-verify` is refused;
+  - line-guard let-throughs and the `ln -s` refusal;
+  - guard probes (rm, xargs, find -exec, `$(...)` in a message, timeout, `!`, `{ }`, glob, cd, chmod,
+    touch, python -c);
+  - failure nudges and the refusal of a lesson;
+  - tidy against hand lines;
+  - the store watcher.
+- About 30 `secrets.scrub` probes (Bearer, nested, tail, flag, prose, URL). Code reads for the
+  following:
+  - the permission paragraph (SKILL.md `allowed-tools`, `commands/*.md`, the live table in
+    `permission-check.md`);
+  - the read-only list (`backstop.py`);
+  - `usage.py` constants, the store and state limits, the git subcommands and imports (network);
+  - `main.MODULES`, `hooks.json` and `bin/say-once`.
+- Hook timings were checked against `plan/s8/perf/audit.md`, and fcc7719 and 78cda12 against `git log`.
+  Gradings and versions were checked against status.md, blind-grading.md and blind-grading-2.md.
+- Missing limits: I read the S8 rows of `plan/hardening.md` and the earlier rows that are still open.
+- Structure:
+  - all relative links and anchors resolve, and the ADR index lists 17 of 17;
+  - the badges are static shields.io with no query;
+  - LICENSE is the standard MIT text;
+  - all nine ADR update lines are under Consequences, and the diff removes no line.
+- Mermaid: `npx --offline @mermaid-js/mermaid-cli` is not cached, so the diagram was not rendered.
+  I read the syntax as valid flowchart, and each arrow exists in the code (one missing end, finding 1).
+- Secret search of the diff: only placeholder examples (`PASSWORD=x&y=9` and the like). No secret, no
+  personal path.
+
+### What holds
+
+- The permission paragraph matches the code, the commands and the live table. The skill pre-approves
+  exactly add, list, why, strike, check, tidy and block. forget and unblock are
+  `disable-model-invocation` and grant only their own subcommand. The paragraph says plainly what was
+  checked live, and that the interactive session was not.
+- Nothing pending is described as behaviour:
+  - the status command appears only under "Not built";
+  - a rule's exact own command is still refused once (lines 167-169 and 466-468);
+  - the nested-secret leak is a limit (531-533), and the probe confirms it with low-entropy values;
+  - the grading-2 gaps are limits (511-523);
+  - the splitter refactor is not mentioned.
+
+### Findings
+
+1. **Medium, lines 176-177, 512 and the diagram's line 112: the branch end leaves out deletion.**
+   - `expire._branch` also ends a branch rule when the branch is gone everywhere (`branch X no longer
+     exists`). I saw this in a probe: deleting the branch ended the rule at the next SessionStart.
+     `say-once add --help` says "merged or gone".
+   - Squash and rebase merges usually delete the branch, so "a squash or rebase merge does not end it"
+     overstates the limit.
+   - Truth: it ends on a merge commit or fast-forward into the default branch, or when the branch is
+     deleted locally and on origin. A squash or rebase merge alone does not end it while the branch
+     still exists. The diagram's "branch merged" should read "branch merged or deleted".
+2. **Medium, lines 505-507: the tidy false negatives are reversed.**
+   - The recorded misses (`tidy-scoped/audit.md`, re-review finding 6) are rules worded "Avoid npm,
+     use pnpm.", "Use pnpm rather than npm.", "Use pnpm in place of npm." or "No npm: use pnpm."
+     against the hand line "Use npm for installs.".
+   - The README calls them lines. As lines, they agree with the rule, and tidy flags them (probe:
+     rule "Use pnpm, not npm" with `--command pnpm --command npm` flagged all of them).
+   - Probe for the real miss: rule "Avoid npm, use pnpm." (`--command pnpm`) against "Use npm for
+     installs." gives "nothing to tidy".
+   - Truth: "it misses the contradiction between the line 'Use npm for installs.' and a rule worded
+     'Avoid npm, use pnpm.', ...".
+3. **Low, lines 534-535: the tail examples are false as printed.**
+   - `PASSWORD=x&y=9` gives `PASSWORD=[secret]`, so the whole value including `&y=9` is scrubbed.
+   - `DB_PASSWORD="x"|y` comes out unchanged.
+   - The recorded cases hold: `PASSWORD=Tr0ub4&x=9` gives `PASSWORD=[secret]&x=9`, and
+     `DB_PASSWORD="Zk81mq"|Tt7r` gives `DB_PASSWORD="[secret]"|Tt7r`.
+   - Use the recorded examples.
+4. **Low, line 480: the written-rule limit is garbled.**
+   - It reads as if the rule's source file were untracked. The source (`written-rules/audit.md:95`,
+     `enforce._in_glob` and `_untracked`) is about the edited file.
+   - Probe: with "Never edit `.env`" and "Never edit `notes/`" in a tracked CLAUDE.md, edits to the
+     untracked `.env` and `notes/x.md` gave no strike.
+   - Truth: "an edit to a file git does not track and does not ignore (such as a new `.env`) never
+     strikes a written rule".
+5. **Low, line 516: "an ImportError" is too wide.**
+   - "No module named x" is in `failures._UNUSABLE` and gets the lesson nudge (probe).
+   - The miss is an ImportError such as "attempted relative import with no known parent package"
+     (`grading-2-triage.md:47-50`).
+6. **Low, lines 574-575: "any redirect" is wrong, and it contradicts line 576.**
+   - `backstop.command_is_read_only` skips the scan with a redirect to `/dev/null` or to a descriptor
+     (`2>&1`), and with an input redirect. That is why `cat < /dev/tcp/...` passes (line 576).
+   - Truth: "any redirect that writes a file (other than /dev/null)".
+7. **Low, lines 134 and 224: the automatic strike is counted once per rule per turn.**
+   - `enforce.STRUCK` is reset at UserPromptSubmit. Two edits in one turn gave one strike in the
+     probe.
+   - The job-6 example ("Two edits ... and the third is refused") needs "in two turns", and line 224
+     should say once per turn.
+8. **Low, lines 580-581: "nothing tells you at the time" is not exact.**
+   - The watcher tells Claude at once (probe: "removed or cleaned 1 files in .say-once/ ...
+     notes.txt").
+   - Truth: Claude is told, the person is not told directly.
+9. **Low, lines 55 and 597-598: "SessionStart says it is off" is not exact.**
+   - The line is `additionalContext` for Claude, so the person sees it only if Claude relays it.
+   - Say "Claude is told 'say-once is off'".
+10. **Low, line 82: a command the person cannot run as written.**
+    - "or run `say-once strike <id> --path ...`": `say-once` is on PATH only in Claude's Bash tool
+      (line 254), so in the person's own terminal the command is not found.
+    - Say "or ask Claude to run".
+11. **Low, Known limits: limits from the S8 hardening rows are missing.**
+    - A NUL byte in a command makes the guard raise, and the dispatcher fails open. Probe:
+      `rm -rf .say-once` followed by a NUL byte was allowed (row "S8 redteam-fix reviews").
+    - `{ token: ${TOKEN}}` loses its closing brace and the `${TOKEN}` reference is scrubbed (row
+      "fix-secret-vars review"). This also qualifies line 264's "a shell variable reference is kept".
+    - A quoted `> '/dev/null'` counts as a write (row "fix-noise review").
+    - A "you did it again" with no real break records a strike, by design (row "README live
+      walkthrough").
+12. **Low, line 604: "Everything works except --until-branch and your git name" is too wide.**
+    - Without git, every commit hash stays redacted (line 268 says so).
+    - Written rules get no `git blame` date.
+13. **Info, lines 337-342: the data folder list leaves out two files.** It lacks `usage.lock` and
+    `written.lock`, both seen in the probe's data folder.
+14. **Info: the Mermaid render and the badge look are still unseen.** No offline renderer, so the
+    GitHub view (C-76) is still owed. That look is the owner's, or comes after a push.
+
+### Verdict
+
+**Fix.**
+- Findings 1 and 2 are false sentences about behaviour.
+- Findings 3 to 12 are small corrections of wording or examples.
+- Findings 13 and 14 are Info and need no change.
+
+Each fix is a README wording change: no code, no tests, and the structure stays. After the fix round,
+re-check lines 112, 176-177, 480, 505-507, 512, 516, 534-535 and 574-581 against the probes above.
