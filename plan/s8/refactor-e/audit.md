@@ -67,3 +67,63 @@ for any error in it. Before, the rule was shown. A working install is unaffected
 - Slip, repaired: a `git checkout` used to revert a mutation also reverted my uncommitted main.py
   edits once; I reapplied them and committed afterwards. The diff is the committed one.
 - No conflict with CLAUDE.md found. Nothing blocked. Nothing pushed.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the diff
+`95cd181..e12b87f`, TASK.md with its Revision 1, and the critique.
+
+### What I ran
+- Diff read in full. `solution/lib/`: the three tolerance sites, `expire.subprocess`, the three unused
+  names and the three aliases, nothing else. `git diff 95cd181 -- tests/`, every hunk: patch targets
+  (`gitrun.subprocess`, `scope.expire`), called names (`judge_file`, `is_env_file`, `body`), cleanups
+  (ProjectCase, job6), the two inversions Revision 1 allows, the tightened cache test, the ast analyser
+  and its three planted tests, two new dispatcher tests, one comment. No assertion removed or loosened.
+- Byte for byte, my own harness (scratchpad), main from `git archive 95cd181` against the branch: a git
+  project with a branch, CLAUDE.md, `.env` short values `applies`, `say_once.expire`, `rule`, `once`
+  plus a long one; 7 adds (path with `--forbid`, command, keyword, expired date, branch, fails, one
+  holding secrets) and a bad one, every CLI command, 18 hook events in sequence (Read/Edit/Write/Bash
+  refusals, `cat .env`, `find -delete`, a failure three times, Stop, an unknown event), bad JSON,
+  why/strike x2/unblock/supersede/forget, and the final `.say-once/` tree and CLAUDE.md. Run two ways:
+  through a wrapper calling `say_once_run.py` with fixed rule ids that also records each process's
+  loaded `say_once.*` set: 51 blocks, 0 differences (load sets identical in all 49 invocations);
+  through `bin/say-once`: 50 blocks, 0 differences apart from the order of same-day rules, which
+  follows the random ids.
+- Missing-module case: `expire.py` deleted from a copy of each tree. Main: silent, everything runs.
+  Branch: a hook prints `say-once: expire: ModuleNotFoundError` and `scope`, `failures`, `enforce:
+  ImportError`, exit 0, other modules still answer; `list` works with the one line; `add` of a path
+  rule exits 1 with `say-once: remember: ImportError` (remember imports enforce lazily).
+- Inverted assertions on main (branch tests over a `git archive 95cd181` tree): the three dispatcher
+  tests fail; `test_expire_applies_hook` errors on the patch target, so I ran its inverted assertion
+  on main with the old `sys.modules` patch: it fails (the rule is shown).
+- Gates: unit suite 970 OK, 40.6 s wall; `SAY_ONCE_TEST_NO_GIT=1` 970 OK, 38.5 s; `tests/run-py39`
+  970 OK, 71.4 s; `claude plugin validate solution` passed with warnings; `./check` all PASS;
+  `git fetch`, `git merge-tree --write-tree origin/main HEAD`: clean (origin/main is 95cd181).
+- `/tmp/say-once-test-*` (real /tmp): 885 before, 885 after the full run, 885 after the no-git run.
+- Mutation (not the executor's): prediction written first (scratchpad `prediction.txt`): deleting
+  ProjectCase's `addCleanup` keeps every test green and adds exactly 12 folders (test_hardening_2's
+  three loop tests re-enter setUp 4 times; their `addCleanup(self.tearDown)` reads `self.tmp` late).
+  Result: 970 OK, 12 new folders, all 12 holding that test's rules. Reverted by copying the saved file
+  back; `git diff --quiet HEAD` clean; the 12 folders this run made were removed, 885 left.
+- Live, foreground, normal config: `test_s6_tidy` on sonnet OK (15 s); `test_s1_remember` on opus OK
+  (resolved claude-opus-5-5).
+- Secret search of the diff: nothing; hits are module names only.
+
+### Findings
+1. Info, point (a). No effect. For every load prefix of MODULES (each command's possible load set),
+   every line of main's `own_text` is still a substring of the branch's: `applies` and
+   `say_once.expire` occur in other strings. `.env` values `applies` and `say_once.expire` give the
+   same output on both ("This rule applies across this project" stays unredacted). Nothing to fix.
+2. Info, point (b). `expire.applies` catches `Exception` itself (expire.py:436-440), and main's
+   `scope.applies` caught only `Exception` too, so nothing a working install can raise reaches the new
+   path; only a patched `applies` does. Not a working-install change.
+3. Info, point (c). The committed diff covers all eight points and Revision 1; the tree is clean, and
+   the diff agrees with the audit.
+4. Low. No test guards the /tmp leak: with the root fix removed all 970 tests stay green and only the
+   count catches it. The task asked for proof by count; a guard is a candidate for `plan/hardening.md`.
+5. Info. A missing `expire` now also stops `say-once add` of a path rule (exit 1, one stderr line),
+   where main saved silently. That is the surfacing point e asks for; hooks still exit 0.
+6. Info. The audit says "One commit on top"; there are two (code, then audit).
+
+### Verdict
+Land.
