@@ -129,3 +129,73 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Commit on top of 64267a8.
   `the Bearer k8s-token is in vault`, `Bearer python3.12`, `Bearer gpt4o-mini`.
 - Finding 4, known limit, not this lane's: `Bearer "ab12cd34ef"` (quoted), `BEARER` in capitals and
   `Bearer: tok` are kept, as on main.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer. Range 64267a8..690ef5b. The fix
+changes one character class (secrets.py line 158) and adds one test. Main is now bef3913, and its
+`secrets.py` is the same as at fedb1d2.
+
+### What I ran
+- **Probes, main (bef3913) against the branch.** I re-ran every earlier probe set:
+  - the 101 Part A attacks, plus the 19 glued probes from the first review;
+  - the 81 Bearer and prose probes;
+  - the 101 realistic rule texts.
+
+  For each output that differs, I listed every word the branch shows and main hid, leaving out
+  reference names and the word `Bearer`. All three sets came back empty. The four cases of the first
+  review's finding 1 now come out as `[secret]`, as on main.
+- **New glued forms, 57 cases:**
+  - `${A}x${B}value`, `${A}}value`, `${A}}}}value`, `${A}}${B}value`, `${A}{value}`;
+  - `${A}${B:-value}`, and five references glued in a row;
+  - spaced and tab-separated forms, and `\n` and `\r\n` between the parts;
+  - JSON, YAML and quoted forms;
+  - a shell separator inside the value;
+  - on the keep side, `${NAME}}` and `{ token: ${TOKEN}}` in object literals.
+- **Mutation, a line no one had mutated:** the `Bearer` skip in `assign` was made never to fire
+  (`if False and ...`). Prediction, written first: exactly 3 failures, all in `BearerPartB`
+  (`test_short_values_scrubbed`, `test_word_stays`, `test_reference_kept`), and everything else green.
+  Result: 992 run, exactly those 3 failed. Reverted with `git checkout`; `git status` and
+  `git diff HEAD` are empty, and the mutated text is gone from the file.
+- **Gates on 690ef5b:**
+  - the suite: 992 OK in 41 s;
+  - `SAY_ONCE_TEST_NO_GIT=1`: OK;
+  - `tests/run-py39`: OK;
+  - `claude plugin validate solution`: passed with warnings;
+  - `./check`: all PASS;
+  - `git merge-tree` against origin/main bef3913, after a fetch: clean.
+
+  `git diff fedb1d2 -- tests/` still shows only the new test file. The red-team, false-positive and
+  guard suites are unchanged and green.
+- **Secrets search over 64267a8..HEAD:** nothing found. The only long literals are made-up example
+  tokens in this audit.
+
+### Findings
+1. **Low, the earlier finding 1 is fixed.** Every glued form I tried, with a second reference, a
+   stray `}`, nesting, or a literal between the references, is scrubbed at least as far as on main.
+2. **Low, a shell separator inside the value, only with a one-letter reference name.**
+   - The case: in `PASSWORD=${A}${B}sun|rise77`, main scrubs the whole value; the branch gives
+     `PASSWORD=[secret]|rise77`. The same happens with `&`, `<`, a backquote, `,` and `;`.
+   - Why main scrubbed it: by accident. Main cut the value to `${A`, which is shorter than 4
+     characters, so it kept it, and the prose pass then took the whole run.
+   - Main with any other name: with a name of 2 or more letters, main shows more than the branch.
+     For `PASSWORD=${DB_PASS}sun|rise77`, main gives `[secret]}sun|rise77` and the branch gives
+     `[secret]|rise77`.
+   - Main without a reference: main also stops a plain value at a separator. For
+     `PASSWORD=Tr0ub4|dor9x`, main gives `[secret]|dor9x`.
+
+   So the branch follows main's own rule for where a value ends. To follow the coordinator's rule
+   word for word, this lane would have to change that rule for every value, which is beyond the lane.
+3. **Low, false positive from the fix round.** A `${NAME}` that closes an object literal loses the
+   object's brace and is scrubbed:
+   - `{ token: ${TOKEN}}` becomes `{ token: [secret]`;
+   - `X-Api-Key: ${API_KEY}}` becomes `X-Api-Key: [secret]`.
+
+   Main gave `[secret]}}`, so the reference was scrubbed on main too; only the closing brace is lost.
+   This scrubs more than main did; it does not leak.
+4. **Info:** findings 2 to 6 of the first review stand as recorded in the fix round.
+
+### Verdict: land
+No value that main scrubbed on its own terms survives on the branch. Finding 2 is the one literal
+exception, and it comes from main's own cut on a one-letter name; I judged it not a regression and
+name it here so the coordinator can overrule. The gates are green.
