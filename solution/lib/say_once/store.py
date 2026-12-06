@@ -777,10 +777,40 @@ def _stamp_of(st):
     return [st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns]
 
 
+_WRITTEN_RE = re.compile(r"^w-[0-9a-f]{8}\.json$")
+WRITTEN_MAX_BYTES = 256
+
+
+def _keep_written(path, name, now):
+    """True for a file written/ may hold: a regular file w-<8 hex>.json of at most 256 bytes whose
+    JSON is exactly {"id": <the name>, "mode": "remind"|"block", "strikes": 0..2}, or a temp file
+    younger than 60 s. It holds no text, so no scrub pass is needed."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_size > WRITTEN_MAX_BYTES:
+        return False
+    if TMP_RE.match(name):
+        return now.timestamp() - st.st_mtime < TMP_GRACE
+    if not _WRITTEN_RE.match(name):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return (isinstance(data, dict) and set(data) == {"id", "mode", "strikes"}
+            and data["id"] == name[:-5] and data["mode"] in ("remind", "block")
+            and isinstance(data["strikes"], int) and not isinstance(data["strikes"], bool)
+            and 0 <= data["strikes"] <= 2)
+
+
 def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
     """Make .say-once/ hold nothing but scrubbed rule files. Returns a Watch.
 
-    Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay.
+    Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay, and a
+    real written/ folder holding only w-<8 hex>.json files (see _keep_written).
     Everything else is deleted without being read: files, folders, and links (the link, never
     its target). If .say-once or rules is itself a link, the link is removed and the walk stops
     there. Rule files go through the store's re-scan, but only those whose size, mtime, ctime or inode
@@ -818,6 +848,11 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
     for name in entries:
         path = os.path.join(top, name)
         if name == "rules" and not _is_link(path) and os.path.isdir(path):
+            continue
+        if name == "written" and not _is_link(path) and os.path.isdir(path):
+            for entry in sorted(os.listdir(path)):
+                if not _keep_written(os.path.join(path, entry), entry, now):
+                    drop(os.path.join(path, entry), ".say-once/written/" + entry)
             continue
         drop(path, ".say-once/" + name)
 
