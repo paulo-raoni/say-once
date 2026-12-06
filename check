@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ./check: checks this repo before you hand it in. Prints PASS / WARN / FAIL per check; fix every FAIL.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1  # nothing here may write __pycache__ into the checkout
 root="$(cd "$(dirname "$0")" && pwd)"
 
 fails=0 warns=0
