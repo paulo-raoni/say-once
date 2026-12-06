@@ -551,7 +551,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   (`--forbid`, or a text that forbids a command or path). A rule that gets a check later (a strike)
   or is in block mode, or one given `--anchor` together with `--forbid`, keeps its anchor. A rename
   never marks such a rule stale: it stays active and enforced, and the stale line says so.
-- Accepted limit: a rule whose only check is derived from its text, given an explicit `--anchor`
+- Accepted limit: a rule whose only check is a command check derived from its text, given an explicit `--anchor`
   and with no strikes yet, still goes stale when the file is renamed on the default branch. It then
   stops being shown and its command check stops.
 - A rule saved with `--fails` has no check of its own and is anchored like any other if its text

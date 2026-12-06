@@ -128,3 +128,5 @@ the hooks fed by hand (CLAUDE_PLUGIN_DATA set).
    `./check` green.
 
 **Verdict: fix**, for finding 2 only (one word). Everything else may land as it is.
+
+Revision 2: in the accepted-limit sentence, "only check is derived" became "only check is a command check derived" (README.md only).
