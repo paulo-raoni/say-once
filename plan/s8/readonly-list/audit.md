@@ -1,0 +1,78 @@
+# Audit: S8 lane "readonly-list"
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Branch `fix/s8-readonly-list` from main at 1127aac.
+Planner: Opus 5.5. TASK.md revision 1 followed. No conflict with CLAUDE.md found.
+
+## Result
+
+Programs that stay on the read-only list: ls, cat, head, tail, wc, pwd, which, stat, echo, printf,
+and find (with `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint*` and `-fls` refused).
+Off the list: rg, git, and grep (grep is beyond the task's named order; reason below).
+
+Also now walked: any argument the shell would rewrite (unquoted `$`, `*`, `?`, `[`, a leading `~`,
+or `$` / backtick inside double quotes). Guard's parser keeps the raw word, so quoting is visible and
+`echo 'a*b $x'` still skips the walk.
+
+## Environment facts found (they change the audit)
+
+In a Claude Code Bash tool, `grep`, `find` and `rg` are shell functions that run the claude binary
+as ugrep, bfs and ripgrep. Here `grep` is therefore ugrep 7.8.4 and `find` is bfs 4.1.1, while
+`/usr/bin/grep` is GNU grep 3.12 and `/usr/bin/find` GNU find 4.10.0. ls, cat, head, tail, wc, stat,
+pwd, echo, printf are uutils coreutils 0.10.0 or shell builtins; `which` is debianutils. The plugin
+cannot know which one runs on another machine, so each row covers every variant seen here.
+`rg` is the embedded ripgrep (the perf lane could not verify it because it is not a separate binary).
+
+## Table
+
+Real tries were done in `/tmp/claude-1000/.../scratchpad/readonly-exec/` (since removed).
+
+| Program | Mechanism | How checked | Decision |
+|---|---|---|---|
+| rg | `--pre CMD` (and `--pre-glob`) runs a program per file | real try: `rg --pre ./x.sh hello f.txt` ran the script (a marker file appeared). `--pr=` is rejected by this build (no abbreviation) but a build that abbreviates is not ruled out; `--hostname-bin` also runs a program | off the list (owner order) |
+| git | repo config and attributes run programs under plain subcommands: `diff.external`, `diff.<d>.command`/`textconv`, `filter.<x>.clean` (status refresh), `core.fsmonitor`, `gpg.program` with `log.showSignature`, hook `post-index-change`, `core.hooksPath`. An earlier command that edits `.git/config` or `.gitattributes` changes no instruction file, so its own walk finds nothing, and the later `git diff` would skip the walk | man page (`git help config`) and critique finding 1; no argument check can refuse a setting in a file | off the list |
+| git, option forms | `-c k=v`, `-C dir`, `--git-dir=`, `--work-tree=`, `--exec-path=`, `--config-env` (first word is not a subcommand, or a config is injected); alias (cannot shadow a built-in, but `-c alias.x=!cmd` runs a shell); `--output`, `--ext-diff`, `--textconv`, abbreviations (`--outp`, `--ext`, `--textc`; git accepts unambiguous prefixes), `log/show --output-directory`, `diff --no-index --output`; `branch --contains/--points-at/--sort=/--format=` | from `git help` and git 2.53 man pages, not run | moot: git is off the list. `--sort=`/`--format=` values need no audit for the same reason. `core.pager`/`pager.<cmd>` needs a tty, which a Bash tool call lacks, so it does not run |
+| git, environment | `PAGER=x git log`, `GIT_EXTERNAL_DIFF=x`, `GIT_SSH_COMMAND` | an assignment is the first word, and the first word is matched exactly, so it walks (`FOO=1 ls` already in ATTACKS) | covered; git off anyway |
+| grep | GNU grep 3.12: no option runs a program or writes a file (man page). ugrep 7.8.4 (the embedded grep): `--filter=CMD` runs a program per file, `--pager`, `--view`, `--save-config`, `--config`/`---`, `--index` (writes index files), `-@`; `--help` lists them. The tool's own wrapper function refuses some of them, not `--index`. A real try of `--filter` through the wrapper was refused ("unrecognized option"), and the abbreviation `--fil=` was rejected by ugrep, but that is this build only | `grep --help` of the installed ugrep, real tries of `--filter`/`--fil=`, `/usr/bin/grep --version`. The plugin cannot know which grep a machine runs | off the list (an ugrep with `--filter` or `--index` writes through an option; a refuse list would be a guess) |
+| find | `-delete -exec -execdir -ok -okdir` (refused); `-fprint -fprint0 -fprintf -fls` write a file (refused by the `-fprint*` / `-fls` prefixes). Real try: bfs and GNU find wrote `g0..g3`, `o0..o2` for `-fprint0`, `-fprintf`, `-fls`, `-fprint`. `-D` (debug flags) and `-O` (optimise) write nothing: `find -D rates` printed to the terminal only; bfs `-D` likewise. Abbreviation: both bfs ("Unknown argument; did you mean -fls?") and GNU find ("unknown predicate `-fpr'") refuse `-fpr`, `-ex`, `-fprin`; so no abbreviation. `-fpr*` expanding from a glob is now caught by the expansion rule | man pages / `--help`, real tries | stays, with those options refused (as on main) |
+| wc | `--files0-from=FILE` only reads names | real try on uutils: read, wrote nothing | stays |
+| stat | `--printf`, `--format` only format output | real try: `stat --printf='%n %s\n' f.txt` | stays |
+| printf | `-v VAR` assigns a shell variable, no file (builtin) | real try: `printf -v V '%s' hi` | stays |
+| echo | prints; redirects are checked by the existing redirect rule | builtin | stays |
+| ls | `--dired`, `--hyperlink`, `--color` only change output | real try: `ls --dired -l f.txt` | stays |
+| tail | `-f` and `--pid=N` follow a file and may hang, never write | real try: `timeout 2 tail -f --pid=1 f.txt` stayed alive until killed, wrote nothing | stays |
+| cat, head, pwd | no writing or program option | man pages | stay |
+| which | debianutils: `-a`, `-s` only; other options give "Illegal option" | `which --help` | stays |
+| Shell level | assignment prefix (`PAGER=x git log`), `command`, `builtin`, `exec`, `env`, `nice`, `time`, `/usr/bin/git`: the first word is matched exactly against the list, so all walk. `\git` and `'g'it` unquote to `git`, the same program, correct | read of `command_is_read_only`; existing attack `FOO=1 ls` | covered |
+| Expansion | `$VAR`, globs, `~` can turn an argument into a refused option (`find . -fpr*` with a file named `-fprint=...`) | attack tests `find . -fpr*`, `find . $X`, `ls $X`, `ls ~`, `ls "$X"`, `ls a?`, `ls [a]*`; still read-only: `ls src`, `echo 'a*b $x'` | now walks |
+
+Out of scope, not changed: `failures.is_read_only` (`tests/test_failures.py:129`, list in
+`solution/lib/say_once/failures.py`). It classifies failures and skips no walk.
+
+## Tests
+
+`tests/test_s8_perf.py`, additions to READ_ONLY and ATTACKS only. READ_ONLY had `git status`,
+`git log --oneline -5` and `grep -rn x src`; they moved to ATTACKS (flipped, as ordered for git, and
+for grep because of the grep row). No assertion was loosened.
+
+Before the fix, on main's `backstop.py`, these skipped the walk and so failed the new tests:
+`rg --pr=./x p`, `rg pattern`, `git status`, `git diff`, `git log -p`, `git branch`, `git log
+--oneline -5`, `git show`, `grep -rn x src`, the `grep --filter`, `--index` and `--pager` forms,
+`find . -fpr*`, `ls $X`, `find . $X`, `ls ~`, `ls "$X"`, `ls a?`, `ls [a]*`. The other rg forms
+(`--pre ./x`, `--pre=./x`, `--pre-glob`) already walked on main and are guards.
+
+## Mutation
+
+Prediction, written before: with `rg` put back into `_READ_PROGRAMS`, only
+`test_commands_that_can_write_walk_once` fails (all six rg forms skip the walk), and the other 13
+tests of the file stay green. Result: exactly that (one failure, first on `rg --pre sh x`; the six
+rg forms listed by a direct probe). Reverted; `git status` afterwards showed only the two intended
+modified files and `grep -c '"rg", "ls"'` printed 0.
+
+## Gates
+
+Unit tests: 902 OK in 39 s. `SAY_ONCE_TEST_NO_GIT=1`: OK. `tests/run-py39`: OK (68 s).
+`claude plugin validate solution`: passed with warnings. `./check`: all PASS.
+
+## What only the owner can confirm
+
+Taking grep off the list goes beyond the three programs named; say if a refuse list is preferred.

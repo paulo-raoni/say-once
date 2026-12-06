@@ -163,8 +163,8 @@ class NoBuildEnv(PerfCase):
         self.assertEqual(secrets._read_env_values(self.proj), [VALUE])
 
 
-READ_ONLY = ["ls -la", "git status", "grep -rn x src", "cat a | wc -l", "ls 2>/dev/null",
-             "git log --oneline -5", "find . -name x", "echo hi"]
+READ_ONLY = ["ls -la", "ls src", "cat a | wc -l", "ls 2>/dev/null", "find . -name x", "echo hi",
+             "echo 'a*b $x'", "stat --printf=%s f", "wc -l a b", "pwd", "head -n 3 a", "tail -n 3 a"]
 WRITES = ["npm test", "make", "./run.sh", "git checkout -- CLAUDE.md",
           "sed -i s/a/b/ CLAUDE.md", "rm x", "echo $(touch CLAUDE.md)", "echo x > CLAUDE.md",
           "cp a CLAUDE.md", "ln -s a b", "mv a b", "python3 -c 'print(1)'", "bash -c 'ls'",
@@ -177,7 +177,15 @@ ATTACKS = ["grep x f > out", "ls >> out", "git status; echo k > f", "git status 
            "git status\ntouch f", "rg --pre sh x", "echo x >| f",
            "sort --o=CLAUDE.md x", "sort --outp=CLAUDE.md x", "sort --comp=PROG x",
            "sed s/a/b/ CLAUDE.md --in-pl", "sed s/a/b/ CLAUDE.md --i", "ls >&1/../CLAUDE.md",
-           "file --comp x", "file -C x"]
+           "file --comp x", "file -C x",
+           # rg, git and grep are off the list: each can run a program through a option, the
+           # repository's own config, or (grep may be ugrep) --filter, --pager or --index
+           "rg --pre ./x pattern", "rg --pre=./x pattern", "rg --pre-glob '*' --pre ./x p",
+           "rg --pr=./x p", "rg pattern", "git status", "git diff", "git log -p", "git branch",
+           "git log --oneline -5", "git show", "grep -rn x src", "grep --filter='*:./x' p f",
+           "grep --index -r p .", "grep --pager=./x p f",
+           # an argument the shell rewrites can become any option
+           "find . -fpr*", "ls $X", "find . $X", "ls ~", "ls \"$X\"", "ls a?", "ls [a]*"]
 
 
 class BackstopWalk(PerfCase):
