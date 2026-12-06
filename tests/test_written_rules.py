@@ -148,6 +148,8 @@ class Extractor(Base):
                      "Never run npm publish by hand.",
                      "Never use `console.log` in `api/`.",
                      "- `npm test` must pass before pushing",
+                     "Do not forget to run `npm test`.", "Don't forget `npm test`.",
+                     "Never skip `npm run lint`.", "Do not omit `make check`.",
                      "| `npm publish` | never by hand |"):
             with self.subTest(line=line):
                 self.none(line)
@@ -478,6 +480,22 @@ class Duplicates(Base):
                 self.assertIn(wid, r.stderr)
                 self.assertEqual(self.rule_files(), [])
 
+    def test_a_path_is_the_same_with_or_without_the_slash(self):
+        self.write("migrations/001.sql", "x")
+        self.claude("- Never edit files in `migrations/` by hand.\n")
+        for path in ("migrations/", "migrations", "migrations/**"):
+            with self.subTest(path=path):
+                r = self.fast("add", "--text", "Never edit migrations by hand", "--why", "w",
+                              "--quote", "q", "--by", "person", "--path", path)
+                self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_a_saved_path_rule_covers_the_line_whatever_the_slash(self):
+        self.write("migrations/001.sql", "x")
+        self.fast("add", "--text", "Never edit files in migrations by hand", "--why", "w",
+                  "--quote", "q", "--by", "person", "--path", "migrations")
+        self.claude("- Never edit files in `migrations/` by hand.\n")
+        self.assertEqual(self.rules(), [])
+
     def test_add_still_saves_what_is_not_written(self):
         self.claude(PUBLISH)
         r = self.fast("add", "--text", "Run the tests with make test", "--why", "w", "--quote",
@@ -545,6 +563,31 @@ class Lifting(Base):
         self.assertFalse(denied(self.tool_pre("Edit", file_path=self.path(),
                                               old_string="# Rules", new_string="# Rules!")))
 
+    def test_shell_removal_of_the_file_is_refused(self):
+        for cmd in ("mv CLAUDE.md /tmp/x", "rm CLAUDE.md", "rm -f ./CLAUDE.md", "git rm CLAUDE.md",
+                    "git checkout HEAD~1 -- CLAUDE.md", "git restore CLAUDE.md",
+                    "cp /tmp/other.md CLAUDE.md", "ln -sf /tmp/other.md CLAUDE.md",
+                    "cat /tmp/x > CLAUDE.md",
+                    "python3 -c \"open('CLAUDE.md','w').write('')\"",
+                    "node -e \"require('fs').unlinkSync('CLAUDE.md')\"",
+                    "perl -e 'unlink q(CLAUDE.md)'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.pre(cmd).get("permissionDecision"), "deny")
+        self.assertEqual(self.pre("cat CLAUDE.md").get("permissionDecision"), None)
+        self.assertEqual(self.pre("git status").get("permissionDecision"), None)
+
+    def test_an_edit_that_makes_the_file_unread_drops_the_line(self):
+        self.write(".claude/rules/release.md", PUBLISH)
+        os.unlink(self.path())
+        self.rules()
+        rules_path = os.path.join(self.proj, ".claude/rules/release.md")
+        out = self.tool_pre("Edit", file_path=rules_path, old_string="- Never",
+                            new_string="---\npaths:\n  - src/**\n---\n- Never")
+        self.assertEqual(out["permissionDecision"], "deny")
+        out = self.tool_pre("Edit", file_path=rules_path, old_string="by hand.",
+                            new_string="by hand." + " x" * 150000)
+        self.assertEqual(out["permissionDecision"], "deny")
+
     def test_the_line_cannot_be_dropped_through_a_link(self):
         os.unlink(self.path())
         self.write("AGENTS.md", "# Rules\n\n" + PUBLISH)
@@ -594,6 +637,18 @@ class SessionLine(Base):
         self.run_hook("Stop", {})
         self.fast("forget", rid, "--why", "gone")
         self.assertIn(rid, self.start()["additionalContext"])
+
+    def test_a_rule_expire_ended_is_named_once_by_expire(self):
+        self.claude("# none\n")
+        self.start()
+        rid = self.fast("add", "--text", "Freeze the API until the old date", "--why", "w",
+                        "--quote", "q", "--by", "person", "--until-date",
+                        "2020-01-01").stdout.split()[1]
+        self.run_hook("Stop", {})
+        out = self.start().get("additionalContext", "")
+        self.assertIn("rule ended", out)
+        self.assertEqual(self.ended(self.start()), "")
+        self.assertNotIn("since the last session", out)
 
     def test_a_removed_rule_file(self):
         self.claude("# none\n")

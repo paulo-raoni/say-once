@@ -55,7 +55,6 @@ def _tidy():
 def _candidates(root):
     """[(rel, path)] of the files that may hold written rules and pass the stat checks."""
     real_root = os.path.realpath(root)
-    names = [".claude/CLAUDE.md"]
     rel_list = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"]
     try:
         names = sorted(n for n in os.listdir(os.path.join(root, ".claude", "rules"))
@@ -107,6 +106,14 @@ def _read_file(path):
         return None
 
 
+def readable(rel, text):
+    """True when the reader would still read `text` as the content of the file `rel`: not over the
+    size limit and, for a rules file, no `paths:` front matter."""
+    if len(text.encode("utf-8", "replace")) > FILE_MAX:
+        return False
+    return not (rel.startswith(".claude/rules/") and _scoped_front_matter(text))
+
+
 def _scoped_front_matter(text):
     if not text.startswith("---"):
         return False
@@ -137,6 +144,31 @@ def _tail_ok(plain, prefix):
     return found
 
 
+_DIRECT_VERBS = frozenset(("run", "use", "call", "execute", "invoke", "type", "ever"))
+
+
+def _directly_banned(plain, span):
+    """True when every mention of `span` is banned outright: a negation, or "instead of", with at
+    most run / use / call / execute / invoke / type between it and the command. "Do not forget to
+    run `npm test`" and "Never skip `npm run lint`" remind; they do not ban."""
+    enforce = _enforce()
+    pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in span.split()) + r"(?![\w-])"
+    found = False
+    for m in re.finditer(pattern, plain, re.I):
+        start = 0
+        for c in enforce._CLAUSE_END.finditer(plain, 0, m.start()):
+            start = c.end()
+        words = [w.strip(".()\"'").lower() for w in plain[start:m.start()].split()]
+        while words and words[-1] in _DIRECT_VERBS:
+            words.pop()
+        direct = bool(words) and (words[-1] in enforce._NEGATIONS
+                                  or words[-2:] == ["instead", "of"])
+        if not (direct or enforce._BANNED_AFTER.search(plain[m.end():])):
+            return False
+        found = True
+    return found
+
+
 def _command_check(line, enforce):
     plain = _plain(enforce, line)
     found = []
@@ -150,7 +182,8 @@ def _command_check(line, enforce):
         if a in enforce._TOOLS and b in enforce._TOOLS:
             found.append((m.start(2), m.group(2)))
     for _, span in sorted(found):
-        if enforce._forbids_command(plain, span) and _tail_ok(plain, span):
+        if enforce._forbids_command(plain, span) and _directly_banned(plain, span) \
+                and _tail_ok(plain, span):
             return {"tool": "Bash", "prefix": span}
     return None
 
@@ -198,13 +231,16 @@ def _norm(text):
     return " ".join(text.split()).casefold()
 
 
-def _key(check):
+def _key(check, root=None):
+    """What a check bans, for comparing: a path pattern goes through scope.normalize_pattern, so
+    `migrations`, `migrations/` and `migrations/**` are one."""
     if not isinstance(check, dict) or check.get("forbid"):
         return None
     if check.get("prefix"):
         return ("cmd", check["prefix"])
     if check.get("glob"):
-        return ("path", check["glob"])
+        from say_once import scope
+        return ("path", scope.normalize_pattern(check["glob"], root))
     return None
 
 
@@ -322,7 +358,7 @@ def _saved_check(rule):
     return rule.get("check") or enforce.derive_command_check(rule) or enforce.derive_check(rule)
 
 
-def _covering(saved):
+def _covering(saved, root=None):
     """({id of a written line: saved id}, {check key: saved id}) for the active saved rules."""
     by_id, by_key = {}, {}
     for rule in saved:
@@ -330,7 +366,7 @@ def _covering(saved):
         text = rule.get("text") or ""
         by_id.setdefault(_hash_id(_norm(text)), sid)
         try:
-            key = _key(_saved_check(rule))
+            key = _key(_saved_check(rule), root)
         except Exception:
             key = None
         if key:
@@ -378,14 +414,14 @@ def _rule(entry, state_, text=""):
     }
 
 
-def _cover(entries, saved, states, old_ids, ended):
+def _cover(entries, saved, states, old_ids, ended, root=None):
     """Mark each entry covered by a saved rule (unless it is blocked); True when anything moved."""
-    by_id, by_key = _covering(saved)
+    by_id, by_key = _covering(saved, root)
     moved = False
     for e in entries:
         sid = None
         if (states.get(e["id"]) or {}).get("mode") != "block":
-            sid = by_id.get(e["id"]) or by_key.get(_key(e["check"]))
+            sid = by_id.get(e["id"]) or by_key.get(_key(e["check"], root))
         if sid and not e.get("covered"):
             e["covered"] = sid
             moved = True
@@ -411,7 +447,7 @@ def load(ctx, force=False, texts=False, blame=False, saved=None):
     if not data_dir:
         scan = _scan(root, secrets.load_env_values(root))
         entries = [dict(f, date="") for f in scan["found"]]
-        _cover(entries, saved, states, set(), {})
+        _cover(entries, saved, states, set(), {}, root)
         texts_by = {f["id"]: f["text"] for f in scan["found"]}
         return [_rule(e, states, texts_by.get(e["id"], "")) for e in entries
                 if not e.get("covered")]
@@ -420,7 +456,7 @@ def load(ctx, force=False, texts=False, blame=False, saved=None):
     led = _read_ledger(path)
     if not (force or texts or blame) and led["sig"] == sig:
         entries = led["rules"]
-        if _cover(entries, saved, states, {e["id"] for e in entries}, led["ended"]):
+        if _cover(entries, saved, states, {e["id"] for e in entries}, led["ended"], root):
             try:
                 _write_ledger(path, led)
             except OSError:
@@ -463,7 +499,7 @@ def _refresh(ctx, path, led, sig, saved, states, blame):
     for e in new:
         if e.pop("moved", False) and time.monotonic() < deadline:
             e["date"] = _blame_date(root, e["file"], e["line"])
-    _cover(new, saved, states, set(old), led["ended"])
+    _cover(new, saved, states, set(old), led["ended"], root)
     for rid in list(states):
         if rid not in now_ids:
             drop(root, rid)
@@ -480,9 +516,9 @@ def find(root, text=None, check=None):
     """The written rule (a dict with id, file, line) that `text` or `check` repeats, or None."""
     env = secrets.load_env_values(root)
     want_id = _hash_id(_norm(text)) if text else None
-    want_key = _key(check)
+    want_key = _key(check, root)
     for f in _scan(root, env)["found"]:
-        if f["id"] == want_id or (want_key and _key(f["check"]) == want_key):
+        if f["id"] == want_id or (want_key and _key(f["check"], root) == want_key):
             return f
     return None
 

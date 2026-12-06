@@ -211,3 +211,23 @@ else green. Result: 785 run, 3 failures and 10 errors, exactly those 13. Reverte
 - I found about 3600 `say-once-test-*` folders in /tmp; not mine to prove, left as they are.
 
 Verdict: fix
+
+## Fix round
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 3, findings 1-5, nothing else.
+- 1. A negation counts only with run/use/call/execute/invoke/type between it and the command
+  (`written._directly_banned`). "Do not forget to run `npm test`", "Don't forget `npm test`",
+  "Never skip `npm run lint`", "Do not omit `make check`" now give no rule (added to the extractor test).
+- 2. `_line_guard` also refuses, while a block stands, a Bash segment that runs mv, rm, ln, unlink, shred,
+  `git rm|checkout|restore|mv` on the source file's real path, `cp` onto it, a redirect onto it, or an
+  interpreter one-liner (python -c, node -e, perl -e, ruby) naming it. Test: 12 commands, plus `cat` and `git status` allowed.
+- 3. An edit whose new text the reader would not read (rules file gaining `paths:` front matter, or over
+  256 KiB) counts as dropping the line (`written.readable`). Two tests.
+- 4. Path checks are compared through `scope.normalize_pattern` (`written._key`), in the `add` refusal and
+  in "a saved rule covers it". Tests: `migrations/`, `migrations`, `migrations/**`, both directions.
+- 5. I6 test: a saved rule expire ends is named by expire only, not by the "since the last session" line.
+- Dead assignment in `_candidates` removed.
+- Each fix was neutered in turn and the matching tests failed (shell removal 8 subtests, unread edit 1,
+  direct ban 4, path normalization 3); restored, diff checked.
+- Gates: fast suite 790 OK (36 s); no-git run OK (skipped 41); `tests/run-py39` OK (skipped 44);
+  `claude plugin validate` passed with warnings; `./check` all PASS. Not re-run: e2e and hook timing (no
+  hot-path change beyond a few regex checks). Nothing pushed; no process of mine left.

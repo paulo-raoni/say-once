@@ -764,9 +764,8 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
         for words, redirects, seg_cwd in _segments(tool_input["command"], ctx.root, cwd):
             for p in _written_paths(words, redirects):
                 if p:
-                    full = os.path.expanduser(p)
-                    paths.append(os.path.realpath(
-                        full if os.path.isabs(full) else os.path.join(seg_cwd, full)))
+                    paths.append(_real(p, seg_cwd))
+            paths += _shell_removals(words, seg_cwd, [(r, rule["written"]["file"]) for rule, r in targets])
     out = []
     for rule, real in targets:
         if real not in paths:
@@ -775,13 +774,44 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
             old = written._read_file(real) or ""
             new = _after_edit(tool, tool_input, old)
             env = _env(ctx)
-            if new is not None and rule["id"] in written.line_ids(new, ctx.root, env):
+            if new is not None and written.readable(rule["written"]["file"], new) \
+                    and rule["id"] in written.line_ids(new, ctx.root, env):
                 continue
         out.append("say-once: rule %s is blocked and its line is in %s: \"%s\". Only the person "
                    "can change that line or lift the block by typing `/say-once:unblock %s`."
                    % (rule["id"], scrub(rule["written"]["file"]),
                       scrub(" ".join(rule["text"].split())), rule["id"]))
     return out
+
+
+def _real(path, cwd):
+    full = os.path.expanduser(path)
+    return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+
+
+_ONE_LINER_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
+
+
+def _shell_removals(words, cwd, files):
+    """The real paths among `files` ((real path, name in the project) pairs) that one Bash segment moves, removes, restores, links, copies
+    onto or names in an interpreter one-liner (`python3 -c`, `node -e`, `perl -e`)."""
+    if not words:
+        return []
+    cmd = os.path.basename(words[0])
+    ops = [w for w in words[1:] if w and not w.startswith("-")]
+    hit = []
+    if cmd in ("mv", "rm", "ln", "unlink", "shred") or (
+            cmd == "git" and ops and ops[0] in ("rm", "checkout", "restore", "mv")):
+        hit = [_real(w, cwd) for w in ops[1:] if cmd == "git"] or [_real(w, cwd) for w in ops]
+    elif cmd == "cp" and len(ops) >= 2:
+        hit = [_real(ops[-1], cwd)]
+    elif _ONE_LINER_TOOLS.match(cmd) and any(w in ("-c", "-e") or (w.startswith("-") and
+                                                                  w[1:2] != "-" and w[-1] in "ce")
+                                             for w in words[1:]):
+        for real, rel in files:
+            if any(os.path.basename(rel) in w or os.path.basename(real) in w for w in words[1:]):
+                hit.append(real)
+    return [h for h in hit if h in [r for r, _ in files]]
 
 
 def _after_edit(tool, tool_input, old):
