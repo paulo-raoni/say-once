@@ -81,3 +81,93 @@ id>`, with no prompt, and the old rule ended superseded. say-once's own hook ste
 old rule is blocked. **Question:** keep it (a replacement is routine, the old rule stays readable
 with `list --all`), or move retiring out of `add` in a later lane so a supersede is always asked
 about? Recommend keep for now, and say it in the README.
+
+## The tidy live test fails because the models now scope the npm/pnpm rule (2026-12-06, triage)
+
+`tests.e2e.test_s6_tidy.ChangedDecision.test_switch_from_npm_to_pnpm` fails every run on Sonnet and
+Opus, also on an old commit where it used to pass. So it is not a code regression: the models now
+save "use pnpm, not npm" scoped to the npm command, which the skill asks for. A scoped rule never
+goes into the CLAUDE.md block, by design, so the test's "the block was applied to CLAUDE.md" check
+cannot hold. Details are in `plan/s8/e2e-triage.md`, section 1.
+**Question:** (a) change the test to check the scoped case instead (the hand line in CLAUDE.md is
+flagged, and no npm line is in the block), keeping the block check for an unscoped rule. That is a
+small change, but it changes what an existing test asserts, so it is yours to allow. Or (b) a plugin
+change, so a rule that supersedes a CLAUDE.md hand line always goes in the block (larger). Recommend
+(a).
+
+## tidy does not report a CLAUDE.md line against a scoped rule (2026-12-06, tidy-e2e critique)
+
+You said to tell you before tidy is changed. The critic ran the CLI on the sample app with "Use npm
+for installs." in CLAUDE.md. With a pnpm rule scoped `--command npm`, or `--keyword install
+--command pnpm`, that supersedes the npm rule, `say-once tidy` printed "nothing to tidy". Only an
+unscoped pnpm rule got the hand line reported: tidy checks hand lines only against unscoped rules
+(tidy.py:196, `is_global`), and the hint after `add` uses the same check. So with today's code the
+scoped case of the test you chose can never pass. It is also a product gap: when a rule is scoped,
+nothing in say-once points at the CLAUDE.md line that contradicts it.
+**Question:** (1) change tidy so a hand line is also checked against scoped rules (a code change,
+its own lane, with its own tests), and then the test as you chose; or (2) leave tidy, and in the
+scoped case the test only asserts that `say-once block` has no npm line (weaker), with the gap a
+README limit. Recommend (1). The tidy-e2e lane is parked until you answer. Its worktree is removed,
+and its task and critique stay in `plan/s8/tidy-e2e/`.
+
+## Point c's import cycles: seven stay, documented (2026-12-06, refactor-c critique)
+
+On today's main there are 8 import cycles, not the 2 the code review saw. The refactor removes
+main's: Parser moves to cli.py, and no module imports main. The other eight (the critic counted the remaining ones as seven; the test lists eight) are lazy imports, some
+added by the shared-helpers refactor (PR #50). Breaking any of them changes which modules a
+`say-once` command loads, and so which words the secret filter treats as the plugin's own: a
+behaviour change your item 4 forbids. So they stay, each with a comment, and a test fails on any
+new cycle. **No action needed unless you want them removed anyway**, which would be its own lane
+with a careful check of the secret filter.
+
+## 4d, the splitters: merging all three exactly gives no less code (2026-12-06, refactor-d critique)
+
+The critic ran the three splitters (remember, scope, failures) on main. They differ on every axis:
+- whether they respect quotes;
+- whether they work line by line or on the whole command;
+- comments, redirects, heredocs and here-strings;
+- what they do on an error.
+
+Keeping every result exact would put three behaviours behind five or six flags, which is about the
+same size and harder to read. The critic proposes:
+- scope and failures share one shlex helper in scope.py;
+- remember's quote-blind splitter stays, with one comment saying why, as guard's do;
+- the "N of 5" comments go.
+
+A true single splitter needs a behaviour change, which item 4 forbids in this PR. Waiting for the
+owner: the smaller merge, or something else. Meanwhile 4e runs first, since it shares files with 4d.
+
+## Second blind grading: which features to build before the freeze (2026-12-06, about 09:10 UTC)
+
+Triage: `plan/s8/grading-2-triage.md`. The bugs are being fixed now, in two lanes:
+- 8a: a read with `2>/dev/null` is refused once;
+- 8b: the first `npm test` of a session is refused once;
+- 4: a blocked CLAUDE.md rule refuses the plugin's own block append;
+- 10: the scrubber blanks `$VAR` references.
+
+Finding 3 (command rules in CLAUDE.md never get strikes, about 3 h) follows the first lane, because
+it uses the same files.
+
+The missing features, the owner's call before 23:00 CET, are:
+- 1, a git-tag end condition (2 h);
+- 2, learning from an ImportError (0.75 h);
+- 7, stale learned rules after a rename (1.5 h);
+- 6, "who" can be someone other than the typing person (1 h);
+- 5, contradictions with CLAUDE.md (2 h);
+- 9, the repeated stale-line question (1.5 h).
+
+Also open:
+- 4d (the splitters) and the status command. The author recommends dropping 4d, which is cosmetic,
+  so the status command can start today.
+- The TZ=UTC half of finding 2 reverses ADR 0008, so it is not for today.
+
+**Added after the fix-lane critique (about 09:40 UTC):**
+- **8b, the first `npm test` refused once.** The fix would let a rule's exact own command through on
+  its first use, when the rule recommends it. That flips the test case `23_same_as_prefix` ("Use
+  `npm publish`" must refuse a bare `npm publish`), which was added only to exercise the
+  strictly-longer check. Yes: test 23 changes by the owner's ruling. No: the first run stays refused
+  once. Held until the owner answers.
+- **4.** The lane fixes only the misleading refusal text. Letting a Bash append through is unsafe:
+  an append to a file with no final newline joins the blocked line and ends its block.
+- **The short-Bearer leak.** A 16-character Bearer token was not scrubbed on main. The author
+  treats it as a blocker, and it is fixed in the secret lane as its own commit.

@@ -144,6 +144,59 @@ on both Opus and Sonnet.
 - When this is done, update plan/status.md and tell the owner which install form was verified,
   and how.
 
+### Before the refactors (owner, 2026-12-06, about 05:20 UTC; drafted by the planning session, agreed by the owner)
+
+1. rg off the read-only list now, as a small fix. Its `--pre` runs a program, and "unverified means
+   checked". Add an attack test with --pre. Apply the same test to every other listed command:
+   refuse each option that runs a program or writes a file, or take the command off the list. Tell
+   the owner which commands stay. Lane: `plan/s8/readonly-list/`.
+2. Before the refactors, triage the two live tests that fail on main: which tests, which model,
+   since which commit, and the likely cause. Cap it at 30 minutes. Fix it if it is small; otherwise
+   tell the owner before going on.
+3. The README lane starts no later than 17:00 CET (16:00 UTC) today, whatever is in flight.
+
+### Owner answers (2026-12-06, about 05:50 UTC; drafted by the planning session, agreed by the owner)
+
+1. npm/pnpm test: option (a). Branch the CLAUDE.md checks on the pnpm rule's scope. In the scoped
+   case, `say-once tidy` reports the hand line as contradicting the active pnpm rule, and `say-once
+   block` has no npm line. Keep the marker check for an unscoped rule. Exclude the owner's global
+   CLAUDE.md as test_s8_jobs23 does. If tidy does not report the contradiction, tell the owner before
+   changing tidy. Lane: `plan/s8/tidy-e2e/`.
+2. Auto mode and unblock go in the README's limits. Say that say-once's own hook needs the rule id
+   and "unblock" in the person's own message.
+3. `add --supersedes` stays. When it retires a rule, Claude tells the person in the same turn which
+   rule was replaced; the skill gets one line if it lacks it (it does: lane
+   `plan/s8/skill-supersede/`). This also goes in the README's limits.
+4. The owner deletes the old /tmp folders. The test leak is still fixed in a refactor lane.
+5. The README lane starts no later than 17:00 CET (16:00 UTC) today, in its own worktree, even if
+   refactors or status are in flight. plan/status.md lists it last.
+
+Then on with the refactors.
+
+### Owner answers (2026-12-06, about 06:30 UTC; drafted by the planning session, agreed by the owner)
+
+- The supersede check accepts the rule's id or its text. Keep it.
+- tidy, option (1), scoped tight. tidy only reports and never edits CLAUDE.md. A hand line is checked
+  against a scoped rule only when the line names the rule's own command or keyword. The hint after
+  `add` uses the same check. Unit tests: scoped plus contradicting line is reported; scoped plus an
+  unrelated line is not; unscoped behaviour is unchanged. Mutation-check the new condition. Then the
+  tidy-e2e test as chosen in (a).
+- If this lane and the shared-helpers refactor touch the same files, run them one after the other,
+  tidy first. One fix round, as usual. The refactor-b executor was stopped (uncommitted work kept in
+  its worktree) and resumes after the tidy lane lands, with main merged in. Lane:
+  `plan/s8/tidy-scoped/`.
+
+### Owner answers (2026-12-06, about 07:15 UTC; drafted by the planning session, agreed by the owner)
+
+- The tidy live check passes on the plugin's own output (the hint after add, or tidy's report).
+  Claude deleting the line afterwards is the outcome wanted. The re-run keeps both outputs in the
+  log.
+- Widen the scoped check, small: also flag a hand line when it and the rule's text share a command
+  name as a whole word (pnpm must not match npm). Report only. One fix round. If it is not landed by
+  20:00 CET (19:00 UTC), drop the widening, keep the known limit in the README, and move on. The
+  README lane is not delayed for it.
+- The executor's one `git stash` is fine as handled.
+
 One fix round stands. A guard that needs more than two rounds stops and becomes a known limit.
 
 ## Process for this repo
