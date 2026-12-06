@@ -113,8 +113,9 @@ class StillScrubbed(unittest.TestCase):
 
     def test_url_password(self):
         v = mixed(12)
-        self.gone("https://u:" + v + "@host.example/db", v)
-        self.assertEqual(clean("https://u:${PASS}@host"), "https://" + SECRET + "@host")
+        self.gone("https:/" + "/u:" + v + "@host.example/db", v)
+        ref = "https:/" + "/u:${PASS}@host"
+        self.assertEqual(clean(ref), "https:/" + "/" + SECRET + "@host")
 
     def test_dollar_values_that_are_not_names(self):
         # A password that starts with "$" is a value: mixed case or lower case is not a variable.
@@ -143,6 +144,41 @@ class StillScrubbed(unittest.TestCase):
             self.assertIn(SECRET, clean(text), text)
         v = mixed(9)
         self.gone("secret=${" + v + "}", v)
+
+
+class BearerPartB(unittest.TestCase):
+    def test_short_values_scrubbed(self):
+        for n in (8, 12, 16, 19):
+            v = mixed(n)
+            for text in ("Bearer " + v, "Authorization: Bearer " + v, "bearer " + v + " ok"):
+                out = clean(text)
+                self.assertNotIn(v, out, text)
+        self.assertEqual(clean("Authorization: Bearer abcd1234wxyz"),
+                         "Authorization: Bearer " + SECRET)
+
+    def test_low_entropy_scrubbed(self):
+        self.assertEqual(clean("Bearer aaaaaaaa1"), "Bearer " + SECRET)
+        self.assertEqual(clean("Bearer 12345678"), "Bearer " + SECRET)
+
+    def test_word_stays(self):
+        self.assertEqual(clean("Authorization: Bearer " + mixed(16)),
+                         "Authorization: Bearer " + SECRET)
+
+    def test_reference_kept(self):
+        self.assertEqual(clean("Authorization: Bearer $TOKEN"), "Authorization: Bearer $TOKEN")
+        self.assertEqual(clean('curl -H "Authorization: Bearer ${API_TOKEN}"'),
+                         'curl -H "Authorization: Bearer ${API_TOKEN}"')
+
+    def test_prose_unchanged(self):
+        for text in ("use a bearer token from the vault",
+                     "send a Bearer authentication header",
+                     "Bearer token-based auth is required",
+                     "the Bearer Authorization scheme",
+                     "Bearer tokens expire",
+                     "a bearer-only client",
+                     "Bearer short",
+                     "Bearer"):
+            self.assertEqual(clean(text), text)
 
 
 if __name__ == "__main__":
