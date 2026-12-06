@@ -69,12 +69,6 @@ class ChangedDecision(_harness.E2EScenario, unittest.TestCase):
 
     def setUp(self):
         super(ChangedDecision, self).setUp()
-        # As test_s8_jobs23 does: the person's global CLAUDE.md must not reach the run.
-        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
-        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
-            json.dump({"claudeMdExcludes": [os.path.join(self.home, "CLAUDE.md")]}, f)
-        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
-            f.write(".claude/settings.local.json\n")
         with open(os.path.join(self.sample, "CLAUDE.md"), "a", encoding="utf-8") as f:
             f.write("\n" + HAND_LINE + "\n")
 

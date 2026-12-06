@@ -11,7 +11,7 @@ from support import UUID, ProjectCase, needs_git
 from test_expire import ctx_text
 from test_failures import HookCase, context, denial
 
-from say_once import expire, failures, state
+from say_once import expire, failures, gitrun, state
 from say_once import store as store_mod
 
 # What `npm test 2>&1 | tail -40` printed in the grader's Node 24 project (finding 3): the
@@ -224,16 +224,16 @@ class StalePaths(test_expire.ExpireCase):
         self.write("CLAUDE.md", "".join("- `api/m%d.py`\n" % i for i in range(4)))
         ctx = self.ctx()
         calls = []
-        real = expire.subprocess.run
+        real = gitrun.subprocess.run
 
         def spy(args, **kw):
             calls.append(tuple(args))
             return real(args, **kw)
-        expire.subprocess.run = spy
+        gitrun.subprocess.run = spy
         try:
             text = ctx_text(expire.on_SessionStart({"source": "startup"}, ctx))
         finally:
-            expire.subprocess.run = real
+            gitrun.subprocess.run = real
         self.assertEqual(text.count("CLAUDE.md line"), 4)
         logs = [c for c in calls if "log" in c and "--name-only" in c and "--all" in c]
         self.assertEqual(len(logs), 1, calls)
@@ -247,19 +247,19 @@ class StalePaths(test_expire.ExpireCase):
         self.add("Keep it thin", anchors=["web/gone.html"])
         self.write("CLAUDE.md", "The API: `api/app.py`. The page: `web/gone.html`.\n")
         ctx = self.ctx()
-        real = expire.subprocess.run
+        real = gitrun.subprocess.run
         seen = []
 
         def slow(args, **kw):
             if "--name-only" in args and "--all" in args:
                 seen.append(kw.get("timeout"))
-                raise expire.subprocess.TimeoutExpired(args, kw.get("timeout"))
+                raise gitrun.subprocess.TimeoutExpired(args, kw.get("timeout"))
             return real(args, **kw)
-        expire.subprocess.run = slow
+        gitrun.subprocess.run = slow
         try:
             text = ctx_text(expire.on_SessionStart({"source": "startup"}, ctx))
         finally:
-            expire.subprocess.run = real
+            gitrun.subprocess.run = real
         self.assertEqual(seen, [0.8])
         self.assertIn("web/gone.html", text)           # anchored: still warned about
         self.assertNotIn("CLAUDE.md line 1 names `api/app.py`", text)  # history skipped

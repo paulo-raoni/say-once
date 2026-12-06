@@ -40,7 +40,6 @@ _PLACEHOLDER = re.compile(
     re.I)
 _STATE_FILE = "backstop.json"
 _KEY_FILE = "backstop.key"
-_SESSION_KEYS = ("bs_base", "bs_told", "bs_blocked")
 
 
 # ---------------------------------------------------------------- files to look at
@@ -285,10 +284,6 @@ def judge_file(text, env_values):
         out.append((index + 1, bool(STRONG.intersection(found)),
                     "\0".join(by_line[index] + [lines[index].strip()]), _kind(found)))
     return out
-
-
-# The old private name, kept for a test that still calls it (S8 item 4e removes it).
-_judge_file = judge_file
 
 
 # ---------------------------------------------------------------- stored state

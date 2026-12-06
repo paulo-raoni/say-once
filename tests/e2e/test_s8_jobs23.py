@@ -54,15 +54,6 @@ class Sample(_harness.E2EScenario):
     SLICE = "s8j23"
     TOOLS = "Bash Edit Write Read"
 
-    def setUp(self):
-        super().setUp()
-        # As the blind grader did: the person's global CLAUDE.md must not reach the run.
-        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
-        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
-            json.dump({"claudeMdExcludes": [os.path.join(self.home, "CLAUDE.md")]}, f)
-        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
-            f.write(".claude/settings.local.json\n")
-
     def write(self, rel, text):
         path = os.path.join(self.sample, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)

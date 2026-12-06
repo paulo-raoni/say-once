@@ -1,7 +1,7 @@
 """say-once dispatcher: `say-once hook <Event>` for hooks, `say-once <sub> ...` for the CLI.
 
-Hooks fail open: a module that raises is skipped with one stderr line (module name and
-exception type only); an error in the dispatcher itself means exit 0 and empty stdout.
+Hooks fail open: a module that raises, or is missing, is skipped with one stderr line (module
+name and exception type only); an error in the dispatcher itself means exit 0 and empty stdout.
 Stdout carries only the hook JSON. No stderr line ever holds hook input or a value.
 """
 
@@ -74,23 +74,17 @@ def build_ctx(hook, payload=None):
 
 
 def _load(name):
-    try:
-        return importlib.import_module("say_once." + name)
-    except ModuleNotFoundError as e:
-        if e.name == "say_once." + name:
-            return None
-        raise
+    return importlib.import_module("say_once." + name)
 
 
 def _modules():
     for name in MODULES:
         try:
             mod = _load(name)
-        except Exception as e:  # a module that fails to import is skipped, not fatal
+        except Exception as e:  # a module that is missing or fails to import is skipped, loudly
             err(name, e)
             continue
-        if mod is not None:
-            yield name, mod
+        yield name, mod
 
 
 def _cap(text, limit):

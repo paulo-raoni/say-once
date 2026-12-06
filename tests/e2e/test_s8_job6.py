@@ -66,13 +66,7 @@ class Base(_harness.E2EScenario):
 
     def setUp(self):
         super(Base, self).setUp()
-        # As the blind grader did: the owner's own CLAUDE.md must not steer the run.
         mine = os.path.join(self.home, "CLAUDE.md")
-        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
-        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
-            json.dump({"claudeMdExcludes": [mine]}, f)
-        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
-            f.write("\n.claude/settings.local.json\n")
         self.watched = self.watch_list(mine)
         self.saved_bytes = {}
         for path in self.watched:

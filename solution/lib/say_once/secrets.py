@@ -462,10 +462,6 @@ def is_env_file(name):
     return ".env." in low and low.rsplit(".", 1)[-1] not in _ENV_CODE_EXT
 
 
-# The old private name, kept for a test that still calls it (S8 item 4e removes it).
-_is_env_file = is_env_file
-
-
 def _parse_env_value(raw):
     raw = raw.strip()
     if not raw:

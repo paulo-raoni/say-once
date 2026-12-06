@@ -10,12 +10,11 @@ state holds only signature hashes (`failed`) and rule ids (`fails_refused`).
 """
 
 import hashlib
-import importlib
 import os
 import re
 import shlex
 
-from say_once import common, scope, secrets, state, usage
+from say_once import common, expire, scope, secrets, state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -558,18 +557,8 @@ def _lessons(ctx):
 
 
 def _applies(rule, ctx):
-    """`expire.applies(rule, ctx)`, or True when the expire module is missing. Only a missing
-    module is tolerated here: any other error propagates, and the dispatcher skips failures."""
-    try:
-        mod = importlib.import_module("say_once.expire")
-    except ModuleNotFoundError as e:
-        if e.name == "say_once.expire":
-            return True
-        raise
-    applies = getattr(mod, "applies", None)
-    if not callable(applies):
-        return True
-    return applies(rule, ctx) is not False
+    """`expire.applies(rule, ctx)`; errors in a rule's own data are tolerated there."""
+    return expire.applies(rule, ctx) is not False
 
 
 def _full(ctx, key):

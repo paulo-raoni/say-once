@@ -73,6 +73,8 @@ class ProjectCase(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="say-once-test-")
+        # Bound now, so a setUp entered again in one test still cleans every folder it made.
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.proj = os.path.join(self.tmp, "proj")
         self.data = os.path.join(self.tmp, "data")
         os.makedirs(self.proj)

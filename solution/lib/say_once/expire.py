@@ -21,7 +21,6 @@ import datetime
 import hashlib
 import os
 import re
-import subprocess  # noqa: F401  (tests patch expire.subprocess.run; the calls are in gitrun)
 import time
 
 from say_once import common, gitrun, secrets, state

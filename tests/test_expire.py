@@ -14,7 +14,7 @@ from unittest import mock
 import support
 from support import UUID, clean_env, gh_token, needs_git
 
-from say_once import expire, main, state
+from say_once import expire, gitrun, main, state
 from say_once import store as store_mod
 from say_once.main import Ctx
 
@@ -189,10 +189,10 @@ class AppliesBranch(ExpireCase):
 
         def timeout(*a, **k):
             raise subprocess.TimeoutExpired("git", 3)
-        with mock.patch.object(expire.subprocess, "run", timeout):
+        with mock.patch.object(gitrun.subprocess, "run", timeout):
             self.assertTrue(expire.applies(rule, self.ctx()))
         failed = subprocess.CompletedProcess([], 128, b"", b"")
-        with mock.patch.object(expire.subprocess, "run", return_value=failed):
+        with mock.patch.object(gitrun.subprocess, "run", return_value=failed):
             self.assertTrue(expire.applies(rule, self.ctx()))
 
     @needs_git
