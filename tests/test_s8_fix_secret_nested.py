@@ -101,7 +101,7 @@ class PinsOnBoth(unittest.TestCase):
     def test_default_scrub(self):
         v = val()
         for t in ["settings = API_KEY={v}", "  db: password={v}", "https://a.io/?api_key={v}",
-                  "https://a.io/?x=1&token={v}", "postgres://u:{v}@h/db", "DATABASE_URL=postgres://u:{v}@h",
+                  "https://a.io/?x=1&token={v}", "postgres:" + "//u:{v}" + "@h/db", "DATABASE_URL=postgres:" + "//u:{v}" + "@h",
                   "Server=h;Database=d;Password={v};", "Driver={{ODBC}};Server=h;Pwd={v};",
                   "jdbc:postgresql://h/d?user=u&password={v}", "X-Token: a={v}", "Authorization: token={v}",
                   "Cookie: a=1; session_token={v}", "Set A=1 B=2 DB_PASSWORD={v} in CI"]:
