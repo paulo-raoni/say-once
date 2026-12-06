@@ -148,7 +148,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **No reason given:** Claude saves the rule at once with the reason stored as "not given", then asks
   you why, once. When you answer, it runs `say-once why <id> "<reason>"`, which changes only the
   reason.
-- **You see:** a saved rule id, and a CLAUDE.md change to accept. Ask "what did we agree?" or
+- **You see:** a saved rule id, a line "anchored to `...`" when the text names existing files (see
+  the anchor limits), and a CLAUDE.md change to accept. Ask "what did we agree?" or
   run `/say-once:rules`: each rule comes with who said it, when and why.
 - **Written rules.** A line you already wrote in CLAUDE.md, `.claude/CLAUDE.md`, CLAUDE.local.md or
   `.claude/rules/*.md` that forbids a backticked command or path after "never", "don't" or "avoid",
@@ -180,7 +181,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   fast-forward, or when a branch that had commits of its own is deleted locally and on origin; a squash or rebase merge alone does not end it while the branch still exists.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
-  gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
+  gone is marked `stale`. A rule saved without `--anchor` anchors up to 3 existing files its text
+  names (see "Anchors" under the limits). SessionStart also reads your hand-written CLAUDE.md and tells Claude to
   propose edits for paths in it that no longer exist (up to 5). A condition only you can judge
   (`--until-text`) is raised once per session until you retire the rule. Text like "until the
   redesign branch is merged", saved with no condition, is read as a branch condition when that
@@ -538,8 +540,22 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   read, so the rule keeps its ask line. A `#`, `=` or non-ASCII letter glued before a name makes it
   look up only what follows.
 - A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
-- A rule saved without `--anchor` is not marked stale when a file it names is renamed; only the
-  hand-written CLAUDE.md is checked against the tree.
+- **Anchors.** `say-once add` without `--anchor` anchors the first 3 distinct existing files its text
+  names (in backticks, as a link target, or as a word holding a `/`), and prints one extra line,
+  "anchored to `a`, `b`: if a file is renamed or removed, the rule is flagged stale." With any
+  `--anchor`, only what you gave is anchored. When a file is gone from the default branch, the rule
+  is marked `stale` and stops being shown; SessionStart says so once, with a likely new place if git
+  finds one ("It may now be `...`"). If the file comes back, the rule is active again.
+- A rule that carries a check (`--forbid`, or a text that forbids a command or path so that the
+  plugin derives a block) is never auto-anchored: a stale rule is no longer enforced, so a rename
+  would quietly switch the block off. A rule saved with `--fails` has no check of its own and is
+  anchored like any other if its text names a file.
+- A bare file name (`flags.js`, no `/`) is anchored only when it is in backticks or a link and sits at
+  the project root; written plain, it is not. A folder, a missing file, a URL, a glob and anything
+  outside the project are not anchored.
+- SessionStart prints one stale line per moved file, with no cap: moving 30 files gave about 31
+  lines (8 KB) once. Without git no new place is suggested, and the rule is not marked stale (there
+  is no default branch to check); the line is still printed once.
 - A proposal to fix a stale CLAUDE.md line repeats in each session until it is accepted.
 - A command that runs but fails (an `ImportError` other than a relative import with no known parent
   package, which is noticed, or a test that passes only with `TZ=UTC`) is not
@@ -631,8 +647,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - Session files in the data folder are pruned only after 7 days.
 
 **Not built**
-- Learning from a failure that is not a command that cannot run, and stale detection for learned
-  rules, are not built. Nothing in this README describes them as working.
+- Learning from a failure that is not a command that cannot run is not built.
+- Stale detection for learned rules is partly built: a learned rule (`--fails`) is anchored to the
+  files its text names, so a rename can mark it stale. A rule whose text names no existing file, and
+  any rule that carries a check, has no anchor and is never marked stale. Nothing in this README describes the rest as
+  working.
 
 ## Troubleshooting
 
