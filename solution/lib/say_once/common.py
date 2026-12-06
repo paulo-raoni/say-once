@@ -77,16 +77,29 @@ def store(ctx):
     """A Store for the project whose `list` reads the rule list through the per-dispatch cache."""
     from say_once import store as store_mod
     st = store_mod.Store(ctx.root, now=ctx.now)
-    st.list = lambda status=None: rules(ctx, status, st.root)
+    read = st.list  # the Store's own, which reads the files
+    st.list = lambda status=None: rules(ctx, status, st.root, read)
     return st
 
 
-def rules(ctx, status=None, root=None):
+def _folder_stamp(root):
+    """What the rules folder looks like from outside: its mtime, inode and size, or None."""
+    import os
+    try:
+        st = os.stat(os.path.join(root, ".say-once", "rules"))
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_ino, st.st_size)
+
+
+def rules(ctx, status=None, root=None, read=None):
     """The rules, as `Store.list(status)` gives them, read from disk once per dispatch.
 
-    The whole list is read once and kept on `ctx`, so it goes when the dispatch's ctx does; any
-    write through any Store (store.writes() moves) drops it. Every call returns a fresh deep copy,
-    so a caller that changes a rule cannot change what the next caller reads.
+    The whole list is read once and kept on `ctx`, so it goes when the dispatch's ctx does. It is
+    dropped on any write through any Store (store.writes() moves), and also when the rules folder
+    itself changed (a rule file replaced or removed by another process, or between two calls that
+    share one ctx, as a test's handler calls do). Every call returns a fresh deep copy, so a caller
+    that changes a rule cannot change what the next caller reads.
     """
     from say_once import store as store_mod
     root = ctx.root if root is None else root
@@ -94,10 +107,11 @@ def rules(ctx, status=None, root=None):
     if not isinstance(held, dict):
         held = {}
         ctx._say_once_rules = held
-    gen = store_mod.writes()
+    key = (store_mod.writes(), _folder_stamp(root))
     entry = held.get(root)
-    if entry is None or entry[0] != gen:
-        # a plain Store: its `list` is the one that reads the files
-        entry = (gen, store_mod.Store(root, now=ctx.now).list(None))
+    if entry is None or entry[0] != key:
+        if read is None:
+            read = store_mod.Store(root, now=ctx.now).list
+        entry = (key, read(None))
         held[root] = entry
     return [copy.deepcopy(r) for r in entry[1] if status is None or r["status"] == status]
