@@ -571,3 +571,7 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Revision 4 of TASK.md. `origin/main` m
   The Linear test stays.
 - **Fail-first:** with the nested pass moved back before entropy, 5 tests fail (the entropy case, the
   fuzz, the shapes, the repo strings, the older property test). Reverted; tree clean; `MUTATION` 0 times.
+
+Gates: suite 1078 tests OK in 50.4 s; `SAY_ONCE_TEST_NO_GIT=1` OK in 48.6 s (the new file has no skip);
+`tests/run-py39` OK, the guarantee tests run there; `claude plugin validate solution` passed with
+warnings; `./check` all PASS (no secrets: 472 files); `git merge-tree` against origin/main clean.
