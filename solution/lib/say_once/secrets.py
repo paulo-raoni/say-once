@@ -155,7 +155,7 @@ _SHORT_VALUE = 4
 # The name is judged by is_secret_name.
 _ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|\"'<>`,}\\]*|"
+    r"(\"[^\"\n]*\"|'[^'\n]*'|\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|\"'<>`,\\]*|"
     r"[^\s;&|\"'<>`,}\\]+)")
 
 # A reference to an environment variable, not a value: $NAME or ${NAME} (capitals, digits and

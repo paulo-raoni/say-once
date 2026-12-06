@@ -109,3 +109,23 @@ extracted with `git archive` into scratch (deleted afterwards).
 Finding 1 is a secret that main scrubbed and the branch keeps. Everything else holds: the intended
 references are kept, the corpus shows only intended differences, Part B leaks nothing main scrubbed,
 and the gates are green.
+
+## Fix round
+Executor: Sonnet 5.5 (claude-sonnet-5-5). Commit on top of 64267a8.
+
+- Finding 1 repaired: `}` dropped from the tail class of the `${NAME}` alternative in `_ASSIGN`
+  (secrets.py line 158). Test `test_second_reference_or_brace_before_a_value` holds the reviewer's four cases
+  and `PASSWORD=${A}${B}${C}<value>`. It failed first (`PASSWORD=[secret]}monkey46` kept the value), green after.
+- Prediction (written before the mutation): putting `}` back fails only that new test; every other test,
+  the red-team suites included, stays green. Result: 992 run, exactly 1 failure, that test. Reverted by
+  restoring the repaired file; `git diff` shows only the one-character repair.
+- Gates: suite 992 OK; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK; `claude plugin validate solution`
+  passed with warnings; `./check` all PASS.
+- Finding 3, wording corrected: the "plain words" exemption keeps a token only when it is word-shaped (no digit
+  and no capital inside a run), not "letters in one case". An all-capitals token (`Bearer ABCDEFGHIJKLMNOP`) is
+  scrubbed. Known limit, kept as before by main: `Bearer correcthorsebattery`, `Bearer xkqzvbwmrt`,
+  `Bearer xkqz.vbwm.rtpl`, `Bearer abc~def+gh/ij`, `Bearer a-b_c-d_e-f`.
+- Finding 5, known limit, stays (errs toward scrubbing): prose with a digit after `Bearer` is scrubbed, as in
+  `the Bearer k8s-token is in vault`, `Bearer python3.12`, `Bearer gpt4o-mini`.
+- Finding 4, known limit, not this lane's: `Bearer "ab12cd34ef"` (quoted), `BEARER` in capitals and
+  `Bearer: tok` are kept, as on main.

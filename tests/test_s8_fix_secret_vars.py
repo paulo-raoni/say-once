@@ -138,6 +138,14 @@ class StillScrubbed(unittest.TestCase):
         self.gone("X-Api-Key: $STAGING_API_KEY" + v, v)
         self.gone("X-Api-Key: ${STAGING_API_KEY}" + v, v)
 
+    def test_second_reference_or_brace_before_a_value(self):
+        v = lowdigits()
+        self.gone("PASSWORD=${A}${B}" + v, v)
+        self.gone("password: ${A}${B}" + v, v)
+        self.gone("export DB_PASSWORD=${A}${B}" + v.capitalize(), v.capitalize())
+        self.gone("TOKEN=${T}ab}12xq", "12xq")
+        self.gone("PASSWORD=${A}${B}${C}" + v, v)
+
     def test_odd_braces(self):
         for text in ("secret=${SECRET%%x}", "secret=${SECRET#abcd1234}", "secret=${SECRET/a/b}",
                      "secret=${SECRET:-abcd1234}", "secret=${SECRET"):
