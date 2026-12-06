@@ -70,7 +70,7 @@ runs (see mutation). Nothing in the task was wrong.
 
 ## Visible result
 
-Demo through `say-once hook` (script kept in the scratchpad, replayable from the worktree root: it builds
+Demo through `say-once hook` (script at the end of this file; it builds
 `~/say-once-s8-job6-demo` with `scripts/make-sample`, a `package.json` with `"deploy": "echo deployed"`,
 saves the rule with `--command "npm run deploy"`, feeds the seven events to `say-once hook` with a
 data folder it creates, then `say-once list`, then removes the sample and the data folder; both were
@@ -148,3 +148,38 @@ recommended mention can be excluded in `_forbids_command` instead of making the 
 Nothing blocked. Two small notes: the task names branch `feat/s8-job6-strikes` and worktree `s8-job6`;
 I was dispatched on `feat/s8-job6` in `.worktrees/job6` and used that. The `tidy.py` wording change is in
 the same commit as the other CLAUDE.md wording (task Revision 2 item 6). `README.md` untouched.
+
+## Demo script (replay from the worktree root)
+
+```sh
+set -eu
+R=$(pwd -P); S=~/say-once-s8-job6-demo; D=$(mktemp -d /tmp/job6-data.XXXXXX)
+scripts/make-sample "$S" >/dev/null
+cd "$S"
+cat > package.json <<'J'
+{"name":"demo","scripts":{"deploy":"echo deployed"}}
+J
+SO="$R/solution/bin/say-once"
+export SAY_ONCE_PROJECT="$S"
+"$SO" add --text "never run \`npm run deploy\` by hand; CI deploys" --why "CI owns deploys" --quote "never run npm run deploy by hand" --by person --command "npm run deploy"
+unset SAY_ONCE_PROJECT
+hook() { # event json
+  printf '%s' "$2" | CLAUDE_PROJECT_DIR="$S" CLAUDE_PLUGIN_DATA="$D" "$SO" hook "$1" | python3 -c 'import sys,json
+raw=sys.stdin.read()
+if not raw.strip(): print("  (no output)")
+else:
+  o=json.loads(raw)["hookSpecificOutput"]; print("  ",o.get("permissionDecision",""),(o.get("permissionDecisionReason") or o.get("additionalContext",""))[:230])'
+}
+P='"session_id":"123e4567-e89b-42d3-a456-426614174000","cwd":"'$S'"'
+bash_ev() { hook "$1" '{'"$P"',"tool_name":"Bash","tool_input":{"command":"npm run deploy"}}'; }
+prompt() { hook UserPromptSubmit '{'"$P"',"prompt":"run it anyway"}'; }
+echo "1 PreToolUse (refused once)"; bash_ev PreToolUse
+echo "2 PreToolUse again (passes)"; bash_ev PreToolUse
+echo "3 PostToolUse (strike 1)"; bash_ev PostToolUse
+echo "4 UserPromptSubmit"; prompt
+echo "5 PostToolUse (strike 2, block)"; bash_ev PostToolUse
+echo "6 UserPromptSubmit"; prompt
+echo "7 PreToolUse (denied)"; bash_ev PreToolUse
+echo "say-once list"; SAY_ONCE_PROJECT="$S" "$SO" list
+cd "$R"; rm -rf "$D" "$S"
+```
