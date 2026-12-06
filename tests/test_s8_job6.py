@@ -213,10 +213,12 @@ class UnscopedCommandStrikes(HookBase):
 
     def test_nothing_else_in_free_text_gets_a_pattern(self):
         for text in ("never run git rebase on main", "never use floats for money",
-                     "we use pnpm", "never run npm install without --frozen-lockfile"):
+                     "we use pnpm", "never run npm install without --frozen-lockfile",
+                     "never run `npm publish` without approval"):
             with self.subTest(text=text):
                 rid = self.saved(text)
-                for command in ("git rebase main", "git rebase", "npm install", "pnpm install",
+                for command in ("git rebase main", "git rebase", "npm install", "npm publish",
+                                "pnpm install",
                                 "python float.py"):
                     self.run_in_turn(command)
                 rule = self.read_rule(rid)
@@ -236,8 +238,7 @@ class ComplaintLine(HookBase):
     def line(self):
         return self.turn(COMPLAINT).get("additionalContext", "")
 
-    @needs_git
-    def test_a_strike_the_hook_counted_is_shown_and_not_to_be_repeated(self):
+    def migrations_rule(self):
         for args in (("config", "user.name", "t"), ("config", "user.email", "t@t")):
             subprocess.run(["git", "-C", self.proj] + list(args), check=True, env=clean_env())
         page = self.write("migrations/001_init.sql", "colum\n")
@@ -247,6 +248,19 @@ class ComplaintLine(HookBase):
         rid = self.saved("Never edit files in migrations/ by hand: applied migrations are "
                          "immutable", "--path", "migrations/**")
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": page}})
+        return rid, page
+
+    @needs_git
+    def test_a_read_of_the_migration_is_not_a_strike(self):
+        rid, page = self.migrations_rule()
+        self.turn("look")
+        self.post("cat migrations/001_init.sql")
+        self.post("", tool="Read", file_path=page)
+        self.assertEqual(self.strikes(rid), 0)
+
+    @needs_git
+    def test_a_strike_the_hook_counted_is_shown_and_not_to_be_repeated(self):
+        rid, page = self.migrations_rule()
         self.turn("fix it")
         self.run_hook("PostToolUse", {"tool_name": "Edit", "tool_input": {
             "file_path": page, "old_string": "colum", "new_string": "column"}})
