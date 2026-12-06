@@ -43,10 +43,13 @@ _MODES = ("remind", "block")
 
 def _enforce():
     """enforce, loaded at call time: it imports this module."""
+    # Loaded by name; the cycle enforce <-> written stays: a top-level import would load written
+    # (and tidy) in every process that loads enforce, and change what secrets.own_text returns.
     return importlib.import_module("say_once.enforce")
 
 
 def _tidy():
+    # Loaded by name; the cycle remember -> written -> tidy -> remember stays, for the same reason.
     return importlib.import_module("say_once.tidy")
 
 
@@ -106,6 +109,12 @@ def _read_file(path):
         return None
 
 
+def read_file(path):
+    """The text of a source file, or None. Other modules call this one; it goes through
+    `_read_file`, so a test that patches `_read_file` still sees every call."""
+    return _read_file(path)
+
+
 def readable(rel, text):
     """True when the reader would still read `text` as the content of the file `rel`: not over the
     size limit and, for a rules file, no `paths:` front matter."""
@@ -124,7 +133,7 @@ def _scoped_front_matter(text):
 # ---------------------------------------------------------------- the extractor
 
 def _plain(enforce, line):
-    return " ".join(enforce._plain_words(line).split())
+    return " ".join(enforce.plain_words(line).split())
 
 
 def _tail_ok(plain, prefix):
@@ -132,10 +141,10 @@ def _tail_ok(plain, prefix):
     a plain ban ("by hand", "in this repo"): "on main" or "from a laptop" make the line vague."""
     enforce = _enforce()
     pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
-    allowed = enforce._CMD_TAIL | _FILLER
+    allowed = enforce.CMD_TAIL | _FILLER
     found = False
     for m in re.finditer(pattern, plain, re.I):
-        end = enforce._CLAUSE_END.search(plain, m.end())
+        end = enforce.CLAUSE_END.search(plain, m.end())
         rest = plain[m.end():end.start() if end else len(plain)]
         for word in rest.split():
             if word.strip(".,;:!?()\"'").lower() not in allowed:
@@ -156,14 +165,14 @@ def _directly_banned(plain, span):
     found = False
     for m in re.finditer(pattern, plain, re.I):
         start = 0
-        for c in enforce._CLAUSE_END.finditer(plain, 0, m.start()):
+        for c in enforce.CLAUSE_END.finditer(plain, 0, m.start()):
             start = c.end()
         words = [w.strip(".()\"'").lower() for w in plain[start:m.start()].split()]
         while words and words[-1] in _DIRECT_VERBS:
             words.pop()
-        direct = bool(words) and (words[-1] in enforce._NEGATIONS
+        direct = bool(words) and (words[-1] in enforce.NEGATIONS
                                   or words[-2:] == ["instead", "of"])
-        if not (direct or enforce._BANNED_AFTER.search(plain[m.end():])):
+        if not (direct or enforce.BANNED_AFTER.search(plain[m.end():])):
             return False
         found = True
     return found
@@ -172,17 +181,17 @@ def _directly_banned(plain, span):
 def _command_check(line, enforce):
     plain = _plain(enforce, line)
     found = []
-    for m in enforce._BACKTICKED.finditer(line):
+    for m in enforce.BACKTICKED.finditer(line):
         span = " ".join(m.group(1).split())
-        if span and enforce._CMD_WORD.match(span.split()[0]) \
-                and span.split()[0].lower() in enforce._TOOLS:
+        if span and enforce.CMD_WORD.match(span.split()[0]) \
+                and span.split()[0].lower() in enforce.TOOLS:
             found.append((m.start(), span))
     for m in _USE_NOT.finditer(plain):
         a, b = m.group(1).lower(), m.group(2).lower()
-        if a in enforce._TOOLS and b in enforce._TOOLS:
+        if a in enforce.TOOLS and b in enforce.TOOLS:
             found.append((m.start(2), m.group(2)))
     for _, span in sorted(found):
-        if enforce._forbids_command(plain, span) and _directly_banned(plain, span) \
+        if enforce.forbids_command(plain, span) and _directly_banned(plain, span) \
                 and _tail_ok(plain, span):
             return {"tool": "Bash", "prefix": span}
     return None
@@ -191,7 +200,7 @@ def _command_check(line, enforce):
 def _path_check(line, root, enforce):
     from say_once import scope
     text = _AVOID.sub("never ", line)
-    for m in enforce._BACKTICKED.finditer(line):
+    for m in enforce.BACKTICKED.finditer(line):
         span = m.group(1).strip()
         if not span or " " in span or span.startswith(("/", "~")) or ".." in span \
                 or "://" in span:
@@ -217,7 +226,7 @@ def extract_line(line, root, env=None):
         return None
     if env is None:
         env = secrets.load_env_values(root)
-    if enforce._holds_secret(check.get("prefix") or check.get("glob"), env):
+    if enforce.holds_secret(check.get("prefix") or check.get("glob"), env):
         return None
     return check
 
@@ -266,7 +275,7 @@ def _scan(root, env):
         if text is None or (rel.startswith(".claude/rules/") and _scoped_front_matter(text)):
             continue
         for _, line in _tidy().instruction_lines(text):
-            for m in enforce._BACKTICKED.finditer(line):
+            for m in enforce.BACKTICKED.finditer(line):
                 ticks.add(" ".join(m.group(1).split()))
         for n, rid, check, shown in _lines(text, root, env):
             key = _key(check)
@@ -469,7 +478,7 @@ def load(ctx, force=False, texts=False, blame=False, saved=None):
                 pass
         return [_rule(e, states) for e in entries if not e.get("covered")]
     try:
-        with state._locked(path):
+        with state.locked(path):
             led = _read_ledger(path)
             return _refresh(ctx, path, led, sig, saved, states, blame)
     except OSError:
@@ -538,7 +547,7 @@ def session_line(ctx, active_saved, scrub):
     if not data_dir:
         return None
     path = os.path.join(data_dir, LEDGER)
-    with state._locked(path):
+    with state.locked(path):
         led = _read_ledger(path)
         seen = led["saved_seen"]
         names = []
@@ -583,7 +592,7 @@ def note_saved(ctx, active_saved):
     seen = _read_ledger(path)["saved_seen"]
     if seen is not None and set(ids) <= set(seen):
         return
-    with state._locked(path):
+    with state.locked(path):
         led = _read_ledger(path)
         led["saved_seen"] = sorted(set(led["saved_seen"] or []) | set(ids))
         _write_ledger(path, led)

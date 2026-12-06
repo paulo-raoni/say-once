@@ -14,7 +14,7 @@ import sys
 
 from say_once import common, gitrun, secrets, state
 from say_once import store as store_mod
-from say_once.main import Parser
+from say_once.cli import Parser
 
 # ---------------------------------------------------------------- cues
 
@@ -118,17 +118,17 @@ def _scrubbed_rule(rule, env):
     every .env value. A line made of them is then composed without scrubbing it as prose."""
     clean = dict(rule)
     for key in ("text", "why", "said_by_name"):
-        clean[key] = _scrub(rule[key], env)
+        clean[key] = scrub(rule[key], env)
     return clean
 
 
-def _scrub(text, env):
+def scrub(text, env):
     """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
     clean, _ = secrets.scrub(text, env)
     return clean
 
 
-def _block_report(store, root, rules=None, env=None):
+def block_report(store, root, rules=None, env=None):
     """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
     project's .env values when the caller already loaded them."""
     rules = store.list() if rules is None else rules
@@ -159,7 +159,7 @@ def _block_report(store, root, rules=None, env=None):
     if left_out:
         lines.append("Not in CLAUDE.md, injected at start: "
                      + ", ".join(r["id"] for r in left_out))
-    return _scrub("\n".join(lines), env)
+    return scrub("\n".join(lines), env)
 
 
 def say(ctx, text, fields_scrubbed=False):
@@ -211,8 +211,8 @@ def cmd_add(argv, ctx):
     if a.forbid is not None:
         if not a.path:
             return fail("--forbid needs --path: the folder where this code is not allowed")
-        from say_once import enforce  # lazy: enforce imports this module
-        if enforce._holds_secret(a.forbid, secrets.load_env_values(ctx.root)):
+        from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
+        if enforce.holds_secret(a.forbid, secrets.load_env_values(ctx.root)):
             return fail("a check cannot hold a secret")
         check = {"tool": "Write", "glob": a.path[0].strip(), "forbid": a.forbid}
 
@@ -245,7 +245,7 @@ def cmd_add(argv, ctx):
         if store.get(rid) is None:
             return fail("--supersedes names no rule in this project")
 
-    from say_once import enforce, written  # lazy: enforce imports this module
+    from say_once import enforce, written  # lazy: enforce imports this module (cycle kept)
     probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
                                        "keywords": a.keyword}, "check": check}
     copy = written.find(ctx.root, a.text, check or enforce.derive_command_check(probe)
@@ -272,7 +272,7 @@ def cmd_add(argv, ctx):
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
     if rule["scope"]["paths"]:  # only a path rule can get a check; skip the import otherwise
-        from say_once import enforce  # lazy: enforce imports this module
+        from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
         check = enforce.derive_check(rule)
     if check:
         try:
@@ -302,7 +302,7 @@ def cmd_add(argv, ctx):
         say(ctx, "This rule applies across this project, so it belongs in the project's own "
              "CLAUDE.md at the project root (next to .say-once/), never in ~/.claude/CLAUDE.md "
              "or a CLAUDE.md above the project.")
-        say(ctx, _block_report(store, ctx.root, env=env))
+        say(ctx, block_report(store, ctx.root, env=env))
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
     return 0
@@ -310,9 +310,9 @@ def cmd_add(argv, ctx):
 
 def _report_code_check(ctx, rule):
     """After `add --forbid`: say what the check does, and show where the code is already."""
-    from say_once import enforce  # lazy: enforce imports this module
+    from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
     env = secrets.load_env_values(ctx.root)
-    code, glob = (_scrub(rule["check"][k], env) for k in ("forbid", "glob"))
+    code, glob = (scrub(rule["check"][k], env) for k in ("forbid", "glob"))
     say(ctx, "backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
              "`say-once check` lists where it is broken now. Only the first --path gets the "
              "check." % (code, glob), fields_scrubbed=True)
@@ -343,7 +343,7 @@ def cmd_why(argv, ctx):
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     if store_mod.is_global(rule):
-        say(ctx, _block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root))
     return 0
 
 
@@ -363,11 +363,11 @@ def cmd_list(argv, ctx):
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
         if bits:
-            say(ctx, _scrub("    scope " + "; ".join(bits), env))
+            say(ctx, scrub("    scope " + "; ".join(bits), env))
         check = rule.get("check") or {}
         if check.get("forbid"):
-            say(ctx, "    check: forbids %s in %s" % (_scrub(check["forbid"], env),
-                                                     _scrub(check.get("glob", ""), env)),
+            say(ctx, "    check: forbids %s in %s" % (scrub(check["forbid"], env),
+                                                     scrub(check.get("glob", ""), env)),
                 fields_scrubbed=True)
     _, left_out = store_mod.block_rules(rules)
     if left_out:
@@ -390,9 +390,9 @@ def cmd_forget(argv, ctx):
     if rule["status"] in ended:
         reason = rule.get("status_reason") or "no reason recorded"
         say(ctx, "rule %s already ended (%s: %s); nothing changed"
-            % (a.id, rule["status"], _scrub(reason, store.env_values)))
+            % (a.id, rule["status"], scrub(reason, store.env_values)))
         if store_mod.in_block_on_disk(ctx.root, rule):
-            say(ctx, _block_report(store, ctx.root))
+            say(ctx, block_report(store, ctx.root))
         return 0
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
@@ -402,7 +402,7 @@ def cmd_forget(argv, ctx):
         return fail(str(e))
     say(ctx, "retired %s" % a.id)
     if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        say(ctx, _block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root))
     return 0
 
 
@@ -411,7 +411,7 @@ def cmd_block(argv, ctx):
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
     store = common.store(ctx)
-    say(ctx, _block_report(store, ctx.root))
+    say(ctx, block_report(store, ctx.root))
     return 0
 
 
@@ -437,7 +437,7 @@ def on_SessionStart(payload, ctx):
         if skipped:
             # File names are not rule fields: scrub them here with every .env value and the
             # prose rule, because the answer is marked as "fields scrubbed" below.
-            names = _scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
+            names = scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
             parts.append("say-once skipped rule files it could not read: %s." % names)
     parts.append(PROTOCOL)
 

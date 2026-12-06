@@ -24,7 +24,7 @@ import time
 
 from say_once import common, gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
-from say_once.main import Parser
+from say_once.cli import Parser
 
 STRUCK = "struck"          # ids struck automatically this turn
 ANNOUNCED = "announced"    # ids whose block was announced this session
@@ -75,7 +75,7 @@ def _env(ctx):
 
 
 def _rules(ctx):
-    return [r for r in common.store(ctx).list("active") if scope._applies(r, ctx)]
+    return [r for r in common.store(ctx).list("active") if scope.applies(r, ctx)]
 
 
 def _has_state(ctx):
@@ -87,7 +87,7 @@ def _check_text(rule):
     return check.get("prefix") or check.get("glob") or ""
 
 
-def _blocks_what(rule, scrub=scope._plain):
+def _blocks_what(rule, scrub=scope.plain):
     """What a block on this rule refuses, in words: the folder, or the code added there."""
     check = rule["check"] or {}
     if check.get("forbid"):
@@ -103,6 +103,8 @@ def _content_words(text):
 def _written():
     """The written-rules module, loaded when first needed (a hook that never reads a CLAUDE.md
     line does not pay for it)."""
+    # Lazy; the cycle enforce <-> written stays: it also keeps written out of a hook that reads no
+    # CLAUDE.md line, and a top-level import would change what secrets.own_text returns.
     from say_once import written
     return written
 
@@ -291,23 +293,23 @@ def derive_check(rule):
     return {"tool": "Edit", "glob": paths[0]}
 
 
-_NEGATIONS = frozenset(("never", "don't", "dont", "not", "no", "avoid", "stop", "cannot", "can't",
+NEGATIONS = frozenset(("never", "don't", "dont", "not", "no", "avoid", "stop", "cannot", "can't",
                         "shouldn't", "mustn't"))
 _INSTEAD_OF = _Lazy(r"\binstead\s+of$", re.I)
 _CMD_CONDITIONAL = _Lazy(
     r"\b(?:without|unless|except|before|after|until|if|ask|asking|confirm|approval|approve|"
     r"permission|requires?)\b", re.I)
-_CLAUSE_END = _Lazy(r"[,;:!?]|\.(?:\s|$)")
-_BANNED_AFTER = _Lazy(r"^\s*(?:is|are)\s+(?:forbidden|banned|not\s+allowed|deprecated)\b", re.I)
-_BACKTICKED = _Lazy(r"`([^`\n]+)`")
+CLAUSE_END = _Lazy(r"[,;:!?]|\.(?:\s|$)")
+BANNED_AFTER = _Lazy(r"^\s*(?:is|are)\s+(?:forbidden|banned|not\s+allowed|deprecated)\b", re.I)
+BACKTICKED = _Lazy(r"`([^`\n]+)`")
 _NEGATED_RUN = _Lazy(
     r"\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|can'?t|cannot)\s+"
     r"(?:ever\s+)?(?:run|use)\s+(?P<what>[^,;:!?\n]*?)(?=[,;:!?]|\.(?:\s|$)|$)", re.I)
-_CMD_WORD = _Lazy(r"^[a-z0-9][a-z0-9._-]*$", re.I)
-_CMD_TAIL = frozenset(("by", "hand", "directly", "manually", "yourself", "here", "now", "again",
+CMD_WORD = _Lazy(r"^[a-z0-9][a-z0-9._-]*$", re.I)
+CMD_TAIL = frozenset(("by", "hand", "directly", "manually", "yourself", "here", "now", "again",
                        "anymore", "ever", "locally"))
 # The tools a rule without scope can name by their first word.
-_TOOLS = frozenset((
+TOOLS = frozenset((
     "npm", "npx", "pnpm", "yarn", "bun", "deno", "node", "pip", "pip3", "python", "python3",
     "poetry", "uv", "cargo", "go", "make", "git", "gh", "docker", "docker-compose", "kubectl",
     "terraform", "helm", "brew", "apt", "apt-get", "dotnet", "mvn", "gradle", "bundle", "gem",
@@ -315,18 +317,19 @@ _TOOLS = frozenset((
     "firebase"))
 
 
-def _plain_words(text):
+def plain_words(text):
+    """The text with backticks, double quotes and quoting apostrophes turned into spaces."""
     return re.sub(r"[`\"]|(?<!\w)'|'(?!\w)", " ", text.replace("\u2019", "'"))
 
 
 def _negated_before(clause_before):
     words = clause_before.lower().split()[-4:]
-    if any(w.strip(".()") in _NEGATIONS for w in words):
+    if any(w.strip(".()") in NEGATIONS for w in words):
         return True
     return bool(_INSTEAD_OF.search(" ".join(words)))
 
 
-def _forbids_command(text, prefix):
+def forbids_command(text, prefix):
     """True when every whole-word mention of `prefix` in `text` is negated, there is one, and the
     text holds no condition. `pnpm` holds no mention of `npm`."""
     if not prefix.split() or _CMD_CONDITIONAL.search(text):
@@ -335,11 +338,11 @@ def _forbids_command(text, prefix):
     found = False
     for m in re.finditer(pattern, text, re.I):
         start = 0
-        for c in _CLAUSE_END.finditer(text, 0, m.start()):
+        for c in CLAUSE_END.finditer(text, 0, m.start()):
             start = c.end()
-        end = _CLAUSE_END.search(text, m.end())
+        end = CLAUSE_END.search(text, m.end())
         after = text[m.end():end.start() if end else len(text)]
-        if not (_negated_before(text[start:m.start()]) or _BANNED_AFTER.search(after)):
+        if not (_negated_before(text[start:m.start()]) or BANNED_AFTER.search(after)):
             return False
         found = True
     return found
@@ -348,16 +351,16 @@ def _forbids_command(text, prefix):
 def _free_text_candidates(raw):
     """The command prefixes a rule with no scope may forbid: each backticked span, then each
     "never run/use <tool> <subcommand>" that ends its clause."""
-    for m in _BACKTICKED.finditer(raw):
+    for m in BACKTICKED.finditer(raw):
         span = " ".join(m.group(1).split())
-        if span and _CMD_WORD.match(span.split()[0]):
+        if span and CMD_WORD.match(span.split()[0]):
             yield span
-    for m in _NEGATED_RUN.finditer(_plain_words(raw)):
+    for m in _NEGATED_RUN.finditer(plain_words(raw)):
         words = m.group("what").split()
-        while words and words[-1].lower() in _CMD_TAIL:
+        while words and words[-1].lower() in CMD_TAIL:
             words.pop()
-        if 2 <= len(words) <= 3 and words[0].lower() in _TOOLS \
-                and all(_CMD_WORD.match(w) for w in words):
+        if 2 <= len(words) <= 3 and words[0].lower() in TOOLS \
+                and all(CMD_WORD.match(w) for w in words):
             yield " ".join(words)
 
 
@@ -366,7 +369,7 @@ def derive_command_check(rule):
     if rule.get("check"):
         return None
     scope_ = rule.get("scope") or {}
-    text = " ".join(_plain_words(rule.get("text", "")).split())
+    text = " ".join(plain_words(rule.get("text", "")).split())
     if scope_.get("commands"):
         candidates = scope_["commands"]
     elif store_mod.is_global(rule):
@@ -374,7 +377,7 @@ def derive_command_check(rule):
     else:
         return None
     for prefix in candidates:
-        if isinstance(prefix, str) and _forbids_command(text, prefix):
+        if isinstance(prefix, str) and forbids_command(text, prefix):
             return {"tool": "Bash", "prefix": prefix}
     return None
 
@@ -614,7 +617,7 @@ def _counted(rule):
                                                       STRIKES_TO_BLOCK)
 
 
-def _cue_line(rules, words, ids, wrules=(), scrub=scope._plain):
+def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     scored = []
     for rule in list(rules) + list(wrules):
         overlap = len(words & _content_words(rule["text"])) + (10 if rule["id"] in ids else 0)
@@ -686,7 +689,7 @@ def on_PreToolUse(payload, ctx):
                 elif rule.get("written"):
                     what = _written_body(rule, scrub)
                 else:
-                    what = scope._body(rule, scrub)
+                    what = scope.body(rule, scrub)
                 denies.append(LIFT_REFUSAL % (rid, what, rid))
         for rule in wblocked:
             if breaks(rule, tool, tool_input, ctx.root, cwd) == "sure":
@@ -703,7 +706,7 @@ def on_PreToolUse(payload, ctx):
             elif hit == "maybe":
                 contexts.append("say-once: this command touches `%s`, which rule %s blocks: %s. "
                                 "A write there will be refused."
-                                % (scrub(_check_text(rule)), rule["id"], scope._body(rule, scrub)))
+                                % (scrub(_check_text(rule)), rule["id"], scope.body(rule, scrub)))
         if denies and contexts:
             denies, contexts = denies + contexts, []
         return common.answer(ctx, contexts, denies, fields_scrubbed=True)
@@ -743,7 +746,7 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
         if real not in paths:
             continue
         if tool in ("Write", "Edit", "MultiEdit"):
-            old = written._read_file(real) or ""
+            old = written.read_file(real) or ""
             new = _after_edit(tool, tool_input, old)
             env = _env(ctx)
             if new is not None and written.readable(rule["written"]["file"], new) \
@@ -805,8 +808,8 @@ def _after_edit(tool, tool_input, old):
     return old
 
 
-def _block_body(rule, scrub=scope._plain):
-    return "%s; it blocks %s" % (scope._body(rule, scrub), _blocks_what(rule, scrub))
+def _block_body(rule, scrub=scope.plain):
+    return "%s; it blocks %s" % (scope.body(rule, scrub), _blocks_what(rule, scrub))
 
 
 def _count(payload, ctx, post=False):
@@ -938,7 +941,8 @@ def on_Stop(payload, ctx):
 
 # ---------------------------------------------------------------- CLI
 
-def _holds_secret(value, env):
+def holds_secret(value, env):
+    """True when scrubbing `value` with the .env values `env` changes it."""
     clean, _ = secrets.scrub(value, env)
     return clean != value
 
@@ -971,9 +975,9 @@ def cmd_strike(argv, ctx):
     if value is None or not value.strip():
         return remember.fail("this rule names no command or path to block: pass --command or --path")
     env = store.env_values
-    if _holds_secret(value, env) or (a.forbid is not None and _holds_secret(a.forbid, env)):
+    if holds_secret(value, env) or (a.forbid is not None and holds_secret(a.forbid, env)):
         return remember.fail("a check cannot hold a secret")
-    if a.why and _holds_secret(a.why, env):
+    if a.why and holds_secret(a.why, env):
         return remember.fail("the why of a strike cannot hold a secret")
     if a.command is not None:
         check = {"tool": "Bash", "prefix": value.strip()}
@@ -1067,7 +1071,7 @@ def _listed_files(root, glob):
             if rel:
                 yield rel
         return
-    start = scope._fixed_folders(scope.normalize_pattern(glob, root))
+    start = scope.fixed_folders(scope.normalize_pattern(glob, root))
     for dirpath, dirnames, filenames in os.walk(os.path.join(root, start), followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "node_modules")
         for name in sorted(filenames):
@@ -1114,17 +1118,17 @@ def report_places(ctx, rule, env, limit=None):
     """Print where a code rule is broken now, with every printed field scrubbed. Returns how many
     places break it."""
     check = rule["check"]
-    if _holds_secret(check["forbid"], env) or _holds_secret(check["glob"], env):
+    if holds_secret(check["forbid"], env) or holds_secret(check["glob"], env):
         remember.say(ctx, "rule %s: its check holds a secret, so it was not scanned." % rule["id"])
         return 0
     places, early = scan(ctx.root, check["glob"], check["forbid"])
     shown = places if limit is None else places[:limit]
     if places:
         remember.say(ctx, "rule %s: `%s` in `%s` is already there:" % (
-            rule["id"], remember._scrub(check["forbid"], env), remember._scrub(check["glob"], env)),
+            rule["id"], remember.scrub(check["forbid"], env), remember.scrub(check["glob"], env)),
             fields_scrubbed=True)
     for rel, number in shown:
-        remember.say(ctx, "  %s:%d" % (remember._scrub(rel, env), number), fields_scrubbed=True)
+        remember.say(ctx, "  %s:%d" % (remember.scrub(rel, env), number), fields_scrubbed=True)
     if len(places) > len(shown):
         remember.say(ctx, "  and %d more" % (len(places) - len(shown)))
     if early:

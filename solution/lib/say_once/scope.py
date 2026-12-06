@@ -167,7 +167,7 @@ def relpath_of(path, root, cwd=None):
     return None
 
 
-def _fixed_folders(pattern):
+def fixed_folders(pattern):
     """The leading folders of a glob pattern, up to its first wildcard."""
     parts = _clean(pattern).split("/")
     fixed = []
@@ -389,7 +389,7 @@ def keyword_in(keyword, text):
 
 # ---------------------------------------------------------------- rules
 
-def _applies(rule, ctx):
+def applies(rule, ctx):
     """`expire.applies(rule, ctx)`, loaded at call time. Any failure, a missing module included,
     means the rule applies: a broken expiry check must never hide a rule."""
     try:
@@ -402,7 +402,7 @@ def _applies(rule, ctx):
 
 def _rules(ctx):
     rules = common.rules(ctx, "active")
-    return [r for r in rules if not store_mod.is_global(r) and _applies(r, ctx)]
+    return [r for r in rules if not store_mod.is_global(r) and applies(r, ctx)]
 
 
 def was_shown(ctx, rule_id):
@@ -423,9 +423,9 @@ def _touches(tool, tool_input, root, cwd):
         base = tool_input.get("path") or cwd
         pattern = tool_input.get("pattern") or ""
         if pattern.startswith("/"):
-            target = _fixed_folders(pattern) or "/"
+            target = fixed_folders(pattern) or "/"
         else:
-            fixed = _fixed_folders(pattern)
+            fixed = fixed_folders(pattern)
             target = os.path.join(base, fixed) if fixed else base
         rel = relpath_of(target, root, cwd)
         return [("read", [rel] if rel is not None else [], [])]
@@ -513,11 +513,12 @@ def rules_for_call(payload, ctx):
     return out
 
 
-def _plain(text):
+def plain(text):
+    """The default scrubber: the text as it is."""
     return text
 
 
-def _body(rule, scrub=_plain):
+def body(rule, scrub=plain):
     """The rule as one line. `scrub` cleans each field apart (text, why, who): the scrubber reads
     "token (why: CI ..." as a secret phrase when it sees the joined line, so a caller that scrubs
     the fields first passes the line on without the prose pass."""
@@ -526,13 +527,17 @@ def _body(rule, scrub=_plain):
         scrub(common.who_labeled(rule)), rule["said_at"][:10], rule["id"])
 
 
-def refusal_line(rule, scope, scrub=_plain):
+# The old private name, kept for a test that still calls it (S8 item 4e removes it).
+_body = body
+
+
+def refusal_line(rule, scope, scrub=plain):
     return ("say-once: before this, the rule for `%s`: %s. Retry if your change follows it."
-            % (scrub(scope), _body(rule, scrub)))
+            % (scrub(scope), body(rule, scrub)))
 
 
-def context_line(rule, scope, scrub=_plain):
-    return "say-once: the rule for `%s`: %s." % (scrub(scope), _body(rule, scrub))
+def context_line(rule, scope, scrub=plain):
+    return "say-once: the rule for `%s`: %s." % (scrub(scope), body(rule, scrub))
 
 
 def _mark_shown(ctx, rule_id):

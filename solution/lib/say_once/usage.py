@@ -41,7 +41,7 @@ def _empty():
 
 
 def _load(path):
-    data = state._load(path)
+    data = state.load(path)
     out = _empty()
     if isinstance(data.get("sessions"), list):
         out["sessions"] = [s for s in data["sessions"]
@@ -85,11 +85,11 @@ def _update(ctx, change):
     if path is None:
         return
     try:
-        with state._locked(path):
+        with state.locked(path):
             data = _load(path)
             change(data)
             _trim(ctx, data)
-            state._save(path, data)
+            state.save(path, data)
     except Exception:  # the log is a convenience: it never breaks the hook that feeds it
         pass
 
