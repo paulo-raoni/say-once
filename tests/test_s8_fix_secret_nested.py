@@ -166,7 +166,14 @@ class KnownLimits(unittest.TestCase):
 class Linear(unittest.TestCase):
     """The re-scan stays linear: adversarial chains of 50, 100 and 200 KB finish fast."""
 
+    @staticmethod
+    def timed(t):
+        start = time.perf_counter()
+        clean(t)
+        return time.perf_counter() - start
+
     def test_chains(self):
+        base = {}
         for kb in (50, 100, 200):
             n = kb * 500
             texts = ["a=" * n, "x:x=" * (n // 2), "token=[secret]" * (n // 7), "n=" + "abcdefgh=" * (n // 4),
@@ -178,11 +185,18 @@ class Linear(unittest.TestCase):
                      "x:" + "passcode:in:" * (n // 12), "x:" + "db_pin:in:" * (n // 10),
                      "x:" + "PIN:in:" * (n // 6), 'x: "' + "pin:in:" * (n // 6),
                      "x:" + "api_key:no:" * (n // 10), "x:" + "secret_seed:to:pass:" * (n // 20)]
-            for t in texts:
-                start = time.perf_counter()
-                clean(t)
-                took = time.perf_counter() - start
-                self.assertLess(took, 0.25 * kb / 50, (kb, t[:20], took))
+            for i, t in enumerate(texts):
+                took = min(self.timed(t) for _ in range(2 if kb > 50 else 3))
+                if kb == 50:
+                    base[i] = took
+                    continue
+                # Relative to the same shape at 50 KB, measured in this run, so a slow runner
+                # moves both sides: linear growth is kb / 50, the limit is 3 times that. A
+                # quadratic pass is 4 times over at 100 KB and 16 times at 200 KB (limit 12).
+                # The absolute ceiling is only a backstop, about 20 times a local run.
+                limit = 3 * (kb / 50) * max(base[i], 0.002)
+                self.assertLess(took, limit, (kb, t[:20], took, base[i]))
+                self.assertLess(took, 5 * kb / 50, (kb, t[:20], took))
 
 
 class FixRoundSignedUrls(unittest.TestCase):
