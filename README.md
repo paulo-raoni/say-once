@@ -201,12 +201,17 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   quotes, heredocs and comments ignored. So a writer is refused there even when it only appears in
   quoted text, such as a commit message that holds `$(rm -rf .say-once)`. For
   `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules`, a file-tool write is refused only when the new
-  text holds a secret. A Bash command that writes one of them is refused when it expands a
+  text holds a secret. A file counts as one of them by where it really points, not by its name: a
+  link to `CLAUDE.md` (or a hard link), a `*.md` under a linked `.claude` or `.claude/rules`. A Bash
+  command that writes one of them is refused when it expands a
   variable, reads the environment or names an env file, or when it holds a secret shape. A Bash
-  command that only names one of them and holds a secret shape is refused too. Use Edit.
+  command that only names one of them and holds a secret shape is refused too. It is also refused
+  when a file it copies, links, moves or reads into one of them holds a secret, judged as the
+  backstop would judge the result. Use Edit.
 - **The store watcher** (see "What it writes") keeps `.say-once/` to scrubbed rule files.
 - **The backstop** (`backstop.py`) looks at the result, because a shell can hide what it writes. It
-  scans `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/**/*.md` in the project, `CLAUDE.md` in
+  scans `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/**/*.md` in the project (following a
+  linked `.claude`, `.claude/rules` or folder inside it), `CLAUDE.md` in
   the folders above it (`CLAUDE.local.md` too) and in the Claude config folder, at SessionStart,
   after tool calls that could write a file, and at Stop. It reports file and line, never the
   value, and tells Claude to replace the secret with where it lives. For a file outside the
@@ -224,7 +229,10 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   get past it. So can a command that does not name `.say-once` exactly: a glob such as
   `rm -rf .say-once*`, or a program planted where `PATH` reaches. Some wrappers and groupings let
   a plain `rm -rf .say-once` through too: `timeout 5 rm -rf .say-once`, `! rm -rf .say-once`,
-  `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's `${ cmd; }`. The backstop
+  `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's `${ cmd; }`. The guard reads a
+  file that a command copies or links into an instruction file only when the command names it
+  plainly: not through a glob, a variable or after `cd`, not what a program prints, and only up
+  to 256 KiB of each file. The backstop
   catches what such a command writes into an instruction file, after the fact; nothing in the plugin undoes a
   deletion in `.say-once/`; git can bring back a committed store.
 
