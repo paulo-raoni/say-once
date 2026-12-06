@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 13:30 UTC (14:30 CET)
+# Status: Sunday 6 December, about 16:35 UTC (17:35 CET)
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -37,14 +37,26 @@ sign-in. Both installed and showed the plugin enabled:
 The in-session `/plugin` forms are the owner's to test on Monday (`plan/look.md`, step 1). The repo
 is public.
 
-## Next, in order
+## Timeline to the freeze (owner's order, 2026-12-06 about 16:25 UTC; times UTC)
 
-1. The owner's answers (`plan/waiting-for-paulo.md`): a second fix round for the nested-secret lane
-   (`fix/s8-secret-nested`, unmerged; the leak is a README known limit meanwhile), 8b, the
-   grading-2 features, and dropping 4d so the status command can start.
-2. The status command (`say-once status`, `/say-once:status`), after the 4d answer.
-3. Owed: a look at GitHub's render of the README's Mermaid diagram and badges. A README nit for the
-   next README change: the data-folder sentence reads as if session state held `storewatch.json`.
+The freeze is 22:00 UTC (23:00 CET). No lane is merged after it. Three lanes at most at once,
+file-disjoint. One fix round each; the secret lane has its second.
+
+| Start | Lane | Files | Must land by |
+|---|---|---|---|
+| 16:35 | Secret lane, second fix round (`fix/s8-secret-nested`): linear cap, main's whole-run entropy as a second net | `secrets.py`, tests | 19:00 |
+| 16:45 | ImportError learning, then 8b (a recommended command goes through on first use; a forbidden one still refuses) | `failures.py`, `scope.py`, tests | 18:45 |
+| 16:45 | "Marta" credit: `add --said-by` | `remember.py`, `SKILL.md`, tests | 18:45 |
+| ~18:45 | git-tag end condition | `expire.py`, tests | 21:00 |
+| ~18:45 | The status command | `main.py`/`cli.py`, a new command file, tests | 21:15 |
+| ~19:00 | Splitter comments: delete "N of 5" (4d is dropped; the shared lexer is not trivial, so it is not built) | comments only | 21:15 |
+| after the three features | Renamed-file rules (auto-anchor), only if ImportError, Marta and git-tag have landed | `remember.py`, tests | 21:30 |
+| only if all above landed | Grading finding 3 (strikes on CLAUDE.md command rules) | `written.py`, `enforce.py` | 21:30 |
+| 21:15 | README: known limits for whatever is cut, plus the `storewatch.json` nit | `README.md` | 21:50 |
+
+Finding 5 (contradictions with CLAUDE.md) is not covered by PR #49: #49 only flags a line that
+names a tool a scoped rule rejects. The "Jest was dropped" miss and the two-shared-words false hit
+are unchanged. The README's known limits say contradictions come from a word heuristic and can be missed.
 
 ## Waiting for you (`plan/waiting-for-paulo.md`)
 

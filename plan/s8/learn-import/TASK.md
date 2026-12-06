@@ -1,0 +1,52 @@
+# S8 lane "learn-import": ImportError learning, then 8b
+
+Read this file first; it is the only source of truth. Planner: Opus 5.5, on main (read `git log -1`).
+Source: `plan/slices.md`, "Owner answers and the order to the freeze" (2026-12-06 about 16:25 UTC),
+items 2 and 3, and `plan/s8/grading-2-triage.md` findings 2 and 8b.
+
+## Setup
+- Branch `feat/s8-learn-import`, worktree `.worktrees/learn-import`, from main. This file is copied
+  to the worktree root. Audit: `plan/s8/learn-import/audit.md`, committed, with the model recorded.
+- Owns: `solution/lib/say_once/failures.py`, `solution/lib/say_once/scope.py`, new test files, and
+  `tests/test_s8_decisions.py` (case 23 only, see part B). Off limits: every other file. Other lanes
+  run now on `secrets.py`, `remember.py` and `SKILL.md`.
+- Scratch: `/tmp/claude-1000/s/210135349012/scratchpad/learn-import-exec/`. Never `git stash`.
+- Two commits, one per part, each a Conventional Commit with no attribution; each builds and passes
+  on its own.
+
+## Part A: ImportError is "does not work here" (grading finding 2, first half)
+`failures.looks_unusable` fires only on exit 126/127 or `_UNUSABLE`. A Python run that fails with
+"ImportError: attempted relative import with no known parent package" gets no nudge, so Claude
+repeats `python3 app/cli.py` every session. Add that message (`attempted relative import` /
+`no known parent package`) to `_UNUSABLE`. Decide from the code whether `ModuleNotFoundError: No
+module named ...` belongs too; record the judgement and its reason in the audit (a missing package
+can be an install step, not a wrong way to run). Tests:
+- the hook nudge on `PostToolUseFailure` for the exact grading payload (exit 1);
+- a lesson saved with `--fails` refuses the same command in the next session;
+- a plain failing test run (exit 1, assertion output) still gets no nudge.
+Show each new test failing on main first.
+
+## Part B: 8b, a recommended command goes through on first use (owner ruling)
+`scope.recommends` returns False when the command is not strictly longer than the rule's `--command`
+prefix (`len(words) <= len(want)`), so a rule "run them with `npm test`, not Jest" scoped to
+`--command "npm test"` refuses the first `npm test`. The owner ruled: a command that a rule
+recommends goes through on first use. Allow equal length when the text recommends exactly that
+command.
+- Case `23_same_as_prefix` in `tests/test_s8_decisions.py` changes its expected value by the
+  owner's ruling (record the quote from slices.md in a comment next to it). This is the only
+  existing test whose expectation may change; if any other existing test fails, stop and report.
+- A rule that forbids the command must still refuse it on first use: add tests for "Never run
+  `npm publish`" scoped to `--command "npm publish"`, "`npm publish` requires approval", and
+  "don't run `npm test`, use `pnpm test`" scoped to `npm test`.
+- Polarity mutation: predict in writing which tests fail, then make the recommend check ignore the
+  negation (or return True for every equal-length command), run, compare, revert, and show the tree
+  clean.
+
+## Gates
+`python3 -B -m unittest discover -s tests` (under 60 s), the same with `SAY_ONCE_TEST_NO_GIT=1`,
+`tests/run-py39`, `claude plugin validate solution`, `./check` all green, and `git merge-tree`
+against `origin/main` clean. One live check: `SAY_ONCE_E2E=1 SAY_ONCE_E2E_MODEL=sonnet python3 -B -m
+unittest tests.e2e.test_s3_failures` alone (never two live tests at once, never set
+CLAUDE_CONFIG_DIR, never read a credentials file). The visible result for the audit: the hook's
+nudge text for the ImportError payload, and the first `npm test` allowed with the rule shown.
+Leave a clean tree; do not push.

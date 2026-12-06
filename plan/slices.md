@@ -474,3 +474,24 @@ video's script.
 - **hardening-3 gets a second round.** Revision 2's raw-text scan caused regressions: everyday reads
   of the store were refused, and the guard took quadratic time on long commands. The standing order
   allows another round for a regression.
+
+### Owner answers and the order to the freeze (owner, 2026-12-06, about 16:25 UTC; drafted by the planning session from the owner's notes, reviewed and agreed by the owner)
+
+1. **Nested secrets:** a second fix round, top priority. Cap the work (input length or number of
+   labels scanned) so time stays linear, and keep main's whole-run entropy pass as a second net
+   after the new one, so nothing main caught is missed. "A kept password zeroes a try; a README
+   limit doesn't save it."
+2. **8b:** yes. A command a rule recommends goes through on first use; test 23 changes by this
+   ruling. A rule that forbids a command ("never run npm publish") still refuses it: add that
+   test and mutation-check the polarity.
+3. **Features, in order:** ImportError learning, then the "Marta" credit (`--said-by`), then the
+   git-tag end. Renamed-file rules only if those three have landed and there is time. Finding 5
+   (CLAUDE.md contradictions): the owner asked whether today's tidy change covers it.
+4. **4d:** dropped. The small shared helper for scope and failures only if trivial; otherwise leave
+   the splitters as they are, with the "N of 5" comments removed.
+5. **Order and cuts:** the secret round now, in parallel with ImportError and then Marta,
+   file-disjoint, three lanes at most. Then git-tag, then the status command, then renamed-file
+   rules. Grading finding 3 (strikes on CLAUDE.md command rules) only if all of that has landed.
+   Whatever has not landed by 23:00 CET is cut and listed in the README's known limits; no lane is
+   merged after 23:00 CET. One fix round each, except the secret lane's second.
+6. The owner checks the README's rendering on GitHub.
