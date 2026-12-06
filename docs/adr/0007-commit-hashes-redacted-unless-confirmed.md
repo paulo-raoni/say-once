@@ -25,6 +25,7 @@ project's repository. Everything else that is redacted today stays redacted.
 - **Not built yet:** `secrets.py` has no such exception today. The S8 `decisions` lane
   (`plan/s8/decisions/TASK.md`, item B) builds it; it was planned, not landed, when this ADR was
   written.
+- **Update (2026-12-06):** built in PR #41 (`secrets.py`, `_commit_check`): a hash that git confirms as a commit of this repository stays readable, and git is told never to fetch a missing object.
 
 ## Decided in
 

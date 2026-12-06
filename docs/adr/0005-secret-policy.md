@@ -38,6 +38,7 @@ promise of "every secret" cannot be kept.
   found ordinary routes still open on main (a linked instruction file, a linked `.claude/rules`,
   `cp`/`cat >>`/`ln -s` from a file holding the value, env files the loader does not read). The
   `redteam-fix` lane is planned, not landed.
+- **Update (2026-12-06):** the `redteam-fix` lane landed (PR #38): a `.env` value reaching CLAUDE.md, CLAUDE.local.md or `.say-once/` through `echo`, `cp`, `cat >>` or a link is refused. Grouped redirects, `bash -c` and wrappers stay known limits. Since then the scrubber also keeps shell variable references and scrubs short `Bearer` tokens (PR #54, #57).
 
 ## Decided in
 

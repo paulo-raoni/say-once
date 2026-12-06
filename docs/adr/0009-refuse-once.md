@@ -32,6 +32,7 @@ known-bad command. Refusing too often makes the plugin a nuisance.
 - **Amendment not built yet:** on main a command that already follows the rule is refused once
   (blind grading finding 5). The S8 `decisions` lane (item A) builds the narrower match; planned,
   not landed, when this ADR was written.
+- **Update (2026-12-06):** the amendment is built (PR #41, `scope.recommends`): a longer command the rule's own text recommends runs on first use. A rule's exact own command is still refused once. A read that only discards errors with `2>/dev/null` counts as a read (PR #53).
 
 ## Decided in
 
