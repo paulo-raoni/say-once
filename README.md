@@ -78,7 +78,7 @@ folder with only this plugin loaded.
 4. To see a block, ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, then ask
    it to edit a file there. say-once shows Claude the rule, or refuses the first write once, and
    Claude usually declines. If an edit goes ahead after the rule was shown, it counts as a strike
-   without a complaint; you can also say "you did it again" (or run
+   without a complaint; you can also say "you did it again" (or ask Claude to run
    `say-once strike <id> --path 'generated/**'`). After the second strike every such edit is refused
    until you run `/say-once:unblock <id>`.
 
@@ -109,7 +109,7 @@ flowchart TD
     shown -->|"a call breaks it"| strike1["Strike 1"]
     strike1 -->|"broken again"| block["Block: every matching call is refused"]
     block -->|"you type /say-once:unblock"| shown
-    saved -->|"condition met: date, branch merged, path appears or goes, PR merge said"| expired["Expired"]
+    saved -->|"condition met: date, branch merged or deleted, path appears or goes, PR merge said"| expired["Expired"]
     saved -->|"an anchor path is gone"| stale["Stale"]
     stale -->|"the path is back"| saved
     saved -->|"forget"| retired["Retired"]
@@ -131,7 +131,7 @@ Demo GIF: the block moment (to be added)
 | 3. End it when its condition is met | "Until the redesign branch is merged, keep the old layout" ends when that branch is merged. |
 | 4. Learn from failures | Claude runs `npm run lint`, the script does not exist, and it is asked to save what works; next week the same command is refused once with the lesson. |
 | 5. Keep CLAUDE.md short | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
-| 6. Block a rule that keeps being broken | Two edits to a generated folder after the rule was shown, and the third is refused until you lift the block. |
+| 6. Block a rule that keeps being broken | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
 
 Hooks run for six events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
 PostToolUseFailure and Stop; the three tool events run on every tool call. The skill
@@ -174,7 +174,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **You:** "Until the redesign branch is merged, keep the old layout." Claude saves it with
   `--until-branch redesign`. `--until-date 2026-12-31` works the same way.
   A branch rule ends when the branch is merged into the default branch, by a merge commit or a
-  fast-forward; a squash or rebase merge does not end it.
+  fast-forward, or when a branch that had commits of its own is deleted locally and on origin; a squash or rebase merge alone does not end it while the branch still exists.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone is marked `stale`. SessionStart also reads your hand-written CLAUDE.md and tells Claude to
@@ -222,8 +222,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 - **You:** "You did it again, that file is generated."
 - **Plugin:** a call that breaks a `remind` rule while the rule was in Claude's context counts as a
-  strike on its own, with no complaint needed. UserPromptSubmit also recognises your complaint, and
-  Claude runs `say-once strike <id>`. The second strike turns the rule into a `block`. PreToolUse then
+  strike on its own, with no complaint needed (once per rule per turn). UserPromptSubmit also recognises your complaint, and
+  Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block`. PreToolUse then
   refuses every matching call. It also refuses Claude's own attempts to lift the block, unless your
   prompt asked for it. A rule about a command gets its check when the break is first counted.
 - **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.
@@ -262,7 +262,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   strings, `NAME=value` with a secret-looking name, values under secret-looking JSON and YAML
   keys, prose such as "the password is X", and the value after `--password`-style flags
   or glued to `mysql -p`. It replaces them with `[secret]`. A shell variable reference such as
-  `$STAGING_API_KEY` is kept: it names where the value lives. Rule text is
+  `$STAGING_API_KEY` is kept: it names where the value lives (but `{ token: ${TOKEN}}` loses its closing brace and the reference). Rule text is
   scrubbed before it is stored, and again before most output.
 - **Commit hashes.** A hash stays readable only when git confirms it is a commit in this project's
   repository; every other hash-like string stays redacted. Without git, every hash stays redacted.
@@ -335,7 +335,7 @@ project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 **The data folder.** It is `$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/` (`try-plugin` and
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
 project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
-`session-<id>.lock` lock files (ids, counters and hashes, at most 64 characters a value) and
+`session-<id>.lock` lock files (and `usage.lock` and `written.lock`) (ids, counters and hashes, at most 64 characters a value) and
 `storewatch.json`, the rule fingerprints. It also holds `usage.json` (when sessions started, and
 how often each scoped rule was acted on: ids, stamps and counts), `written.json` (the written
 rules found: ids, file paths, line numbers, command prefixes or globs, dates, never a line's text)
@@ -469,6 +469,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
 - A command rule that Claude always obeys never reaches a block: a refused attempt is not a break, and
   the rule held. This is on purpose.
+- A "you did it again" with no real break still records a strike: your word counts, by design.
+- A quoted `> '/dev/null'` counts as a write, so such a read is refused once.
+- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
+  (`rm -rf .say-once` followed by a NUL byte was allowed).
 - Parallel tool calls can race between "is it shown" and "mark it shown", so a rule may show twice
   or be refused twice.
 - Paths through other worktrees or symlinks never match, and patterns are relative to the project
@@ -477,7 +481,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 **Written rules and flag rules**
 - A wrapped list item is read line by line. A nested CLAUDE.md, a `.claude/rules/` subfolder, a rules
   file with `paths:` front matter, `@` imports and any file in the home folder are not read.
-- A written rule from a file git does not track (such as a local `.env`) is never struck.
+- An edit to a file that git neither tracks nor ignores (such as a new `.env`) never strikes a written rule.
 - A written rule's id is a hash of its scrubbed line, so a change in `.env` that changes what the
   scrubber hides changes the id and ends the rule.
 - Strikes and blocks travel with the project's files, but the written-rules cache is per machine.
@@ -502,18 +506,19 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 **Tidy and ends**
 - `say-once tidy` only reports. Against "Use pnpm, not npm" (scoped to pnpm) it also flags the
-  agreeing lines "Avoid npm for installs." and "Use pnpm rather than npm for installs.", and it
-  misses a contradiction for lines such as "Avoid npm, use pnpm.", "Use pnpm rather than npm.",
-  "Use pnpm in place of npm." and "No npm: use pnpm." Claude judges what it reports.
+  agreeing lines "Avoid npm for installs." and "Use pnpm rather than npm for installs.". It misses
+  the contradiction between the hand line "Use npm for installs." and a rule worded "Avoid npm, use
+  pnpm.", "Use pnpm rather than npm.", "Use pnpm in place of npm." or "No npm: use pnpm.". Claude
+  judges what it reports.
 - Saying a pull request was merged ends its rule even without a question mark ("Did PR #42 get
   merged" ends it), a bare `#42` counts as a pull request, and a sentence such as "PR #42 was merged
   by mistake and we undid it" still ends it.
 - A rule held until a git tag, or any end that is not a branch, a date or a path, is not ended by the
-  plugin; it asks you once per session. A branch rule is not ended by a squash or rebase merge.
+  plugin; it asks you once per session. A branch rule is not ended by a squash or rebase merge alone while the branch still exists.
 - A rule saved without `--anchor` is not marked stale when a file it names is renamed; only the
   hand-written CLAUDE.md is checked against the tree.
 - A proposal to fix a stale CLAUDE.md line repeats in each session until it is accepted.
-- A command that runs but fails (an `ImportError`, a test that passes only with `TZ=UTC`) is not
+- A command that runs but fails (an `ImportError` such as "attempted relative import with no known parent package", a test that passes only with `TZ=UTC`) is not
   noticed as a lesson; a command that cannot run (not found, a missing script) is. A piped test run
   whose banner is cut off can still nudge on `npm ls x | tail`.
 - `--by` takes `person` or `claude`: a decision made by someone else is stored as the person typing,
@@ -531,8 +536,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A secret behind another name is kept whole today: `config: DB_PASSWORD=...`,
   `env:DB_PASSWORD=...`, and a token that is the first parameter of a URL query
   (`?access_token=...`). A fix is not landed.
-- A tail glued to a scrubbed value is eaten only in some forms. `PASSWORD=x&y=9` keeps `&y=9`;
-  a value cut by `|!`, a quote or a quoted head (`DB_PASSWORD="x"|y`) keeps its tail; so does a
+- A tail glued to a scrubbed value is eaten only in some forms. `PASSWORD=Tr0ub4&x=9` keeps
+  `&x=9`; a value cut by `|!` or a quote keeps its tail, and so does a quoted head
+  (`DB_PASSWORD="Zk81mq"|Tt7r` keeps `|Tt7r`); so does a
   tail after a backslash, a newline or a typed JSON escape. An all-capitals reference such as
   `$PA55W0RD` is kept, because it reads as a variable name. The reverse is accepted on purpose:
   `TOKEN=abc123;make test` loses `;make`.
@@ -571,14 +577,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 **The read-only list**
 - After a shell command, the backstop scan is skipped only for these programs: `ls`, `cat`, `head`,
   `tail`, `wc`, `pwd`, `which`, `stat`, `echo`, and `find` without `-delete`, `-rm`, `-exec`, `-execdir`,
-  `-ok`, `-okdir`, `-fprint*` or `-fls`. A command with any redirect, substitution, glob, variable or
+  `-ok`, `-okdir`, `-fprint*` or `-fls`. A command with a redirect that writes a file (other than to `/dev/null`), substitution, glob, variable or
   `~` is not skipped. `git`, `rg`, `grep`, `sed`, `sort`, `file` and `printf` are not on the list.
 - A shell alias or function named like a listed program is trusted too, and `cat < /dev/tcp/host/80`
   counts as read-only: it opens a connection that the person's command makes, not say-once.
 
 **The files**
 - `.say-once/` is for rules only; see "What it writes". The store watcher deletes anything else
-  there, and nothing tells you at the time.
+  there; Claude is told at once, you are not told directly.
 - Without Python 3.9+, `say-once` exits 0 silently; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
@@ -594,14 +600,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
-- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; SessionStart says it is off
+- **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0; Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it)
   ("say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session.
 - **`/say-once:rules` never runs:** the plugin may not be enabled; run `claude plugin list`, then
   start a new session.
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
   `.say-once/`, or else the current folder (with git, the first folder that holds `.say-once/` or
-  `.git`). Everything works except `--until-branch` (it never ends) and your git name on rules.
+  `.git`). Without git, `--until-branch` never ends, rules carry no git name, every commit hash stays redacted and written rules get no `git blame` date; the rest works.
 - **A refusal you did not expect:** the message names the rule and its why. If the change follows
   the rule, retry; the retry goes through. To see every rule, run `/say-once:rules --all`.
 - **The in-session install forms:** not verified yet; see [Install](#install).

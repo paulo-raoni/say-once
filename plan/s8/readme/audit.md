@@ -285,3 +285,26 @@ the risky ones were run.
 
 Each fix is a README wording change: no code, no tests, and the structure stays. After the fix round,
 re-check lines 112, 176-177, 480, 505-507, 512, 516, 534-535 and 574-581 against the probes above.
+
+## Fix round
+
+Executor: Sonnet 5.5 (claude-sonnet-5-5). README wording only; no code, no tests.
+
+| Finding | Change | Re-check against code |
+|---|---|---|
+| 1 | Diagram, job 3 and the limit: a branch rule ends on merge, or when a branch that had its own commits is deleted locally and on origin; squash or rebase alone does not end it while the branch exists | `expire._branch` (`gone and _commit_exists(tip)`, armed only) |
+| 2 | Tidy misses reversed: hand line "Use npm for installs." against a rule worded "Avoid npm, use pnpm." etc. | `tidy-scoped/audit.md` re-review finding 6 |
+| 3 | Tail examples now the recorded ones (`PASSWORD=Tr0ub4&x=9`, `DB_PASSWORD="Zk81mq"\|Tt7r`) | `fix-secret-vars` and `fix-secret-tail` audits; my earlier scrub probe gave `PASSWORD=[secret]&x=9` |
+| 4 | Untracked limit: an edit to a file git neither tracks nor ignores never strikes a written rule | `enforce._untracked`; `written-rules/audit.md` |
+| 5 | ImportError limit narrowed to "attempted relative import with no known parent package" | `grading-2-triage.md` |
+| 6 | Read-only list: only a redirect that writes a file (other than `/dev/null`) stops the skip | `backstop.command_is_read_only` (reviewer probe) |
+| 7 | Auto strike once per rule per turn; example spans two turns | `enforce.STRUCK` reset at UserPromptSubmit |
+| 8 | Watcher: Claude is told at once, the person is not told directly | reviewer probe of the store watcher |
+| 9 | "say-once is off" is context for Claude | `bin/say-once` prints `additionalContext` |
+| 10 | "ask Claude to run `say-once strike`" (the CLI is on PATH only in Claude's Bash) | README line on PATH |
+| 11 | Four limits added: you-did-it-again strike, quoted `> '/dev/null'`, NUL byte fails open, `{ token: ${TOKEN}}` | `hardening.md` S8 rows |
+| 12 | No-git losses: hashes redacted, no blame date, no git name, no branch end | `secrets._commit_check`, `written._blame_date` |
+| 13 | Data folder lists `usage.lock` and `written.lock` | reviewer probe of the data folder |
+| 14 | Unchanged: the GitHub render is the author's to look at after the push | |
+
+The "once per turn" strike claim and the claim-table rows 17, 54, 58, 61, 64, 65, 68, 72 and 75 now read as above. `./check` all PASS. The code was not touched, so the earlier suite and py39 results stand.
