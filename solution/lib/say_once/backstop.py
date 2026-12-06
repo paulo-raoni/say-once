@@ -60,6 +60,8 @@ class Found(object):
         self.paths = []
         self.capped = False
         self.env = []
+        self.rules_roots = set()
+        self.ids = set()
         self._seen = set()
 
     def add(self, path):
@@ -71,20 +73,79 @@ class Found(object):
             return
         self._seen.add(real)
         self.paths.append(real)
+        try:
+            st = os.stat(real)
+            self.ids.add((st.st_dev, st.st_ino))
+        except OSError:
+            pass
+
+
+def _is_rules_root(parts):
+    low = [p.lower() for p in parts]
+    return len(low) >= 2 and low[-2] == ".claude" and low[-1] == "rules"
+
+
+def _walk_rules(top, found, folders, walked):
+    """Every *.md under a rules folder, entering a folder link inside it (`walked` ends a loop)."""
+    real_top = os.path.realpath(top)
+    found.rules_roots.add(real_top)
+    walked.add(real_top)
+    for dirpath, dirnames, filenames in os.walk(top):
+        folders[0] += 1
+        if folders[0] > MAX_FOLDERS:
+            found.capped = True
+            return
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for d in dirnames:
+            path = os.path.join(dirpath, d)
+            if os.path.islink(path) and os.path.realpath(path) not in walked:
+                _walk_rules(path, found, folders, walked)
+        for name in sorted(filenames):
+            if name.lower().endswith(".md"):
+                found.add(os.path.join(dirpath, name))
+
+
+def _follow_claude(link, found, folders, walked):
+    """A linked .claude: its CLAUDE.md, CLAUDE.local.md and rules tree, and nothing else."""
+    real = os.path.realpath(link)
+    if real in walked or not os.path.isdir(real):
+        return
+    walked.add(real)
+    for name in sorted(os.listdir(real)):
+        path = os.path.join(real, name)
+        if _is_name(name) and os.path.isfile(path):
+            found.add(path)
+        elif name.lower() == "rules" and os.path.isdir(path) and name not in SKIP_DIRS:
+            if os.path.realpath(path) not in walked:
+                _walk_rules(path, found, folders, walked)
 
 
 def _walk_project(root, found):
-    """CLAUDE.md and CLAUDE.local.md at any depth, and .claude/rules/**/*.md."""
-    folders = 0
+    """CLAUDE.md and CLAUDE.local.md at any depth, and .claude/rules/**/*.md. A folder link is
+    entered in three places only: a `.claude`, a `rules` directly in a `.claude`, and any folder
+    inside a rules tree. Found.rules_roots and Found.ids tell the guard where they really are."""
+    folders, walked = [0], set()
     for dirpath, dirnames, filenames in os.walk(root):
-        folders += 1
-        if folders > MAX_FOLDERS:
+        folders[0] += 1
+        if folders[0] > MAX_FOLDERS:
             found.capped = True
             return
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         rel = os.path.relpath(dirpath, root)
         parts = [] if rel == "." else rel.split(os.sep)
         under_rules = _in_rules(parts)
+        if _is_rules_root(parts):
+            found.rules_roots.add(os.path.realpath(dirpath))
+        after_claude = bool(parts) and parts[-1].lower() == ".claude"
+        for d in dirnames:
+            low = d.lower()
+            if low == ".claude" or under_rules or (after_claude and low == "rules"):
+                path = os.path.join(dirpath, d)
+                if os.path.islink(path):
+                    if low == ".claude":
+                        _follow_claude(path, found, folders, walked)
+                    elif os.path.realpath(path) not in walked:
+                        _walk_rules(path, found, folders, walked)
         for name in sorted(filenames):
             if secrets._is_env_file(name) and len(found.env) < 200:
                 try:
@@ -95,6 +156,14 @@ def _walk_project(root, found):
                     pass
             if _is_name(name) or (under_rules and name.lower().endswith(".md")):
                 found.add(os.path.join(dirpath, name))
+
+
+def instruction_targets(root):
+    """(real paths of the instruction files, real paths of the rules folders, (device, inode) of
+    each file) for `root`. The guard asks it, so it and the backstop see the same files."""
+    found = Found()
+    _walk_project(root, found)
+    return set(found.paths), set(found.rules_roots), set(found.ids)
 
 
 def _config_dir():
@@ -490,7 +559,8 @@ def _after_tool(payload, ctx):
             return None
         if links > 1:
             mode = "tree"
-        elif guard._is_instructions(real, ctx.root):
+        elif guard._is_instructions(real, ctx.root) or guard._is_instructions(
+                real, ctx.root, guard._instruction_targets(ctx.root)):
             mode = "file"
         else:
             return None
