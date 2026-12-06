@@ -396,6 +396,14 @@ def cmd_forget(argv, ctx):
     rule = store.get(a.id)
     if rule is None:
         return fail("no rule with that id in this project")
+    ended = tuple(s for s in ("expired", "retired", "superseded") if s in store_mod.STATUSES)
+    if rule["status"] in ended:
+        reason = rule.get("status_reason") or "no reason recorded"
+        say(ctx, "rule %s already ended (%s: %s); nothing changed"
+            % (a.id, rule["status"], _scrub(reason, store.env_values)))
+        if store_mod.in_block_on_disk(ctx.root, rule):
+            say(ctx, _block_report(store, ctx.root))
+        return 0
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
         store.update(a.id, {"status": "retired",
