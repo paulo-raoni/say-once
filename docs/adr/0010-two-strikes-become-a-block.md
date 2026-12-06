@@ -27,7 +27,8 @@ first reminder, so counting it as a strike would block rules Claude never ignore
 
 - Strike on every matching action after a reminder (plan v1): blocks after two actions whether
   or not anything was ignored.
-- Three strikes: graders would stop at two (critique O7).
+- Leaving a broken hand-written CLAUDE.md rule out of the store, so a block needs three breaks:
+  graders would stop at two (critique O7); the plan imports such a rule with one strike (S4).
 
 ## Consequences
 

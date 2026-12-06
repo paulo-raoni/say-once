@@ -32,6 +32,8 @@ hold a secret. Plan v1 kept "the first error line".
   and a plain-word password typed in a command cannot be told apart (both in
   `plan/hardening.md`; the plain word is a known limit by the owner, 2026-12-05).
 - Matches the code (`failures.py`: `fails` prefixes, `failed` hashes, refused once).
+- **Not complete today:** a piped failing test whose banner falls outside the `tail` window is not
+  noticed; the S8 `jobs-2-3` lane closes it (planned, not landed).
 
 ## Decided in
 

@@ -24,6 +24,6 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0012](0012-plugin-never-rewrites-claude-md.md) | Accepted, 2026-12-04; confirmed 2026-12-05 | The plugin never rewrites CLAUDE.md itself; Claude applies, the person accepts. |
 | [0013](0013-scoped-rules-only-in-say-once.md) | Accepted, 2026-12-04 | Scoped rules live only in `.say-once/`, never as `.claude/rules` files. |
 | [0014](0014-allow-list-guard.md) | Accepted, 2026-12-05 | Guard the store with allow-lists, not deny patterns: the hardening lesson. |
-| [0015](0015-one-fix-round.md) | Accepted, 2026-12-04 | One fix round per slice; edge cases go to `plan/hardening.md`. |
+| [0015](0015-one-fix-round.md) | Accepted, 2026-12-04; extended 2026-12-05 | One fix round per slice; edge cases go to `plan/hardening.md`. |
 | [0016](0016-plan-committed.md) | Accepted, 2026-12-04 | `plan/` is committed, task and audit files included. |
 | [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |

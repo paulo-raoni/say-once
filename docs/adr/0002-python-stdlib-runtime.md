@@ -39,6 +39,6 @@ shim would open an install dialog). Without Python every hook exits 0 and Sessio
 ## Decided in
 
 - `plan/plan.md`, section 1 "Shape" (Node, v1) and section 7 "Against the planning draft"
-  ("Runtime reversed to Python 3"), commit a70d716, before the first pull request.
+  ("Runtime reversed to Python 3"), commit a70d716, PR #1.
 - `plan/critique.md`, Q4 E1 (keep Python; the macOS shim hazard).
 - `plan/slices.md`, S7 "S7 fix lanes" (the exit-1 item).

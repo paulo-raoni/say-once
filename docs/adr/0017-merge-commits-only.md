@@ -6,8 +6,7 @@ rules (which rebase branches and merge some pull requests by rebase).
 ## Context
 
 The challenge brief (the starter kit's README, commit 2f0587b) says of the git history: "Keep it
-as it is: don't squash, rebase or force-push." Squash or rebase merges also flatten or rewrite
-which slice brought which change and when.
+as it is: don't squash, rebase or force-push."
 
 ## Decision
 
@@ -19,7 +18,7 @@ which slice brought which change and when.
 
 ## Alternatives considered
 
-- Squash or rebase merges (the owner's default elsewhere): flatten or rewrite history.
+- Squash or rebase merges (the owner's default elsewhere): excluded by the challenge brief.
 - A local `integration` branch while `gh` was missing: decided briefly while the owner was away
   and withdrawn the same evening on the owner's word, once `gh` was installed; it was never
   created.

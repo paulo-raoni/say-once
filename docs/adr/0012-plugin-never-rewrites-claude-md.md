@@ -24,8 +24,10 @@ saw.
 
 ## Alternatives considered
 
-- The CLI writes the block into CLAUDE.md directly: no review by the person, and a second writer
-  outside the guarded Edit path.
+- The CLI writes the block into CLAUDE.md directly: no review by the person (plan section 3 J5).
+- The plugin replaces a secret's line in CLAUDE.md itself: offered to the owner on 2026-12-05
+  (`plan/waiting-for-paulo.md` at e884967); the owner kept "it reports, and the person accepts
+  the fix".
 - Injecting global rules at every SessionStart with no block: graders counting duplicates would
   see each rule twice once a block exists (critique O5).
 

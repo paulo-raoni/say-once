@@ -6,8 +6,8 @@ and audit files stay out of git, for this repository only.
 ## Context
 
 The owner's standing workflow keeps task and audit files gitignored and deletes an audit once it
-is reviewed. For a hackathon entry the process is part of what is judged: how the plugin was
-designed, critiqued, built and reviewed.
+is reviewed. For this repository the owner decided
+otherwise; the record states the override, not a reason.
 
 ## Decision
 
@@ -21,7 +21,7 @@ designed, critiqued, built and reviewed.
 
 ## Alternatives considered
 
-- The global rule (gitignored, audit deleted on review): leaves no trace of the process.
+- The global rule (gitignored, audit deleted on review): overridden by the owner for this repository.
 
 ## Consequences
 

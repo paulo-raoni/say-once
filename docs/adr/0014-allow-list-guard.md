@@ -1,7 +1,7 @@
 # 0014. Guard the store with allow-lists, not deny patterns
 
 **Status:** Accepted, 2026-12-05, by the author while the owner was away (hardening-2 revisions 4
-to 6, and the `xargs` reader list in hardening-3). Program paths left as a known limit by the
+to 10, and the `xargs` reader list in hardening-3). Program paths left as a known limit by the
 owner on 2026-12-05 (option b).
 
 ## Context
@@ -41,10 +41,10 @@ shell form that built the same word one character differently.
 
 ## Decided in
 
-- `plan/s7/hardening-2/TASK.md`, revisions 4, 5 and 6 (PR #24).
+- `plan/s7/hardening-2/TASK.md`, revisions 4 to 10 (PR #25).
 - `plan/slices.md`, "Decided while Paulo was away": "hardening-2 closes the class for `find`", "A
   `find` that names the store uses an allow-list", "A store `find` that runs a program must stand
   alone" (PR #25).
-- `plan/s7/hardening-3/TASK.md` and `critique.md`, item 2 (PR #26).
+- `plan/s7/hardening-3/TASK.md` and `critique.md`, item 2 (PR #28).
 - `plan/slices.md`, "Owner decisions (2026-12-05, about 23:50 UTC)", "Programs found through
   PATH" (PR #31).

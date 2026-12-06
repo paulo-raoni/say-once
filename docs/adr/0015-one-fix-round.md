@@ -1,6 +1,6 @@
 # 0015. One fix round per slice; edge cases go to a hardening list
 
-**Status:** Accepted, 2026-12-04, by the owner.
+**Status:** Accepted, 2026-12-04, by the owner; extended 2026-12-05.
 
 ## Context
 
@@ -14,7 +14,7 @@ ever finish.
 - After it, a slice is reopened only for a regression (something that worked and broke) or a
   secret of a guaranteed class getting through (ADR 0005).
 - Natural-language phrasings and other edge cases go into `plan/hardening.md`, handled in S7.
-- A guard that needs more than two rounds stops and becomes a known limit (S8 restatement).
+- A guard that needs more than two rounds stops and becomes a known limit (owner, S8, 2026-12-05).
 
 ## Alternatives considered
 
@@ -25,9 +25,9 @@ ever finish.
 - `plan/hardening.md` is the public list of known gaps, and the README's known limits come from
   it.
 - Extra rounds happened only under the stated exceptions and are recorded as such: the cleanup
-  lane (a regression and a secret path), hardening-3 (regressions), and one narrow extra round in
-  hardening-2 that the author chose over landing on a "rework" verdict, recorded in "Decided while
-  Paulo was away" as outside the rule.
+  lane (a regression and a secret path), hardening-3 (regressions), and hardening-2, which ran nine
+  rounds past the first (revisions 3 to 11 of `plan/s7/hardening-2/TASK.md`); the first of them is
+  recorded in "Decided while Paulo was away" as outside the rule.
 
 ## Decided in
 

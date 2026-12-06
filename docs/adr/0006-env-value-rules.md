@@ -38,6 +38,6 @@ in memory at write time and never stored.
 ## Decided in
 
 - `plan/slices.md`, "Owner decisions (2026-12-04)", the `.env` values line and its two
-  follow-ups (commits a70d716 and 8a33718, PR #1).
+  follow-ups (commits f44024e and 8a33718, PR #1).
 - `plan/critique.md`, Q3 S6.
 - `plan/slices.md`, "Decided while Paulo was away", "secrets-instr fix round" (PR #18).

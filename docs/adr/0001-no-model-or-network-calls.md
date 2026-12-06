@@ -1,7 +1,7 @@
 # 0001. No model calls and no network calls
 
 **Status:** Accepted, 2026-12-04, by the author (the planning session) in the design. The owner
-kept it as a public promise in the S8 README item ("no network" badge, 2026-12-06 in the record).
+kept it as a public promise in the S8 README item ("no network" badge, recorded with the owner decisions of 2026-12-05).
 
 ## Context
 
@@ -13,7 +13,7 @@ of its own needs an API key, sends project text over the network and adds to the
 
 The plugin makes no model call and no network call of its own. The Claude already in the session
 does the language work, told what to do by hook context and the skill; the hooks do the
-deterministic work. The code runs only local, read-only `git` commands.
+deterministic work.
 
 ## Alternatives considered
 
@@ -29,9 +29,13 @@ deterministic work. The code runs only local, read-only `git` commands.
   prompt nudge and the Stop backstop exist (ADR 0011).
 - Matches the code today: no networking module is imported under `solution/lib/`; `urllib.parse`
   is used only to build URL-quoted forms of `.env` values for matching.
+- Matches the code: the only program the plugin runs is `git`, through `gitrun.py`, for read-only calls.
+- **Differs from the critique's cut:** since S6, `tidy.py` points out possible contradictions with a word
+  heuristic (`contradicts`), for Claude to judge; the script never decides that two rules
+  contradict.
 
 ## Decided in
 
-- `plan/plan.md`, section 1 "Shape" (commit a70d716, before the first pull request).
+- `plan/plan.md`, section 1 "Shape" (commit a70d716, PR #1).
 - `plan/critique.md`, Q2 (cut the similarity and contradiction detectors).
-- `plan/slices.md`, "S8: the last feature phase", item 6 and "Three additions" (PR #31, PR #34).
+- `plan/slices.md`, "S8: the last feature phase", item 6 (PR #31).

@@ -28,8 +28,8 @@ no code changed, nothing new decided. Not pushed.
 | 0017 | Merge commits only; never squash, rebase or force-push | owner (and the challenge brief) |
 
 Each ADR's "Decided in" names files, sections, and the commit or pull request found with
-`git blame` and `git log --merges`. Lines from commit a70d716 landed on main directly, before the
-first pull request, so they carry a commit, not a PR number.
+`git blame` and `git log --merges`. Commit a70d716 is one of PR #1's commits
+(corrected in the fix round; it did not land directly on main).
 
 ## Where the code disagrees with a recorded decision (checked against main at 121e21e)
 
@@ -158,3 +158,22 @@ Findings:
     with "excluded by the challenge brief".
 
 Verdict: fix
+
+## Fix round
+
+Model: Opus (claude-opus-5-5). Every finding applied with the review's wording; nothing else changed.
+
+1. ADR 0001 and 0002 point to "commit a70d716, PR #1"; the audit's sentence about a70d716 is corrected.
+2. ADR 0001 Status dates the badge with the owner decisions of 2026-12-05; its third pointer is item 6 (PR #31) only.
+3. ADR 0001: the `git` sentence moved from Decision to Consequences as a code fact (`gitrun.py`).
+4. ADR 0001 Consequences: added the difference from the critique's cut (`tidy.py`'s `contradicts` heuristic).
+5. ADR 0003: the invented reason for dropping one `rules.json` replaced with the recorded origin only.
+6. ADR 0006: the `.env` line's commit is f44024e, not a70d716.
+7. ADR 0008 Consequences: added the piped-test gap beyond the `tail` window (S8 `jobs-2-3`).
+8. ADR 0010 Alternatives: critique O7 restated as the hand-written CLAUDE.md rule needing three breaks.
+9. ADR 0011 Consequences: added `tidy.on_Stop`'s block after a possibly contradicting save.
+10. ADR 0012 Alternatives: invented "second writer" reason removed; added the secret-line replacement the owner declined.
+11. ADR 0014: revisions 4 to 10; pointers PR #25 and PR #28.
+12. ADR 0015: hardening-2's nine extra rounds stated; two-round stop dated to the owner's S8 line; Status and index say "extended 2026-12-05".
+13. ADR 0016: invented reason removed from Context and Alternatives.
+14. ADR 0017: invented reason removed; the alternative is "excluded by the challenge brief".

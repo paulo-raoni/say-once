@@ -28,6 +28,8 @@ instead of ending its turn, but a Stop that blocks often, or loops, ruins a sess
 - Strong cues that fire on ordinary questions cost a turn; tuning them was carried into S6.
 - Matches the code: `remember.on_Stop`, `tidy.on_Stop` and `backstop.on_Stop` each return
   nothing when `stop_hook_active` is set; `remember` clears its pending cue at the first Stop.
+- S6 added one more Stop block: after a save that may contradict another rule, `tidy.on_Stop`
+  blocks once. It also yields to `stop_hook_active`, so Stop still blocks at most once per turn.
 
 ## Decided in
 

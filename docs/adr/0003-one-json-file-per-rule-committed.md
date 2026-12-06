@@ -20,8 +20,8 @@ The planning draft proposed one Markdown file per rule with YAML front matter.
 
 ## Alternatives considered
 
-- **One `rules.json`**: every parallel write contends for one file, and lanes could not stay
-  file-disjoint.
+- **One `rules.json`** (plan v1): replaced by one file per rule, taken from the planning draft
+  (plan section 7); the record gives no further reason.
 - **Markdown with YAML front matter**: Python's stdlib has no YAML parser, and a hand-rolled one
   for globs, lists and quotes is a bug source in the module that guards secrets.
 - **`.claude/say-once/`**: taken from the draft to use a visible root folder instead.
