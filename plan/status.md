@@ -1,4 +1,4 @@
-# Status: Sunday 6 December, about 20:35 UTC (21:35 CET)
+# Status: Sunday 6 December, about 20:55 UTC (21:55 CET), the freeze
 
 The feature freeze is Sunday 22:00 UTC (23:00 CET).
 
@@ -38,7 +38,10 @@ Plan PRs #31-34, #37, #39, #61-63 and #71 carry the plan records.
 | #79 | README Install: native Windows not yet; use WSL2; never install on native Windows without Git Bash (every tool call would be blocked). |
 | #80 | The secret-scrub timing test is relative (interleaved rounds), so a slow CI runner cannot turn the badge red; a planted O(n^2) still fails it. |
 
-**State of main (e10cd25):** 1146 fast tests pass, in about 49 s, within the 60 s budget. CI is green on Ubuntu and macOS.
+| #82 | README limit: a rule about a path with a long random-looking folder name (a content hash or UUID), or a long name mixing words and digits, is saved with that folder as `[secret]` and never matches. |
+| #83 | Every helper and test runner keeps bytecode out of the plugin (the cause: one test module imported `say_once` without `support`). |
+
+**State of main (16d8a50):** 1146 fast tests pass, in about 49 s, within the 60 s budget. CI is green on Ubuntu and macOS.
 `./check` is all PASS, and `tests/run-py39` passes.
 
 ## Install, verified
@@ -51,11 +54,23 @@ sign-in. Both installed and showed the plugin enabled:
 The in-session `/plugin` forms are the owner's to test on Monday (`plan/look.md`, step 1). The repo
 is public.
 
+## Monday 7 December: the order (owner, 2026-12-06 about 20:40 UTC)
+
+The owner's look and the video are the owner's. For the sessions, in this order:
+1. (a) The Windows fail-open hook line: the sh/PowerShell polyglot on every hook, with a comment or
+   ADR explaining it; `onFailure: "continue"` as a second layer on PreToolUse only if it is shown not
+   to change a deliberate deny. Before landing: the live tests on Linux and macOS CI. The owner's live
+   Windows check written into `plan/look.md`.
+2. (b) The README restructure and the vhs recordings.
+3. (c) The redaction middle option: estimated at 10-12 h (`plan/s8/redact-paths/investigation.md`,
+   "Middle option estimate"), more than half a day, so by the owner's rule it is not built and stays a
+   known limit (README, PR for the random-path line).
+4. (d) Native Windows from W1, with what time is left. Decision point Tuesday 12:00 CET.
+
 ## After the freeze (owner, ~17:00 UTC)
 
-- Native Windows: approved with Git for Windows required (`plan/s8/windows/PLAN.md`). Before W1, the no-Git-Bash fail-open: a sh/PowerShell polyglot hook command, 2-3 h, verified in real PowerShell (`plan/s8/win-failopen/investigation.md`); waiting for the owner's yes to build. Decision point Tuesday 12:00 CET.
-- Random-looking folder names are redacted in stored rules too, not only on screen (`plan/s8/redact-paths/investigation.md`): rules about such folders never fire. Waiting for the owner: the exists-on-disk exception (0.5-1 day) or also the re-scrub-on-update gap (2-3 days), and whether to list it in the README tonight.
-- A stray `solution/lib/say_once/__pycache__` keeps appearing in the main checkout when a helper imports the plugin without `-B`; it fails `test_no_bytecode_written` until removed.
+- Native Windows: approved with Git for Windows required (`plan/s8/windows/PLAN.md`). Before W1, the no-Git-Bash fail-open (approved, Monday item a): a sh/PowerShell polyglot hook command, 2-3 h, verified in real PowerShell (`plan/s8/win-failopen/investigation.md`). Decision point Tuesday 12:00 CET.
+- Random-looking folder names are redacted in stored rules too (`plan/s8/redact-paths/investigation.md`); listed in the README (#82). The owner's middle option was estimated at 10-12 h, so it stays a known limit.
 - Follow-ups from the macOS review: `relpath_of` raises on a null character on Python 3.13+ (fail-open, no refusal lost); a link inside the project to another inside folder matches by its own name (as before); the `test_chains` timing test flaked once on a slow macOS runner.
 - vhs recordings (hero GIF, rules PNG, optional MP4) after 23:00 CET or Monday morning; installs need the owner's OK first.
 - Monday, after the owner's look: the README restructure into a short README plus `docs/`.

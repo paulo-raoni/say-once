@@ -203,3 +203,65 @@ something settled here.
   anchor going stale and reactivating, `until_path_absent`, auto anchors and written rules in a
   project with a random folder, plus mutation checks): **about 2 to 3 days in total.** This
   depends on the owner's answer to the stored-field question in finding 4.
+
+## Middle option estimate
+
+Asked by the owner, through the coordinator: (a) a path segment that exists on disk when the
+text is scrubbed is not redacted for looking random, while `.env` values and token shapes still
+are; (b) a field byte-identical to what is already stored is not scrubbed again on a later update
+or rescan. This is an estimate from reading the code. Nothing was built.
+
+**Total: about 10 to 12 hours, so roughly 1.5 working days. It is not half a day.**
+
+| Part | Hours |
+|---|---|
+| (a) code in `secrets.py` | 2 |
+| (a) unit tests | 1.5 |
+| (b) on update | 1.5 |
+| (b) on rescan | 1 to 2 |
+| Four hook-level tests | 2 |
+| Review round and its fixes | 2 |
+
+What each part covers:
+- **(a) code.** Rebuild the whole path token around the match, because `_ENTROPIC` stops at `.`
+  and `~`. Resolve it as absolute, `~`, or against the root that `set_project_root` keeps. Add a
+  per-hook `lstat` cache and cap modelled on `_GIT`, plus an `_env_collides` guard.
+- **(a) unit tests.** Each resolution form; a missing path still redacted; a `.env` value and a
+  `ghp_` token used as folder names still redacted; no root set gives redaction.
+- **(b) on update.** `Store.update` already reads the stored record (`store.py:465-475`). Pass it
+  to `scrub_record` and `_scrub_free_text`, and skip the entropy pass only for path fields equal
+  to the stored ones. The second whole-JSON pass already runs without entropy
+  (`store.py:300`), so the `.env` and token passes still apply.
+- **(b) on rescan.** See the riskiest part below.
+- **Hook-level tests.** One each for a scope, a forbid check, an until-path rule and an anchor,
+  in a project with a random folder. Run them through `tests/support.py` (`cli` and `hook`) and
+  watch each one fail with the change reverted.
+- **Review round.** Includes a mutation of one line the slice hinges on.
+
+**Files:**
+- Code: `solution/lib/say_once/secrets.py` (`_redacted`, `_entropic_run`, `_scrub_once`'s
+  `ent`) and `solution/lib/say_once/store.py` (`update`, `_write`, `scrub_record`,
+  `_scrub_free_text`, `_rescan_file`).
+- Tests: `tests/test_secrets.py` or a new `tests/test_s8_redact_paths.py`, and
+  `tests/test_store_state.py`. Re-run `tests/test_secrets_redteam.py`,
+  `tests/test_secrets_falsepos.py` and `tests/test_store_redteam.py`, which must stay green
+  unchanged.
+
+**Riskiest part: (b) on rescan.** `_rescan_file` runs only on a rule file whose stamp changed
+since say-once last wrote it (`store.py:906-927`). That means a file someone edited by hand, a
+`git pull` or checkout, a fresh clone, or every call with no data folder. In each case the file on
+disk is the only stored copy, so there is nothing byte-identical to compare against.
+
+There are two readings, and the owner has to choose:
+- **Skip the entropy step for path fields on rescan altogether.** This opens a tamper gap: a
+  hand-edited anchor holding a random token that is neither a `.env` value nor a token shape
+  would be kept.
+- **Apply only (a) on rescan.** Then a cloned or pulled rule whose folder is missing on this
+  machine gets redacted, which is the original bug, only rarer.
+
+A third way avoids the choice: keep a hash of each path field say-once wrote in the data-folder
+fingerprint (`store.py:776-797`) and compare against that. It costs about 2 more hours, and on a
+fresh clone there is still nothing to compare against.
+
+The (a) side carries a smaller risk: a real secret used as an existing folder name would be shown
+and stored.
