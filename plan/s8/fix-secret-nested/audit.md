@@ -435,3 +435,12 @@ test fails; (c) the nested pass moved back before entropy: the reviewer's entrop
 shapes and the repository-strings tests against main, and the old property test fail; the rest
 green. Results: (a) exactly `test_chains`; (b) exactly the long-value test; (c) exactly those 5.
 Each reverted with `git checkout`; tree clean; `MUTATION` occurs 0 times.
+
+### Gates (on the branch, which holds the merge of origin/main)
+
+Suite 1068 tests OK in 55.8 s (skipped 1; close to the 60 s gate, the new fuzz and repository tests
+add about 3 s); `SAY_ONCE_TEST_NO_GIT=1` OK in 48.0 s; `tests/run-py39` OK; `claude plugin validate
+solution` passed with warnings; `./check` all PASS (no secrets: 463 files). `git diff f8e4c37 -- tests/`
+shows only the new file. Against the first-round test file, the lines removed are mine and only
+stricter: the exemption narrowed, the alignment masks `[secret]`, one shape list lengthened; no
+assertion loosened. No process left, no `__pycache__` left.
