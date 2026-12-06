@@ -20,8 +20,10 @@ _INSTRUCTION_SECRET_REFUSAL = (
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
-# Shell splitter 1 of 5 (the others: guard._quote_aware_segments, remember._split_segments,
-# scope.split_segments, failures.segments). This one splits on every `&`, `|`, `;` and newline,
+# Shell splitters in this module: _SEGMENT_SPLIT (this one), _quote_aware_segments and Parsed. They
+# stay separate because each answers a different question and must not over- or under-split for
+# another. The other modules have their own: remember._split_segments, scope.split_segments and
+# failures.segments. This one splits on every `&`, `|`, `;` and newline,
 # quotes or not, so a separator inside a quoted argument also splits. That is deliberate: it only
 # feeds the "could this write the store?" search, where a wrong split can only refuse more.
 # It should not be merged with the others: they must not over-split.
@@ -539,7 +541,7 @@ def _quote_aware_segments(command, with_pipes=False, ignore_quotes=False):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
     quoted argument stays in its command.
 
-    Shell splitter 2 of 5. Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
+    Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
     script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens.
 
     With `with_pipes` it returns (segment, piped) pairs: `piped` is True for a segment that
