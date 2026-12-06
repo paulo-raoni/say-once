@@ -79,3 +79,80 @@ no `MUTATION` left in the file.
 
 `config: DB_PASSWORD=...` (a secret glued after another name): not fixed, not in the comparison.
 Process check: no process left running.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the task with
+its Revision 1, the critique, this audit and the diff 7d726e6..f91c255. Probes ran against copies of
+main and of the branch extracted to a scratch folder, now deleted.
+
+### Verdict: fix
+
+A secret that main scrubbed is kept on the branch (finding 1). By the lane's own bar that is a blocker.
+
+### What I ran
+
+- `git diff 7d726e6 -- tests/`: only `tests/test_s8_fix_secret_tail.py` (172 lines added).
+- My own attacks, main against branch: every separator in the assign, export, `name:`, `--name=`,
+  `--name value` and `mysql -p` forms; repeated and doubled separators; multiline input; a tail followed
+  by a new assignment; quoted heads with glued tails; a command or keyword glued after the tail
+  (156 + 60 inputs); punctuation heads under every secret name (959 + 102 inputs).
+- Corpus: 173 hand-written rule lines (commands, URLs, JSON, YAML, Markdown, env lists) plus 29
+  six-line blocks of them, 202 texts. 12 outputs differ (finding 4).
+- Timing: `scrub` on ten 50 KB adversarial strings (separators only, long tail runs, backslash runs,
+  many assignments, long name-like runs, random separator mixes). Branch 0.002 to 0.015 s, main
+  0.004 to 0.165 s. No backtracking blow-up: every lookahead in `_TAIL_UNIT` is linear in its unit,
+  and units never overlap.
+- Mutation (finding 6).
+- Gates: suite 1023 tests OK, skipped 1, 41.3 s wall; `SAY_ONCE_TEST_NO_GIT=1` OK (skipped 75);
+  `tests/run-py39` OK (skipped 78); `claude plugin validate solution` passed with its usual warnings;
+  `./check` all PASS; after `git fetch`, `git merge-tree --write-tree origin/main HEAD` is clean
+  (origin/main at a185699); test_guard, test_secrets_redteam, test_s8_redteam, test_secrets_falsepos and
+  test_s8_fix_secret_vars have no diff against 7d726e6 and pass (120 tests).
+- Secrets: the added lines searched for provider key shapes, private-key headers, JWTs and long
+  base64 runs. Nothing; the only long run is the fake `abcdefgh1234` in this audit.
+
+### Findings
+
+1. **Blocker: the eaten tail hides a later secret from the flag, `-p` and prose passes.** The tail
+   is consumed before those passes run, so a command or keyword glued after it disappears, and the
+   value it introduced is no longer seen. Main scrubbed each of these; the branch keeps the password:
+   - `DB_PASSWORD=Zk81mq7T;mysql -u root -phunter42 app`: main `...;mysql -u root -p[secret] app`,
+     branch `DB_PASSWORD=[secret] -u root -phunter42 app`. Same with `&&`, `|`, `||`, `&`, `,` and a
+     backquote, and with `mysqldump` and `mariadb`.
+   - `--token Zk81mq7T;mysql -u root -phunter42 app`: the flag pass eats `;mysql` before `_MYSQL_P`
+     runs; branch `--token [secret] -u root -phunter42 app`.
+   - `DB_PASSWORD=Zk81mq7T;password is hunter42`: main `...;password is [secret]`, branch
+     `DB_PASSWORD=[secret] is hunter42`. Same with `token was ...`.
+   No test covers a glued command or keyword after a tail. The fix must either leave later passes
+   able to see the eaten text (for example, scrub the eaten tail's text through the later passes, or
+   apply tails only after every pass has run), or stop the tail before a unit that a later pass keys
+   on. Add these cases as tests that fail on f91c255.
+2. **Medium: the executor's deviation keeps a short punctuation head and its tail.** A head under 4
+   characters with no letter or digit takes no tail, so the length is judged on the head alone, which
+   undoes Revision 1's "length on head plus tail" for those heads. Under a name the prose pass misses,
+   the whole secret is kept: `DB_PASSWORD=#&kd93JslQ`, `SECRET_KEY=%;Zx81kQpw`,
+   `export GITHUB_TOKEN=#&Zx81kQpw7`. In my grid, 789 of 959 inputs (seven secret names, fifteen
+   punctuation heads, nine separators) keep the whole value. Main keeps the same 789, so this is not a
+   regression, but it is a leak the lane was set to close. The two examples in the brief,
+   `PASSWORD=$|realvalue` and `PW=[[|secret12`, are scrubbed on both, by the prose and password-token
+   passes, not by this rule. The deviation is not pinned by any test and its motivating cases are a
+   plan line and a placeholder. The author decides: drop the deviation, narrow it to the placeholder
+   shape (`$<...>`), or record it as a known limit with a test.
+3. **Low: a quoted head keeps a glued tail.** `DB_PASSWORD="Zk81mq"|Tt7r` and
+   `--password 'Zk|81mq'|Tt7r` keep `|Tt7r`, on main too. By design (only unquoted values take a
+   tail), but it is not listed among the known limits.
+4. **Low: corpus differences, all more scrubbing of a glued tail.** The 12 differing outputs are the
+   four accepted cases (also inside blocks), plus three of the same shapes not in the list of four:
+   `For tests use PASSWORD=test1234;never in prod` loses `;never`, `./rotate --key=current,next` loses
+   `,next`, and `password: required|optional per environment` loses `|optional` (the last is in this
+   audit). All intended by the accepted families; the author may want them named.
+5. **Info: unchanged leaks seen on both.** A tail after a newline (`DB_PASSWORD=Zk81mq|\nTt7r`) or after
+   a JSON escape (`DB_PASSWORD=Zk81mq\nTt7r` as typed text) is kept on main and branch. The second is
+   the audit's recorded limit.
+6. **Mutation, the line the executor did not touch.** Prediction, written first: deleting the
+   new-assignment lookahead of `_TAIL_UNIT` fails exactly two tests, both in the new file,
+   `KeepStructure.test_cases_keep_what_is_not_a_tail` and `KnownLimits.test_new_assignment_stop`;
+   everything else, the protected suites included, stays green. Result: exactly those two failed,
+   1023 run. Reverted with `git checkout`; `git status --short` empty and the lookahead present again.
+   The checks exercise the stop and are not coupled elsewhere.
