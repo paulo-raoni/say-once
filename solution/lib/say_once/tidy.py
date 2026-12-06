@@ -191,11 +191,66 @@ def hand_lines(root):
 def compare_line(rule, text):
     """'repeat', 'contradiction' or None for a rule against a hand-written CLAUDE.md line."""
     t_rule, t_line = _rule_text(rule), Text(text)
+    if _scoped_by_name(rule) and _shares_command(rule, text):
+        return "contradiction"
     if same(t_rule, t_line):
         return "repeat"
-    if store_mod.is_global(rule) and contradicts(t_rule, t_line):
+    if contradicts(t_rule, t_line) and (store_mod.is_global(rule) or _names_line(rule, text)):
         return "contradiction"
     return None
+
+
+def _scoped_by_name(rule):
+    scope = rule.get("scope") or {}
+    return bool(scope.get("commands") or scope.get("keywords"))
+
+
+def _members(toks):
+    """{group index: (members present, members rejected)} for the ALTERNATIVES members present in
+    toks as whole words. A member is rejected when "not" or "instead of" comes just before it."""
+    found = {}
+    for g, group in enumerate(ALTERNATIVES):
+        for member in group:
+            parts = member.split()
+            n = len(parts)
+            for i in range(len(toks) - n + 1):
+                if toks[i:i + n] != parts:
+                    continue
+                if member == "make" and toks[i + 1:i + 2] and toks[i + 1] in _NOT_A_TOOL_AFTER_MAKE:
+                    continue
+                present, rejected = found.setdefault(g, (set(), set()))
+                present.add(member)
+                if "not" in toks[max(0, i - 3):i] or toks[max(0, i - 2):i] == ["instead", "of"]:
+                    rejected.add(member)
+    return found
+
+
+def _shares_command(rule, text):
+    """True when the rule's text rejects a tool ("use pnpm, not npm", "pnpm instead of npm") and
+    the line names that tool without rejecting it, while the rule's text chooses another tool of
+    the group: "Use npm for installs." against either. A line that agrees with the rule, or that
+    rejects the same tool, is not flagged."""
+    mine, theirs = _members(tokens(rule["text"])), _members(tokens(text))
+    for g, (present, rejected) in mine.items():
+        line_present, line_rejected = theirs.get(g, (set(), set()))
+        if present - rejected and (rejected & line_present) - line_rejected:
+            return True
+    return False
+
+
+def _has_words(phrase, line_words):
+    """True when every word of the phrase is a line word, or a line word minus a trailing "s"."""
+    words = tokens(phrase)
+    return bool(words) and all(w in line_words or w + "s" in line_words for w in words)
+
+
+def _names_line(rule, text):
+    """True when a hand line names one of the rule's own scoped commands or keywords. A rule
+    scoped only by paths never names a line."""
+    scope = rule.get("scope") or {}
+    line_words = frozenset(tokens(text))
+    return any(_has_words(p, line_words)
+               for p in list(scope.get("commands") or ()) + list(scope.get("keywords") or ()))
 
 
 # ---------------------------------------------------------------- findings
