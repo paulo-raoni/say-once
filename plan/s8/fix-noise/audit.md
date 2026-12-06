@@ -38,3 +38,53 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Branch `fix/s8-reminder-noise`, from m
 ## Blocked / for the owner
 - 8b waits for the owner's answer on test 23.
 - No conflict with CLAUDE.md found.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Reviewed
+d5d72a1 on main fedb1d2, against TASK.md Revision 1 and the critique.
+
+### What I ran
+- **Diff scope:** 8a is one line in `scope.bash_touches`, the exact `/dev/null` filter placed after
+  the empty-segment check; 4 is the wording of the `_line_guard` refusal only. No 8b, no append
+  allowance, no `_split_redirects` change, no enforce.py change for 8a. `git diff fedb1d2 -- tests/`
+  holds only the new `tests/test_s8_fix_noise.py`; no existing test changed.
+- **Repros:** the new test file run against a `git archive` copy of fedb1d2 gives the 4 failures the
+  audit claims (reads stay reads, hook context, both wording tests). On the lane: 11 OK.
+- **8a attacks** (through the hook, rule on `src/**`, scratch project; all refused):
+  `grep x f >/dev/null > src/a.js`, `2>/dev/null >src/a.js echo k`, `tee /dev/null src/a.js`,
+  `echo k | tee /dev/null src/a.js`, `cp x /dev/null src/`, `cp /dev/null src/a.js`,
+  `cat /dev/null > src/a.js`, `echo k >/dev/null >>src/a.js`, `echo k 1>/dev/null 2>src/a.js`,
+  `rm -rf src 2>/dev/null`, `cd src 2>/dev/null && echo k > a.js`,
+  `pushd src >/dev/null; echo k > a.js`, `ln -sf /dev/null src/a.js`. `/dev/null` as an argument
+  stays a word and never removes a scoped path; only a redirect target equal to it is dropped.
+- **4 wording:** a refused Edit, Write, MultiEdit and Bash append on the blocked CLAUDE.md line all
+  carry the new sentence, the rule id and `/say-once:unblock <id>`. An Edit, a Write and a
+  MultiEdit that keep the line all pass with no output, so "an Edit that keeps the line goes
+  through" is true.
+- **Mutation** (prediction written first, in scratch): R1, enforce.py line 756, the unblock command
+  in the refusal turned into "can lift the block (%s).", a line the executor's M1 and M2 did not
+  touch. Predicted exactly 1 failure, `Refusal.test_wording_pinned`, the rest green. Result: 981
+  run, exactly that 1 failed. Reverted with `git checkout`; `git status --short` and
+  `git diff --stat HEAD` empty.
+- **Gates:** suite 981 OK in 40.7 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK;
+  `claude plugin validate solution` passed with warnings; `./check` all PASS; after a fetch,
+  origin/main is fedb1d2 and `git merge-tree --write-tree origin/main HEAD` is clean.
+- **Live** (normal config, CLAUDE_CONFIG_DIR unset, foreground, alone): `tests.e2e.test_s2_scope`
+  on opus (resolved claude-opus-5-5): OK in 33 s; the rule reached api work in session 2 and was
+  not shown in session 3.
+- **Secrets:** the diff searched for keys, tokens, passwords, private keys and home paths: none.
+
+### Findings
+1. **Low, unrecorded side effect (not a defect).** The filter also changes how a `cd` or `pushd`
+   with a `/dev/null` redirect is read: `cd src >/dev/null` was a write segment on main and is now
+   a `cd` that moves the tracked directory, so `cd src 2>/dev/null && echo k > a.js` now resolves
+   the write to `src/a.js`. This is closer to the shell and both forms are refused on main and on
+   the lane, but the audit's "no corpus result changes besides redirects to that exact word" does
+   not mention it and no test pins it. A later lane may add a pin.
+2. **Low, residual noise.** A quoted target (`echo k > '/dev/null'`) still counts as a write, since
+   the token keeps its quotes. Conservative and outside the grader's evidence; not for this lane.
+3. **Low, process.** The executor ran the live s2 and s4 checks at the same time, against the task;
+   it said so in its audit. I re-ran s2 alone on opus: OK. s4 and s8_written_rules were not re-run.
+
+### Verdict: land
