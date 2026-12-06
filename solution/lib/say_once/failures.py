@@ -111,7 +111,7 @@ def segments(command):
     Separators are `;`, `&`, `|` and newlines outside quotes. Redirections and what follows them
     are dropped from a segment. Nothing after a heredoc marker is looked at.
 
-    Shell splitter 5 of 5. It reads a failed command to learn what ran, so it gives up (None) on
+    This shell splitter reads a failed command to learn what ran, so it gives up (None) on
     a command it cannot split, where scope.split_segments falls back to splitting on whitespace.
     Parentheses do not separate here. It should stay apart from scope's splitter: the two answer
     different questions (what ran, and what could write).

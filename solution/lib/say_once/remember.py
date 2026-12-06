@@ -585,7 +585,7 @@ def on_UserPromptSubmit(payload, ctx):
 
 
 def _split_segments(command):
-    """Shell splitter 3 of 5: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
+    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
 
     A lone `&` does not cut and a quoted separator does. That is enough for finding a
     `say-once` call (here and in enforce.cli_calls), where the words are read afterwards with
