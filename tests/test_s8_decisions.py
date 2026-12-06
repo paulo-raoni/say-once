@@ -108,6 +108,30 @@ MUST_REFUSE = [
     # Only the nearest-positive-word check (A4) refuses this one.
     ("22_no_positive_word", "`npm run lint -- --fix=true` rewrites the vendored files", LINT,
      ["npm run lint -- --fix=true"]),
+    # Landing review of learn-import, finding 1: at equal length the rule's own words must hold
+    # no ban, condition or approval word, or the bare command refuses once.
+    ("24_but_only_after_approval",
+     "Use `npm publish`, but only after the release manager approves", "npm publish",
+     ["npm publish"]),
+    ("25_but_ask_first", "Use `npm publish`, but ask the owner first", "npm publish",
+     ["npm publish"]),
+    ("26_forbidden_without_approval", "Use `npm publish`, it is forbidden without approval",
+     "npm publish", ["npm publish"]),
+    ("27_never_to_main", "Run `git push`; never to main without review", "git push",
+     ["git push"]),
+    ("28_approval_first_then", "Get approval first. Then run `npm publish`.", "npm publish",
+     ["npm publish"]),
+    ("29_ask_first_then", "Ask the owner first. Then run `npm publish`", "npm publish",
+     ["npm publish"]),
+    ("30_not_on_fridays", "Do not deploy on Fridays. Use `npm publish`", "npm publish",
+     ["npm publish"]),
+    ("31_with_permission", "Use `npm publish` with permission from Ana", "npm publish",
+     ["npm publish"]),
+    ("32_once_ci_is_green", "Run `git push` once CI is green", "git push", ["git push"]),
+    ("33_when_the_owner_says", "Run `git push` when the owner says so", "git push",
+     ["git push"]),
+    ("34_needs_sign_off", "Use `npm publish` - needs sign-off", "npm publish", ["npm publish"]),
+    ("35_needs_a_flag", "Run `npm test` with `--runInBand`", "npm test", ["npm test"]),
 ]
 
 
