@@ -216,3 +216,56 @@ failure; on the old code the first (`sort --o=...`) failed in the real test, the
 - Known limit (accepted): a git config driver, `core.fsmonitor` or an alias in `.git/config` can make a listed
   `git` command run a program; that needs an earlier write to `.git/config`, and Stop still catches the result.
 - Gates again: unittest 894 OK; no-git OK; run-py39 OK; plugin validate passed; ./check all PASS.
+
+## Re-review after the fix round
+
+Reviewer model: Opus 5.5 (claude-opus-5-5), the same landing reviewer; I did not write the fix. Read
+`git diff 45d71c6..HEAD` (3d07fb4) against Revision 3.
+
+### Findings 1-5 against the diff
+
+1. `sort`: off the list (`_CHECKED_PROGRAMS` is now `git`, `find`; its argument check is gone). The three
+   commands are attack tests. Closed.
+2. `sed`: off the list, and its script allow-list is gone. Both commands are attack tests. Closed.
+3. `>&`: `_NULL_REDIRECT` now accepts `>&N` / `>&-` only when the end of the word follows. My probe: walks for
+   `ls >&1/../CLAUDE.md`, `ls >&-/../CLAUDE.md`, `ls >&1"/../CLAUDE.md"`, `ls >&1-x` (bash writes a file `1-x`,
+   confirmed), `ls 2>&1-`, `ls >&1>x`. It still skips `ls 2>&1|cat`, `ls >&-`, `ls >&1&`. Closed. Only the first
+   form is a test; the other two pass in my probe (nit, finding R2).
+4. `file`: off the list; `file --comp x` and `file -C x` are attack tests. Closed.
+5. Git config drivers and fsmonitor: recorded as an accepted known limit in the fix-round section. Closed as
+   decided by the author.
+
+### Attack on the narrowed list
+
+Remaining programs: ls, cat, head, tail, wc, grep, rg, pwd, which, stat, echo, printf, and git
+(status/log/diff/show/branch) and find with checks. Probed, all correct: `git diff --ou=` (git: ambiguous),
+`git log --outp=` and `git show --outpu=` (git rejects abbreviated long options here: "unrecognized argument",
+checked for real), `git show --output=` walks, `find . -fprintf|-fls|-ok` walk, `find -D exec .` skips (a debug
+option, reads only), `rg --pre=` and `--pre-glob` walk, `cat 0<>CLAUDE.md` walks, `ls >|/dev/null` walks,
+`ls '>' x` walks, `exec >CLAUDE.md` on a second line or after `;` walks. No command I tried skips the walk and writes
+a file.
+
+### What I ran
+
+- Prediction first: changing the `git branch` check in `_args_read_only` to `return True` fails exactly
+  `test_commands_that_can_write_walk_once` on `PostToolUse: git branch -D x`, and nothing else. Result: 894 run,
+  exactly that one failure. Reverted with `git checkout`; `git status --short` empty afterwards.
+- Gates on 3d07fb4: unit suite OK (1 skipped), 38.8 s; no-git OK (74 skipped); `tests/run-py39` OK (77 skipped);
+  `claude plugin validate solution` passed with warnings; `./check` all good.
+- origin/main is 5c70c55. `git merge-tree --write-tree origin/main HEAD` clean. On that merge, in a scratch
+  detached worktree: 902 tests OK (1 skipped) in 38.8 s, and the no-git run OK. Worktree removed; `git worktree list`
+  no longer shows it.
+- Live tests, Sonnet only (the fix touches only the filter, no hook output): `test_s1_remember`,
+  `test_h1_hardening` (2), `test_h3_block`: 4 OK.
+- Secrets: none in the fix diff.
+
+### New findings
+
+- R1. Low, not verified: `rg` is not installed here, so I could not show that rg rejects abbreviated long
+  options (`--pr=PROG`). rg's argument parser is not known to accept them, but I did not confirm it.
+- R2. Nit: two of the finding-3 forms (`>&-/../CLAUDE.md`, `>&1"/../CLAUDE.md"`) and a positive case for
+  `>&N` (`ls 2>&1 | cat` stays read-only) are not in the tests. All three behave correctly today.
+
+### Verdict
+
+**Land.** Findings 1-4 are fixed and tested, 5 is recorded as an accepted limit, and R1-R2 do not block.
