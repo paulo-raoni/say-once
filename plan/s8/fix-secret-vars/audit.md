@@ -48,3 +48,64 @@ Part A tests failed on main (10 of 21 failures before the fix); Part B tests fai
 
 ## Conflicts / blocked
 None. TASK.md says the audit is committed; it is in plan/s8/fix-secret-vars/audit.md.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Read the diff
+fedb1d2..62de728; differential runs of `secrets.scrub` on main's and the branch's `solution/lib`,
+extracted with `git archive` into scratch (deleted afterwards).
+
+### What I ran
+- Diff scope: only `secrets.py`, the new test file and this audit change; `git diff fedb1d2 -- tests/`
+  shows only `tests/test_s8_fix_secret_vars.py`. `test_guard`, `test_secrets_redteam`, `test_s8_redteam`
+  and `test_secrets_falsepos` are unchanged and green.
+- Part A attacks of my own, 101 cases (all-caps `$` values, a reference then punctuation then a value,
+  glued values, nested braces, multiline, `.env` values shaped `$NAME`, repeated references, JSON and
+  YAML, quoted forms, flags, URLs), main against branch.
+- Part B attacks, 81 cases: Bearer tokens of 8 to 19 characters (lower case with digits, mixed case,
+  base64url with `-` `_`, trailing `=`, quoted, curl `-H`, `Authorization:Bearer` with no space, tab,
+  newline) and prose probes.
+- A realistic corpus of 101 rule texts (commands, URLs, env names, CI snippets, prose): 14 outputs
+  differ, every one an intended kind (a `$NAME`/`${NAME}` reference kept, or the word `Bearer` kept
+  before a scrubbed token or a reference).
+- Mutation (a line the executor did not touch): dropped `or _is_var_ref(value)` from `prose`.
+  Written prediction: `test_the_grader_text`, `test_forms_in_assign`, `test_prose`, `test_sentence_end`
+  fail; everything else green. Result: exactly those 4 fail, 991 run, red-team suites green. Reverted
+  with `git checkout`; `git status` and `git diff HEAD` empty afterwards.
+- Gates on 62de728: suite 991 OK in 41 s; `SAY_ONCE_TEST_NO_GIT=1` OK; `tests/run-py39` OK (991);
+  `claude plugin validate solution` passed with warnings; `./check` all PASS; `git merge-tree` against
+  origin/main (bef3913, after a fetch) clean.
+- Secrets search over the diff (provider prefixes, private keys, URL credentials, every literal of
+  16+ characters): nothing found.
+
+### Findings
+1. **High, a regression: a second reference or a `}` lets a glued value through.** The new `_ASSIGN`
+   alternative `\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|"'<>`,}\\]*` stops its tail at the next `}`, so the rest
+   stays in the text and no later pass catches it. Main scrubbed all of these whole:
+   - `PASSWORD=${A}${B}sunrise77`: main `PASSWORD=[secret]`, branch `PASSWORD=[secret]}sunrise77`;
+   - `password: ${A}${B}hunter22`: main `password: [secret]`, branch `password: [secret]}hunter22`;
+   - `export DB_PASSWORD=${A}${B}Sunrise77`: main `export [secret]`, branch
+     `export DB_PASSWORD=[secret]}Sunrise77`;
+   - `TOKEN=${T}ab}12xq`: main `TOKEN=[secret]`, branch `TOKEN=[secret]}12xq`.
+   A possible repair, tried only in a scratch copy against my probe sets (not against the suite):
+   drop `}` from that alternative's tail class (secrets.py line 158). With it every case above is
+   `[secret]` again and no other probe changes for the worse.
+2. **Low, accepted limit:** an all-capitals value after `$` is kept: `PASSWORD=$HUNTER22`,
+   `export API_KEY=$K9X2M7Q4`, `PW=$_HUNTER`. Recorded above as the author's known limit.
+3. **Low, not a regression:** the "plain words" exemption in Part B keeps word-shaped tokens:
+   `Bearer correcthorsebattery`, `Bearer xkqzvbwmrt`, `Bearer xkqz.vbwm.rtpl`, `Bearer abc~def+gh/ij`,
+   `Bearer a-b_c-d_e-f`. Main kept them too. A random machine token rarely passes (it needs no digit and
+   no capital inside a run); a person-chosen token does. The audit's "letters in one case" overstates
+   it: an all-capitals token (`Bearer ABCDEFGHIJKLMNOP`) is scrubbed.
+4. **Low, not a regression:** Part B does not reach a quoted token (`Bearer "ab12cd34ef"`), `BEARER`
+   in capitals, or `Bearer: tok`; main kept all three as well.
+5. **Low, false positive:** prose with a digit after `Bearer` is now scrubbed: `the Bearer k8s-token is
+   in vault` becomes `the Bearer [secret] is in vault`; also `Bearer python3.12`, `Bearer gpt4o-mini`,
+   `Bearer header123`. Over-scrubbing only.
+6. **Info:** `PW='$DB_PASS'hunter22` now comes out as `[secret]` whole (main kept `hunter22`): wider, not
+   a leak.
+
+### Verdict: fix
+Finding 1 is a secret that main scrubbed and the branch keeps. Everything else holds: the intended
+references are kept, the corpus shows only intended differences, Part B leaks nothing main scrubbed,
+and the gates are green.
