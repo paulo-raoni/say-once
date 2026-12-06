@@ -85,3 +85,43 @@ Executor: Sonnet 5.5 (claude-sonnet-5-5). Tests only; the scrubber and the plugi
 - Stand-in: TMPDIR = `<scratch>/<symlink>/<32 lowercase+digit name>/T` (a link above a random-looking folder, as `/var/folders/..`). On the lane head, 5 tests failed: the 4 path tests and `Screen.test_the_whole_screen`. After the change all pass under the stand-in. The 2 status NoPython tests cannot fail on Linux (switch is a no-op there): proven only by the macOS CI column.
 - Gates: suite 1146 OK 48 s; NO_GIT 1146 OK 46 s; run-py39 1146 OK; ./check all good; merge-tree clean.
 - For the owner: whether a random-looking folder name inside a shown path should be redacted at all is a question for the owner; not changed.
+
+## Re-review after the fix round
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the same landing reviewer; diff 6fb9cc9..92b7021 (tests only:
+tests/support.py, test_backstop, test_cleanup, test_s8_status, the audit).
+
+### Findings
+1. **The assertions are still exact, and the transformation is the one the plugin applies.**
+   `scrubbed()` calls `secrets.scrub(text, [], max_len)`. The plugin runs the same function on
+   these lines: `backstop._shown` (max_len 120) and then the dispatcher's scrub of every answer
+   (main.py:99-119), and `remember.say` for the status lines. The only difference is the env-values
+   argument (`[]` here, the project's .env values there); the test projects hold no .env value equal
+   to a path, so the result is the same. The audit names `_shown` as "the call behind" the output.
+   That is true, but not the only call: with `_shown`'s own scrub removed (scratch copy), the path is
+   still redacted by the dispatcher, and the tests stay green. Both layers give the same text.
+2. **Could it hide a real mismatch? Only inside the redacted span.** Everything the plugin decides
+   (the `/private` prefix, realpath against link form, `~` shortening, the file name, " line 2") stays
+   outside the redacted folder name and is still compared exactly. On a normal Linux path
+   `scrubbed()` is the identity (checked: `/tmp/say-once-test-abc123/CLAUDE.md` unchanged). A wrong
+   value inside the 32-character span would match, but the person sees only `[secret]` there anyway.
+3. **The scrub step is load-bearing (my check).** With `scrubbed()` made the identity in a scratch
+   copy, under the stand-in, exactly the 5 tests fail (the 4 path tests and
+   `Screen.test_the_whole_screen`). Reverted in the scratch copy, which is deleted.
+4. **Nothing skipped or loosened.** No skip, no removed assertion, no substring loosening; the two
+   status NoPython tests only gain the test-only switch in their env, as the packaging tests did.
+   Those two cannot fail on Linux (the switch does nothing there); the macOS CI run is their only
+   proof.
+5. **Stand-in with a random-looking folder.** TMPDIR = `<scratch>/link/k3j9x2m7q8w1z5v4b6n0c2l8p4r7t9y1/T`
+   with `link` a symlink to a real folder. Before (6fb9cc9): the 4 path tests and
+   `Screen.test_the_whole_screen` fail. After (92b7021): they pass. The 5 test_packaging errors seen
+   in both runs come from my archive copy and the scratch TMPDIR (Files manifests, MakeSample, known
+   from the task), not from this change; the full suite in the worktree passes.
+6. **Gates (run by me).** Suite 1146 OK, 49.5 s; `./check` all good; `git merge-tree` against
+   origin/main clean; no secret-shaped additions. Style nit: test_s8_status.py lines 102 and 174 are
+   past 100 characters (no linter enforces it).
+7. **For the owner (unchanged, as Revision 2 says):** whether a random-looking folder name inside a
+   shown path should be redacted at all.
+
+### Verdict
+**Land**, subject to the macOS CI run the coordinator is doing.
