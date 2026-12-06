@@ -54,6 +54,19 @@ TEXT_BRANCH = [
     re.compile(r"(?i)\b" + _NAME + r"(?:\s+branch)?\s+lands\b"),
     re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
 ]
+# A tag condition saved as text. "is tagged" and "tag X exists" take any safe name; "is
+# released" and "ships" take only a version-like one, so "the redesign ships" is no tag lookup.
+_TAG_NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
+_VERSION = r"(?P<name>(?:[vV]\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[-+][A-Za-z0-9._-]+)?)"
+_LEAD = r"(?<![A-Za-z0-9._/~:^@\\-])"
+TEXT_TAG = [
+    re.compile(r"(?i)" + _LEAD + _TAG_NAME + r"\s+(?:is|has\s+been|gets)\s+tagged\b"),
+    re.compile(r"(?i)\btag\s+" + _TAG_NAME + r"\s+(?:exists|(?:is|gets)\s+(?:created|pushed))\b"),
+    re.compile(r"(?i)" + _LEAD + _VERSION + r"\s+(?:is\s+(?:released|shipped)|ships)\b"),
+]
+# Names that never end a rule: the branch reading's stop words, and moving or common tag names.
+TAG_STOP_WORDS = ("the", "branch", "it", "this", "that", "next", "nightly", "release", "latest",
+                  "stable")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
                         r"no longer)\b", re.I)
@@ -390,6 +403,49 @@ def _text_branch(rule, ctx):
     return None
 
 
+def _safe_tag(name):
+    """A name fit to put after refs/tags/: no revision syntax, no option, no odd ref shape."""
+    return (_usable_name(name) and "//" not in name and not name.endswith((".lock", "/", "."))
+            and not name.startswith((".", "/")) and "/." not in name)
+
+
+def _text_tag(rule, ctx):
+    """The existing tag a text condition names ("v2.3.0 is tagged"), or None.
+
+    Only a real tag ref counts: one `for-each-ref` over the name (and its v-less or v-prefixed
+    twin for a version), compared exactly. Any other outcome (no tag, no git, not a repository,
+    budget spent) is None, so the rule stays live with today's ask line."""
+    text = _condition_text(rule)
+    if not isinstance(text, str):
+        return None
+    candidates = []
+    for pattern in TEXT_TAG:
+        for m in pattern.finditer(text):
+            name = m.group("name").rstrip(".,;:!?")
+            if name.lower() in TAG_STOP_WORDS:
+                continue
+            if _safe_tag(name) and name not in candidates:
+                candidates.append(name)
+            # The v-less or v-prefixed twin, only for a real version (v2, 2.3), never a bare number.
+            if re.match(r"(?i)v\d|\d+\.\d", name):
+                bare = name[1:] if name[:1] in "vV" else name
+                for twin in (bare, "v" + bare):
+                    if _safe_tag(twin) and twin not in candidates and \
+                            re.match(r"(?i)v\d|\d+\.\d", twin):
+                        candidates.append(twin)
+    if not candidates:
+        return None
+    r = _git(ctx, "for-each-ref", "--format=%(refname)",
+             *["refs/tags/" + n for n in sorted(candidates)])
+    if r is None or r[0] != 0:
+        return None
+    found = set(r[1].split())
+    for name in candidates:
+        if "refs/tags/" + name in found:
+            return name
+    return None
+
+
 def _rel_exists(root, path):
     if not isinstance(path, str) or not path:
         return False
@@ -428,6 +484,9 @@ def _evaluate(rule, ctx):
             as_branch = dict(rule, until={"branch": {"name": name, "tip": None}})
             met, reason, _ = _branch(as_branch, ctx)
             return met, reason, {}
+        tag = _text_tag(rule, ctx)
+        if tag:
+            return True, "tag %s exists" % tag, {}
     return False, "", {}
 
 
@@ -690,6 +749,13 @@ def _in_default(ctx, path):
 
 # ---------------------------------------------------------------- stale anchors
 
+def _enforced(rule):
+    """True when the rule holds a stored check or is blocked: a rename must not lift a block or
+    switch a check off. A command check that is only derived from the text is not seen here,
+    because expire cannot import enforce (an import cycle the tests forbid)."""
+    return bool(rule.get("check")) or rule.get("mode") == "block"
+
+
 def _anchors(ctx, store, ended):
     lines = []
     for rule in store.list("stale"):
@@ -710,7 +776,8 @@ def _anchors(ctx, store, ended):
         if not _once(ctx, "asked", _salted(ctx, "anchor", rule["id"], path)):
             continue
         in_default = _in_default(ctx, path)
-        if in_default is False and path not in _ignored(ctx, [path]):
+        enforced = _enforced(rule)
+        if in_default is False and path not in _ignored(ctx, [path]) and not enforced:
             store.update(rule["id"], {"status": "stale",
                                       "status_reason": "%s no longer exists" % path})
         line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
@@ -719,6 +786,9 @@ def _anchors(ctx, store, ended):
         found = _likely_new_place(ctx, path)
         if found:
             line += " It may now be `%s`." % found
+        if enforced:
+            line += (" The rule is still enforced until the person updates or retires it: a "
+                     "rename does not lift a block or switch off a check.")
         lines.append(line)
     return lines
 

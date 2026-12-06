@@ -185,3 +185,36 @@ round says fix, with two medium findings:
 **The question for the owner:** allow a second fix round for this lane (the author recommends it,
 because it closes a whole-secret leak), or drop it and list the leak in the README's known limits.
 The branch stays unmerged until then.
+
+## Nested secrets: the second round's mechanism (2026-12-06, about 17:20 UTC)
+
+Your direction was "keep main's old whole-run entropy pass as a second net after the new one". The
+executor instead runs the new nested check last, after all of main's passes, entropy included. Every
+pass of main therefore sees main's text, and the nested check only adds scrubbing. The reviewer
+fuzzed it against real main and found 0 characters kept that main removed: 30,000 strings in default
+mode, 30,000 with entropy off, and 40,000 with an alignment-free check. Time is linear. Verdict:
+land. The lane is ready and held for your yes, because it differs from your wording.
+- **Answered (owner, about 17:35 UTC):** "Yes, accept it: the new check runs last, after all of
+  main's checks." Add a permanent fast-suite guarantee test, then land with no new review round.
+
+## First CI run (2026-12-06 about 17:20 UTC): macOS and native Windows
+
+Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
+- Ubuntu 3.10-3.13 pass. Ubuntu 3.9 never ran: ubuntu-latest is 26.04, which has no 3.9 build. Being
+  moved to ubuntu-24.04 (a workflow change only).
+- macOS, every Python 3.9-3.13: the same 6 of 1078 tests fail.
+  - 4 because macOS temp folders resolve `/var` to `/private/var`, and the tests expect the short
+    path (test_backstop 1, test_cleanup 3). Fix in the tests, about 1 h.
+  - 2 no-Python wrapper tests, because on macOS the wrapper looks in fixed Homebrew and system paths
+    and finds the runner's Homebrew Python. Fix: a test override for the wrapper's search paths
+    (1-2 h), or a macOS skip, which needs your OK.
+  - Question: fix these now (both are test-side, plugin behaviour unchanged), or after the freeze up
+    to Tuesday as you allowed?
+- Native Windows, all versions alike: `fcntl` in state.py stops 37 test modules from importing
+  (about 860 tests never run). Of the 220 that ran, 139 errored. Causes and estimates:
+  - fcntl locking: msvcrt, 3-5 h;
+  - the `sh` wrapper (WinError 193, 98 tests): a Windows entry point for hooks, a design decision,
+    6-10 h;
+  - make/sh in sample tests, symlinks in 4 wrapper tests, and one cp1252 encoding error (15 min).
+  - Python-vs-py lookup and drive-letter paths were never reached.
+  - Total about 15-25 h, mostly unknown until the modules import. Yours to decide.

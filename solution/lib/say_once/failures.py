@@ -58,8 +58,9 @@ _EXIT = re.compile(r"^\s*(?:Exit code|exit code|exit status)\s*:?\s*(\d+)")
 _UNUSABLE = re.compile(
     r"command not found|:\s*not found\b|\bnot found:|missing script|no such file or directory|"
     r"is not recognized|unknown command|no rule to make target|no module named|"
-    r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
-    r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
+    r"cannot find module|attempted relative import|no known parent package|can't open file|"
+    r"could not find (?:a |the )?(?:command|executable|task|script|"
+    r"config)|unknown (?:sub)?command|is not a .{0,20}command",
     re.I)
 # Error codes are whole words and case-sensitive: `ModuleNotFoundError` holds "enotfound".
 _NETWORK = re.compile(
@@ -110,7 +111,7 @@ def segments(command):
     Separators are `;`, `&`, `|` and newlines outside quotes. Redirections and what follows them
     are dropped from a segment. Nothing after a heredoc marker is looked at.
 
-    Shell splitter 5 of 5. It reads a failed command to learn what ran, so it gives up (None) on
+    This shell splitter reads a failed command to learn what ran, so it gives up (None) on
     a command it cannot split, where scope.split_segments falls back to splitting on whitespace.
     Parentheses do not separate here. It should stay apart from scope's splitter: the two answer
     different questions (what ran, and what could write).
