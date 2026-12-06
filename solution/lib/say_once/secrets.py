@@ -224,8 +224,11 @@ _EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}$")
 _TOKEN_MIN_LEN = 12
 _TOKEN_MIN_ENTROPY = 3.3
 
-_ENV_SKIP_DIRS = {".git", "node_modules", ".say-once", "vendor", "vendored", "third_party",
-                  "site-packages", "venv", ".venv", "bower_components", "__pycache__"}
+# The folders both project walks skip (the .env walk here, the instruction-file walk in
+# backstop) and the most folders either one enters, so the two see the same tree.
+SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", ".tox", "dist", "build",
+             "target", "vendor", "__pycache__", ".worktrees"}
+MAX_FOLDERS = 5000
 _ENV_MAX_FILES = 200
 _ENV_SKIP_FILES = {".env.example", ".env.sample", ".env.template"}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$")
@@ -573,14 +576,18 @@ def _read_env_values(root):
 
     Reads the env-file family at any depth (see _is_env_file: .env, .env.*, .env-*, .env_*,
     *.env, *.env.*, env.<stage>, .envrc, .flaskenv, .dev.vars), at most 200 files, skipping .git,
-    node_modules, vendored folders and the example/sample/template files.
+    the folders in SKIP_DIRS (at most MAX_FOLDERS folders) and the example/sample/template
+    files.
     """
     values = set()
     if not root or not os.path.isdir(root):
         return []
-    seen = 0
+    seen = folders = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in _ENV_SKIP_DIRS)
+        folders += 1
+        if folders > MAX_FOLDERS:
+            break  # a .env past the cap is not read; backstop's walk tells the person (_cap_note)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
             if not _is_env_file(name):
                 continue

@@ -513,7 +513,7 @@ def _env(ctx):
 
 
 def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now, env_values=_env(ctx))
+    return store_mod.Store(ctx.root, now=ctx.now)  # it reads the .env values when it saves
 
 
 def _salted(ctx, *parts):

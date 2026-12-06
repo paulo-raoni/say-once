@@ -557,9 +557,15 @@ def _mark_shown(ctx, rule_id):
 
 def field_scrubber(ctx):
     """A function that scrubs one value (a rule's text, why, scope or check) with the project's
-    .env values, prose pass on."""
-    env = secrets.load_env_values(ctx.root)
-    return lambda text: secrets.scrub(text, env)[0]
+    .env values, prose pass on. The values are read when it first scrubs something, so a
+    hook with nothing to show never walks the project for them."""
+    env = []
+
+    def scrub(text):
+        if not env:  # read the .env files on the first value to scrub, not when the hook starts
+            env.append(secrets.load_env_values(ctx.root))
+        return secrets.scrub(text, env[0])[0]
+    return scrub
 
 
 def _scrubbed(ctx, text):

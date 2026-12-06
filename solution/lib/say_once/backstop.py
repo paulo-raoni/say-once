@@ -20,9 +20,8 @@ import re
 
 from say_once import guard, secrets, state
 
-SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", ".tox", "dist", "build",
-             "target", "vendor", "__pycache__", ".worktrees"}
-MAX_FOLDERS = 5000
+SKIP_DIRS = secrets.SKIP_DIRS  # one set for the .env walk and this one (S8 4b moves it)
+MAX_FOLDERS = secrets.MAX_FOLDERS
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 50
 MAX_HOOK_BYTES = 1024 * 1024
@@ -548,10 +547,100 @@ def _touched(payload, ctx):
     return real, links
 
 
+# ---------------------------------------------------------------- read-only shell commands
+
+# A Bash command that can write no file needs no walk after it (an allow-list: anything not
+# named here walks, and so does a command that does not parse plainly).
+_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "which", "file", "stat",
+                  "echo", "printf"}
+_CHECKED_PROGRAMS = {"git", "find", "sed", "sort"}  # listed, but only with the right arguments
+_GIT_READ = {"status", "log", "diff", "show"}
+_GIT_BRANCH_OK = {"-a", "-r", "-v", "-vv", "--list", "-l", "--show-current", "--all",
+                  "--remotes", "--verbose"}
+_FIND_ACTIONS = {"-delete", "-exec", "-execdir", "-ok", "-okdir"}
+_SED_FLAGS = {"-n", "-E", "-r", "--quiet", "--silent", "--regexp-extended"}
+_SED_SCRIPT = re.compile(
+    r"^\s*(?:(?:\d+|\$)(?:,(?:\d+|\$))?|/[^/\\]*/)?\s*(?:[pdq=]|s/[^/\\]*/[^/\\]*/[gpiI0-9]*)\s*$")
+# Redirects that write nothing: to /dev/null, or to another file descriptor.
+_NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])|\d*>&(?:\d+|-)")
+# Anything that makes the text more than plain words, pipes and `;`/`&&`: substitutions, a
+# subshell or group, a heredoc, a continued line.
+_NOT_PLAIN = re.compile(r"`|\$\(|[<>]\(|[(){}]|<<|\\\n")
+
+
+def _args_read_only(prog, args):
+    """True when `prog` run with `args` writes no file."""
+    if prog == "git":
+        if not args:
+            return False
+        sub, rest = args[0], args[1:]
+        if sub == "branch":
+            return all(a in _GIT_BRANCH_OK or a.startswith(("--sort=", "--format="))
+                       for a in rest)
+        return sub in _GIT_READ and not any(
+            a.startswith(("--output", "--ext-diff", "--textconv")) for a in rest)
+    if prog == "find":
+        return not any(a in _FIND_ACTIONS or a.startswith(("-fprint", "-fls")) for a in args)
+    if prog == "sed":
+        script, i = None, 0
+        while i < len(args):
+            a = args[i]
+            if a in _SED_FLAGS:
+                i += 1
+            elif script is None and not a.startswith("-"):
+                script, i = a, i + 1
+            elif script is not None:
+                break  # the files it reads
+            else:
+                return False  # -i, -e, -f, -s ...: not judged
+        return script is not None and bool(_SED_SCRIPT.match(script))
+    if prog == "sort":
+        return not any(a.startswith("--output") or a.startswith("--compress")
+                       or (a.startswith("-") and not a.startswith("--") and "o" in a)
+                       for a in args)
+    if prog == "rg":
+        return not any(a.startswith(("--pre", "--hostname-bin")) for a in args)
+    if prog == "file":
+        return not any(a == "--compile" or (a.startswith("-") and not a.startswith("--")
+                                            and "C" in a) for a in args)
+    return True
+
+
+def command_is_read_only(command, ctx, cwd=None):
+    """True only when no part of the Bash `command` can write a file: every segment (split by
+    guard's parser) starts with a listed read-only program used read-only, and no redirect goes
+    anywhere but /dev/null or a file descriptor. Anything else, or any doubt, is False."""
+    if not isinstance(command, str) or _NOT_PLAIN.search(command):
+        return False
+    if ">" in _NULL_REDIRECT.sub("", command):
+        return False
+    try:
+        if guard._Bash(command, ctx, cwd).could_write():
+            return False
+        parsed = guard._Parsed(command)
+    except Exception:
+        return False
+    for seg in parsed.segments:
+        if seg.out and any(guard._unquote(w[0]) != "/dev/null" for w in seg.out):
+            return False
+        if not seg.words:
+            continue
+        words = [guard._unquote(w[0]) for w in seg.words]
+        prog = words[0]
+        if prog not in _READ_PROGRAMS | _CHECKED_PROGRAMS or not _args_read_only(prog, words[1:]):
+            return False
+    return True
+
+
 def _after_tool(payload, ctx):
     tool = payload.get("tool_name")
     if tool in READ_ONLY_TOOLS:
         return None
+    if tool == "Bash":
+        tool_input = payload.get("tool_input")
+        if isinstance(tool_input, dict) and command_is_read_only(
+                tool_input.get("command"), ctx, payload.get("cwd")):
+            return None  # nothing it ran can have written an instruction file
     mode = "tree"
     if tool in guard.FILE_TOOLS:
         real, links = _touched(payload, ctx)
