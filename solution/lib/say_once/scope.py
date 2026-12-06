@@ -368,8 +368,9 @@ def recommends(text, prefix, words):
 
     The owner's decision of 2026-12-05: a rule that names a command to use lets that command
     through on its first use, shown as context; "npm publish requires approval" and every other
-    restricted command still refuse once. True only when all hold. The segment is strictly longer
-    than `prefix`. The text holds it whole, after a space, a backtick, a quote or "(", ending at
+    restricted command still refuse once. True only when all hold. The segment is at least as long
+    as `prefix` (the owner's ruling of 2026-12-06: a recommended command equal to the rule's own
+    `--command` goes through on first use). The text holds it whole, after a space, a backtick, a quote or "(", ending at
     the text's end, before a backtick or a quote, before one of `,;:!?)`, or before ". ". The
     nearest word before it is a positive one (use, run, with, via, always, prefer). No word
     earlier in its sentence negates or conditions it (never, not, only, before, ask ...), and no
@@ -380,7 +381,7 @@ def recommends(text, prefix, words):
     except ValueError:
         want = prefix.split()
     segment = " ".join(words)
-    if not segment or len(words) <= len(want):
+    if not segment or len(words) < len(want):
         return False
     text = " ".join(text.split())
     found = False

@@ -108,8 +108,6 @@ MUST_REFUSE = [
     # Only the nearest-positive-word check (A4) refuses this one.
     ("22_no_positive_word", "`npm run lint -- --fix=true` rewrites the vendored files", LINT,
      ["npm run lint -- --fix=true"]),
-    # Only the strictly-longer check (A1) refuses this one.
-    ("23_same_as_prefix", "Use `npm publish`", "npm publish", ["npm publish"]),
 ]
 
 
@@ -165,6 +163,19 @@ class RecommendedCommand(RecommendsBase):
                          "--command", LINT)
         self.allowed(self.pre(FIX_FALSE, "same"), rid)
         self.assertEqual(self.pre(LINT, "same"), {})
+
+    def test_23_same_as_prefix(self):
+        # Owner, 2026-12-06 (plan/slices.md, "Owner answers and the order to the freeze", item 2):
+        # "A command a rule recommends goes through on first use; test 23 changes by this
+        # ruling." It was a must-refuse row; a recommended command equal to the prefix now
+        # goes through.
+        rid = self.saved("Use `npm publish`", "--command", "npm publish")
+        self.allowed(self.pre("npm publish"), rid)
+
+    def test_run_them_with_npm_test_not_jest(self):
+        rid = self.saved("Run them with `npm test`, not Jest", "--command", "npm test")
+        self.allowed(self.pre("npm test", "same"), rid)
+        self.assertEqual(self.pre("npm test", "same"), {})
 
     def test_read_in_the_same_call_does_not_refuse_it(self):
         rid = self.saved("never plain npm run lint; use npm run lint -- --fix=false",

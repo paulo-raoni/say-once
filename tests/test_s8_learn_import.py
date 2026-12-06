@@ -1,7 +1,11 @@
-"""S8 lane "learn-import": a Python run that dies on a relative import is "does not work here"."""
+"""S8 lane "learn-import": a Python run that dies on a relative import is "does not work here",
+and a command a rule recommends goes through on its first use."""
+
+import unittest
 
 from test_failures import HookCase, context, denial
 
+from say_once import scope
 from say_once.failures import looks_unusable
 
 # The grading run's failure: `python3 app/cli.py hello Ana` run as a script.
@@ -50,3 +54,16 @@ class RelativeImport(HookCase):
                  "ImportError: attempted relative import with no known parent package")
         self.assertIn("failed here", context(self.failed("pytest app", error)))
 
+
+class RecommendedFirstUse(unittest.TestCase):
+    def test_the_recommended_command_equal_to_the_prefix(self):
+        self.assertTrue(scope.recommends("Run them with `npm test`, not Jest", "npm test",
+                                         ["npm", "test"]))
+        self.assertTrue(scope.recommends("Use `npm publish`", "npm publish",
+                                         ["npm", "publish"]))
+
+    def test_a_forbidden_command_equal_to_the_prefix_still_refuses(self):
+        for text, prefix in (("Never run `npm publish`", "npm publish"),
+                             ("`npm publish` requires approval", "npm publish"),
+                             ("don't run `npm test`, use `pnpm test`", "npm test")):
+            self.assertFalse(scope.recommends(text, prefix, prefix.split()), text)
