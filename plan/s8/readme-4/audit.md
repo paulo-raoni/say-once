@@ -32,3 +32,50 @@ No git case, the 30-file number and the file-comes-back case are from code or th
 
 ## Gates
 See the final run of ./check in the report.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), fresh context. Diff read against main (864e947). Every claim
+below was run in scratch git and non-git projects with the plugin's hooks fed by hand
+(CLAUDE_PLUGIN_DATA set, so PreToolUse enforces).
+
+1. **The `--path` question (code bug, medium, outside this lane).** No contradiction: the
+   auto-anchor review's finding 8 says "a `--path` glob *that derives a check*" gets no anchor.
+   A `--path` rule whose text derives no check is auto-anchored (run: "Ask before touching
+   src/legacy/old.js" with `--path 'src/legacy/**'` anchored to `src/legacy/old.js`). The skip is
+   decided once, at `add`. `say-once strike` (enforce.cmd_strike) later gives the rule a check and,
+   at strike 2, `mode: block`, and keeps the anchor. Run: two strikes, a Write to
+   `src/legacy/new.js` is denied; `git mv` of the anchored file on main; next SessionStart marks the
+   rule stale with only the usual "ask whether to update or retire it" line, which never says a
+   block stopped; the same Write is then allowed. A rename lifts a block that the README and the
+   deny text say "only the person can lift". The same holds for any rule given an explicit
+   `--anchor` together with `--forbid` (accepted; run). Fix direction for the code: in
+   expire._anchors, do not mark a rule with a `check` stale (keep the line), or say in the line that
+   its block is off. Not fixed here (README-only lane).
+2. **Wording, from 1 (fix).** "A rule that carries a check ... is never auto-anchored: ... a rename
+   would quietly switch the block off" and, in Not built, "any rule that carries a check, has no
+   anchor and is never marked stale" are too strong: true only at save time. They should say a
+   rule that becomes a block later by strikes, or is given `--anchor` with a check, keeps its
+   anchor, and a rename then switches its block off.
+3. **"One stale line per moved file" is wrong (fix).** It is one line per rule, naming its first
+   missing anchor. Run: 13 files moved on main, 10 one-file rules plus one rule anchored to 3 of
+   them: 11 stale lines (3.1 KB), not 13. The "30 files gave about 31 lines" figure counts rules
+   with one file each; say "one line per stale rule, no cap".
+4. **"Without git no new place is suggested" is wrong (fix).** Run in a folder with no git:
+   `src/a.js` moved to `lib/a.js` gave "It may now be `lib/a.js`." The hint falls back to a unique
+   same-name file in a walk of the tree (expire._likely_new_place, _index). Also "if git finds one"
+   in the Anchors bullet should be "if one is found". The rest holds: without git the rule stays
+   active and the line is printed once (sessions 2 and 3 printed nothing).
+5. **File comes back: holds.** Moving the 3 files back gave "rule ... is active again: the paths it
+   talks about exist again." It needs every anchor back, not one; the singular "the file" is
+   acceptable.
+6. **Holds as written:** the "anchored to ..." line and its text; the first 3 distinct files; plain
+   `flags.js` not anchored, backticked `flags.js` at the root anchored; folder, glob, URL, `..` path,
+   missing file not anchored; link target anchored; `--anchor` given means no auto anchor and no
+   line; `--forbid` and a command-forbidding text get no anchor; `--fails` rule anchored; stale on
+   main stops the rule being listed and shown in PreToolUse; Job 3 and "You see" sentences.
+7. **Scope and gates.** `git diff main --name-only`: README.md and this audit only. `./check` green.
+   The audit's claim table marks unrun rows honestly; three of them (3, 4 above) were wrong.
+
+**Verdict: fix.** Findings 2, 3 and 4 are README sentences to correct before landing. Finding 1 is a
+code bug for a separate slice and an owner decision on whether a stale rule may lift a block.
