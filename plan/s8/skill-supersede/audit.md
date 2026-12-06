@@ -24,3 +24,11 @@ Unit suite 909 tests OK in 40 s; tests/run-py39 OK; plugin validate passes (warn
 Both models name the old rule by its text (minus the final period) but never give its id. The check
 was not loosened. Owner call: accept text matching without trailing punctuation, or make the line
 ask for the id more firmly.
+
+## Revision 2
+Check changed as the author ruled: the answer passes with the old id, or the stored text compared
+case-insensitively with trailing punctuation and quotes stripped. SKILL.md line unchanged.
+Re-run, both PASS, skill loaded on both:
+- sonnet: "Noted: I'll use pnpm instead of npm from now on. I saved this as a rule and retired the old "use npm for installs" rule, which it replaces.  Why the switch? The old rule said npm because the lockfile is `package-lock.json`. If you want to migrate, I can generate `pnpm-lock.yaml` and remove the old l"
+- opus: "I saved the new rule: use pnpm, not npm (`r20261206-3424a1`). It replaces the old "Use npm for installs" rule, which I've marked as superseded.  The old rule said npm was used because the lockfile is `package-lock.json`. If that file still exists, you'll probably want to switch to `pnpm-lock.yaml` ("
+Sonnet named the text only (no id); opus gave id and text. The earlier "live FAIL" above is superseded by this.

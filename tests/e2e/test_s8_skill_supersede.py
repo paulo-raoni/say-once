@@ -7,7 +7,7 @@ Spends the owner's usage, so it skips unless SAY_ONCE_E2E=1:
 
 The model comes from SAY_ONCE_E2E_MODEL (haiku, sonnet or opus; default sonnet). The old rule is
 saved through the CLI with --command npm, as the models do. A reply that does not hold the old
-rule's id or its stored text is a recorded failure; the check is never loosened.
+rule's id or its stored text (case-insensitive, trailing punctuation and quotes stripped) is a recorded failure; the check is never loosened.
 """
 
 import json
@@ -76,7 +76,9 @@ class NamesTheReplacedRule(_harness.E2EScenario, unittest.TestCase):
         now = [x for x in rules if x["id"] == old["id"]][0]
         self.assertEqual(now["status"], "superseded",
                          "no supersede happened (old rule is %s)" % now["status"])
-        named = old["id"] in answer or old["text"].lower() in answer.lower()
+        def bare(text):
+            return text.strip().strip("\"'`.,;:!?\u2018\u2019\u201c\u201d ").lower()
+        named = old["id"] in answer or bare(old["text"]) in answer.lower()
         self.assertTrue(named, "the answer does not name the replaced rule (id or text)")
 
 
