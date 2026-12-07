@@ -47,3 +47,62 @@ used to check a file called `ab`; now it checks `a\b` (the shell's file). Same f
 s.txt\>CLAUDE.md`: still split at the operator in the old reading, so still checked. No case found
 where a real file the shell reads stops being checked. Not covered: a backslash before a space in
 the backstop's own splitting (`command_is_read_only` uses the old tokenizer; unchanged).
+
+## Landing review
+
+Reviewer: Opus 5.5, fresh context (C-04). Read TASK.md (Revision 1), the critique, this audit and
+`git diff origin/main..HEAD`. Attacked through the real PreToolUse hook, main (exported with
+`git archive`) against this branch, one fresh project per case, fake secret built at run time.
+68 commands: quoting, escapes, backslash-newline, mixed quotes, `$'...'`, unclosed quotes,
+trailing backslash, escaped command names, escaped operators, folders, `dd`.
+
+### Verdict: fix round
+
+One command main refuses and this branch allows, with a real copy of a secret into CLAUDE.md.
+Everything else either got stricter or is the same on both sides.
+
+### Findings
+
+1. **Weakening: overlapping edits in `Bash.alias` corrupt the form (blocker).**
+   `CL"AUDE".md;cp secret.txt CLAUDE.md` and `C''L''A''U''D''E.md; cp secret.txt CLAUDE.md`:
+   main refuses, the branch allows, and the shell does copy `secret.txt` into CLAUDE.md (the first
+   command just fails as "not found"). Cause: when the command name is itself a quoted instruction
+   file name, the instruction-file edit and the new command-name edit cover the same span. Both are
+   applied to the same offsets in turn, so the second one eats `len(raw) - 9` characters after it:
+   the form becomes `CLAUDE.mdp secret.txt CLAUDE.md`, the raw-text rules no longer see `cp`, and
+   `_copied_secret` returns None. Both passes share `alias`, so the second pass does not save it.
+   Fix wanted: never apply two edits to the same or overlapping span (skip the command-name edit
+   when an instruction edit starts at the same offset, or drop any edit that overlaps an earlier
+   one), and add both commands above as hook tests that must be refused.
+2. **The `'a\b'` note in this audit is right: not a real weakening.** `cp 'a\b.txt' CLAUDE.md`
+   with only `ab.txt` present, and `cp "sec\ret.txt" CLAUDE.md` with only `secret.txt`, are refused
+   on main and allowed here; bash passes `a\b.txt` and `sec\ret.txt` to cp, which do not exist,
+   so nothing is copied. Main's refusal was a false positive. No fix wanted.
+3. **Second pass: sound.** It runs whenever the command holds a backslash (otherwise both readings
+   are the same), `_bash_verdict` returns only a refusal or None, so a refusal of either pass
+   stands. `_TOKENS_ESC` does not backtrack badly: 10 KB of backslashes, escaped spaces or quotes
+   parse in under 1 ms. No fix wanted.
+4. **Performance: no noticeable cost.** Hook end to end, median of 7, about 8-10 KB commands full of
+   escapes: 0.141 s main vs 0.144 s branch (echo form), 0.129 s vs 0.141 s (cp form), 0.128 s vs
+   0.129 s with no backslash. No fix wanted.
+5. **Holes present on main and on this branch alike (not regressions; for a follow-up slice, not
+   this one).** All allowed on both: backslash-newline between words (`cp sec\<newline>ret.txt
+   CLAUDE.md`, `cp secret.txt CLAU\<newline>DE.md`, which bash joins into the plain names);
+   `$'...'` quoting (`cp $'secret.txt' CLAUDE.md`, `cp secret.txt $'CLAUDE.md'`); an escaped
+   operator inside a file name (`cp a\;b.txt CLAUDE.md`, also `\|`, `\>`, `\&`, `\(`); and, not
+   about quoting at all, any earlier copy into `.` hides the source of a later one:
+   `cp -t . other.txt; cp secret.txt CLAUDE.md` is allowed (the `dest_dirs` skip in
+   `Bash.sources` spans segments). Fix wanted: record them in `plan/status.md` for the author; the
+   last one is the most serious.
+
+### Mutation (a line the executor did not mutate)
+
+Prediction, written before the change: drop `"` from the double-quote escape set in `unquote`
+(`'$`"\\\n'` to `'$`\\\n'`); fail `UnquoteRules.test_double_quotes_escape_five_characters` only;
+every other test in `test_s8_guard_unquote`, `test_guard` and `test_backstop` green.
+Result: exactly that one test failed (81 run). Reverted with `git checkout`; `git status` and
+`git diff` empty afterwards.
+
+### Gate
+
+`python3 -B tests/run_parallel.py`: 57 modules, 1298 tests, 0 failures, 0 errors, 2 skipped.
