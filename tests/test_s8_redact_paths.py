@@ -5,6 +5,8 @@ exists. What a rescan does with a path whose folder is gone is an open question 
 
 import json
 import os
+import shutil
+import tempfile
 import subprocess
 import unittest
 from unittest import mock
@@ -14,6 +16,7 @@ from support import UUID, ProjectCase, gh_token, needs_git
 
 from say_once import guard, secrets
 
+KEY = "wJalrXUtnFEMI" + "K7MDENGbPxRfiCYEXAMPLEKEY"  # random-looking, built at run time
 RND = "k8f3j2m9x7q4w1z6v5b0n3h8t2y7r4"  # 30 random-looking characters, built nowhere else
 
 
@@ -21,8 +24,6 @@ class Unit(unittest.TestCase):
     """secrets.scrub with a project root set, as every hook and command has."""
 
     def setUp(self):
-        import shutil
-        import tempfile
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="say-once-rp-"))
         self.addCleanup(shutil.rmtree, self.root, True)
         self.addCleanup(secrets.set_project_root, None)
@@ -112,6 +113,32 @@ class Unit(unittest.TestCase):
         self.assertEqual(self.scrub("cache/%s/a" % part), "cache/[secret]/a")
         verdict = guard.judge_text("Read cache/%s/a first." % part)
         self.assertNotEqual(verdict, ([], []), "the guard must refuse it")
+
+    def test_a_secret_joined_to_an_existing_folder_is_redacted(self):
+        # Round 2, finding 1: only the part that was checked may be kept.
+        os.makedirs(os.path.join(self.root, "src"))
+        for joiner in ("=", ":", "@"):
+            with self.subTest(joiner=joiner):
+                clean = self.scrub(KEY + joiner + "src/x")
+                self.assertNotIn(KEY[:12], clean)
+        self.assertEqual(self.scrub("--path=src/x"), "--path=src/x")
+        self.assertEqual(self.scrub("cache/%s/x" % RND), "cache/%s/x" % RND)
+
+    def test_the_guard_refuses_a_secret_joined_to_an_existing_folder(self):
+        os.makedirs(os.path.join(self.root, "src"))
+        for joiner in ("=", ":", "@"):
+            with self.subTest(joiner=joiner):
+                verdict = guard.judge_text("Read %s%ssrc/x first." % (KEY, joiner))
+                self.assertNotEqual(verdict, ([], []))
+
+    def test_a_link_pointing_outside_the_root_is_not_followed(self):
+        outside = os.path.realpath(tempfile.mkdtemp(prefix="say-once-out-"))
+        self.addCleanup(shutil.rmtree, outside, True)
+        os.makedirs(os.path.join(outside, RND))
+        os.symlink(outside, os.path.join(self.root, "link"))
+        os.symlink(os.path.join(self.root, "cache"), os.path.join(self.root, "inner"))
+        self.assertEqual(self.scrub("link/%s/x" % RND), "link/[secret]/x")
+        self.assertEqual(self.scrub("inner/%s/x" % RND), "inner/%s/x" % RND)
 
     def test_a_token_shape_as_an_existing_folder_is_redacted(self):
         tok = gh_token()
@@ -224,6 +251,37 @@ class Hooks(ProjectCase):
         self.assertEqual(rule["anchors"], ["cache/[secret]/notes.txt"])
 
     # ---- must still redact, through the CLI
+    def test_forty_rules_in_their_own_random_folders_survive_a_session_start(self):
+        # Round 2, finding 2: a rescan writes back, so a stat budget must not run out on it.
+        from say_once import store
+        rids = []
+        for i in range(40):
+            folder = "cache/%s%02d" % (RND, i)
+            self.write(folder + "/a.txt", "x\n")
+            secrets.set_project_root(self.proj)
+            try:
+                rids.append(store.Store(self.proj).add({
+                    "text": "rule %d" % i, "why": "w", "said_by": "person",
+                    "source": {"session_id": "unknown", "quote": ""},
+                    "scope": {"paths": [folder + "/**"], "commands": [], "keywords": []},
+                    "anchors": [folder + "/a.txt"]})["id"])
+            finally:
+                secrets.set_project_root(None)
+        self.session_start()
+        for i, rid in enumerate(rids):
+            rule = self.read_rule(rid)
+            self.assertEqual(rule["scope"]["paths"], ["cache/%s%02d/**" % (RND, i)])
+            self.assertEqual(rule["anchors"], ["cache/%s%02d/a.txt" % (RND, i)])
+
+    def test_a_secret_joined_to_a_folder_is_refused_by_the_real_hook(self):
+        self.write("src/x", "x\n")
+        r = self.hook("PreToolUse", {"tool_name": "Write", "tool_input": {
+            "file_path": os.path.join(self.proj, "CLAUDE.md"),
+            "content": "- Read %s=src/x first.\n" % KEY}})
+        out = self.out(r)
+        self.assertEqual(out.get("permissionDecision"), "deny", r.stdout)
+        self.assertNotIn(KEY, r.stdout)
+
     def test_a_token_looking_folder_that_does_not_exist_is_redacted_at_add(self):
         fake = "Zx9Kp2Lm8Qr4Vt7Yw1Nb6Cd3Fg5Hj0"
         r = self.cli("add", "--text", "t", "--why", "w", "--quote", "q", "--by", "person",

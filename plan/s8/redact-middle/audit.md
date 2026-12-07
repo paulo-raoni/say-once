@@ -114,3 +114,24 @@ scratch projects (CLAUDE_PLUGIN_DATA in the scratchpad, `python3 -B`), branch ag
 
 **Verdict: fix.** Finding 1 is a leak main did not have; finding 2 should be fixed or accepted by
 the owner. The rest may land as it is.
+
+## Fix round (Revision 2), executor Sonnet 5.5
+1. Leak: `_kept_path` now refuses the keep when the part before the `=` (or any `=` piece of it) is
+   itself random-looking; the whole segment is then redacted as on main. `:` and `@` already end the
+   entropic run, so those variants were never kept; they are pinned by tests. Tests: unit, guard
+   (`judge_text`), and a real PreToolUse Write to CLAUDE.md denied with the key absent from output.
+2. Cap: the scrubber cannot tell a rescan write-back from display text, so I did not split the
+   behaviour. `_STAT_MAX` is now 1024 (measured: 1024 missing lstat calls about 0.8 ms; a scrub of
+   1100 missing paths 14 ms including the regex work). Only runs with a `/` stat already, so
+   non-path text spends nothing. Test: 40 rules in their own random folders, paths and anchors, whole
+   after SessionStart. Past the cap it still redacts (fail closed); the owner may accept that.
+3. Symlinks: after a successful lstat the resolved path must be inside the resolved root, else not
+   kept. Test: a link out of the root (redacted) and a link inside it (kept). The hung-mount caveat
+   remains for the lstat itself.
+Finding 3 (laundering via `mkdir`): accepted residual of the owner's rule, no code.
+
+Fail-first on 429e6ed: 5 failures (the `=` unit, guard and hook tests, the 40-rule test, the symlink
+test). Predictions in writing first, then mutations undoing each fix: M1 (no `=` check) failed the
+3 `=` tests; M2 (cap back to 16) failed only the 40-rule test; M3 (no containment) failed only the
+symlink test; all as predicted, all reverted. Gates: suite 1176 OK 54.9 s; NO_GIT OK 52.1 s;
+`./check` good; py39 and merge-tree: see the report.

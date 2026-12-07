@@ -353,7 +353,10 @@ _GIT_TIMEOUT = 1.0        # for one call
 _ENV_SUBSTRING_MIN = 7    # a shorter .env value is not matched inside a hash
 _PARTIAL_KEYS = r"^(extensions\.partialclone|remote\..*\.promisor)$"
 _now = time.monotonic
-_STAT_MAX = 16            # lstat calls one hook or command may make for the path exception
+# lstat calls one hook or command may make for the path exception. A rescan writes its result back
+# to the rule file, and the scrubber cannot tell that from display text, so the cap must not be
+# reached by honest rules: 1024 misses cost about 1 ms. Past it a segment is redacted (fail closed).
+_STAT_MAX = 1024
 _GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {},
         "stats": 0, "stat_cache": {}}
 
@@ -481,7 +484,9 @@ def _exists_in_root(path):
         _GIT["stats"] += 1
         try:
             _lstat(full)
-            cache[full] = True
+            # lstat follows a link in the middle of the path: keep only what resolves inside.
+            real, base = os.path.realpath(full), os.path.realpath(_GIT["root"])
+            cache[full] = real.startswith(base.rstrip(os.sep) + os.sep)
         except (OSError, ValueError):
             cache[full] = False
     return cache[full]
@@ -497,6 +502,10 @@ def _kept_path(prefix, segments, i):
     if "=" in head[0]:
         head = [head[0].rsplit("=", 1)[1]] + head[1:]
         prefix = ""
+        # Only the part after the "=" was asked about: what is joined to it is judged on its own.
+        left = [part for part in segments[0].rsplit("=", 1)[0].split("=") if part]
+        if any(_redacted(part) for part in left + [segments[0].rsplit("=", 1)[0]]):
+            return False
     if _env_collides(head[-1], root):
         return False
     return _exists_in_root(prefix + "/".join(head))
