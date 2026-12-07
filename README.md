@@ -56,8 +56,7 @@ folder with only this plugin loaded.
    through Bash.
 3. Look for `.say-once/rules/<id>.json` (such as `r20261207-b47703.json`). If the rule is project-wide,
    accept the CLAUDE.md change Claude proposes; a scoped rule stays out of CLAUDE.md. Run
-   `/say-once:rules` to see
-   the rule, who said it, when and why.
+   `/say-once:rules` to see the rule, who said it, when and why.
 4. To see a block, ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, then ask
    it to edit a file there. say-once shows Claude the rule, or refuses the first write once, and
    Claude usually declines. If an edit goes ahead after the rule was shown, it counts as a strike
