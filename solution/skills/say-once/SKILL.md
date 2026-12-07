@@ -29,7 +29,7 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   person why, once; when they answer, run `say-once why <id> "<reason>"`. Never end a turn asking
   why without saving. (Left out, the reason is stored as "not given".)
 - `--quote`: their words, cut short. It is the pointer to where the rule came from.
-- Scope, only when the rule matters in one folder or for one command alone: `--path <glob>`,
+- Scope, only when the rule matters in one folder or for one command alone: `--path '<glob>'` (quote it so the shell does not expand it),
   `--command <literal prefix>` (e.g. `npm test`), `--keyword <word>`. No scope means always on.
   A project-wide convention is saved without scope, even when it names a command: the package
   manager ("we use pnpm"), the language, formatting, how tests run.
@@ -71,7 +71,7 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   the rule's scope and its text; use it instead of a re-add.
 - `say-once forget <id> [--why "<reason>"]`: retire a rule; apply any block it prints.
 - `say-once block`: the CLAUDE.md block as it should be now.
-- `say-once strike <id> --path <glob> [--forbid <code>] | --command <prefix>`: a rule was broken
+- `say-once strike <id> --path '<glob>' [--forbid <code>] | --command <prefix>`: a rule was broken
   again. A person's "you did it again" or "it keeps getting broken" is a strike on the existing
   rule, once per reported break, up to two. Never add a second rule or a CLAUDE.md line for it.
   say-once counts a break it sees on its own; strike a complaint only for breaks it did not count.
