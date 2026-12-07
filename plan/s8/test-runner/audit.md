@@ -1,0 +1,59 @@
+# Audit: S8 lane "test-runner"
+
+Model: Sonnet 5.5 (claude-sonnet-5-5), executor.
+
+## Step 1: isolation (written before the runner)
+
+Checked on this branch with grep over `tests/*.py` and `tests/support.py`, against the critique's list.
+- Temp folders: all made by `tempfile.mkdtemp`; no `gettempdir()`, no fixed path written. Every `/tmp`
+  hit in tests is text inside a command the guard classifies (test_enforce, test_hardening_2,
+  test_written_rules), never a path the test writes. No collision.
+- Data folders: `CLAUDE_PLUGIN_DATA` is per test; no `SAY_ONCE_DATA` or `XDG_*` anywhere. No collision.
+- HOME: set per test or patched in process and restored; other runs only stat the real `~/.claude`. No collision.
+- Ports and sockets: none found (`-Dserver.port=8081` is fixture text). No collision.
+- Writes in the checkout: none found; REPO is read only. No collision.
+- Locks: `fcntl.flock` on a file in the per-test data folder. No collision.
+- Environment set by one module for another: each restores what it changes, and each module gets its own
+  process in the runner. No collision.
+- Test files changed: none.
+- Timing-sensitive tests (the real parallel risk): test_s8_fix_secret_nested Linear.test_chains and
+  WorstShapeTiming, test_hardening_3 test_the_scan_costs_nothing_on_other_commands, test_s8_redteam
+  Performance.
+
+## Built
+- `tests/run_parallel.py`: one `sys.executable -B -m unittest discover -s <folder> -p <module>` process per
+  module, `-j` (default `os.cpu_count()`, 1 if None), `--folder` (default: the runner's own folder),
+  `--timeout` (default 300 s; the whole process tree is killed: new session and `killpg` on POSIX,
+  new process group and `taskkill /T` on Windows), stdin is DEVNULL, only `-v -q -f -b -c` pass through
+  (others exit 2). Largest file first. Counts come from unittest's `Ran N tests` and `OK`/`FAILED (...)`
+  text; a module fails on a non-zero exit, no `Ran` line, zero tests (exit 5 included), or any failure
+  or error. Failing modules print first; one summary line; exit 1 if none found. No bytecode written.
+- `tests/test_run_parallel.py`: 12 tests on fixtures in a temp folder.
+- CI runs the runner on every OS; `tests/run-py39` runs it; docs/design.md line 23 and
+  docs/verified.md lines 12 and 25-26 updated (the stale "about 50 s" is now 13 s parallel, 60 s serial).
+- `./check` and `plan/testing.md` untouched, as decided.
+- Test files changed for isolation: none (no collision found).
+
+## Timings (this machine, 14 cores; load = 1-minute average)
+- Serial, three runs: 61.6 s, 61.9 s, 62.2 s; 1183 tests (1171 + the 12 new), 2 skipped; load 1.7 to 2.9.
+- Runner, three runs at load 5.2 to 5.3 (other lanes running): 13.8, 12.5, 12.4 s; 52 modules, 1183 tests, 2 skipped.
+- Ten back-to-back runs at the default, started with load under 4: 12.6, 13.2, 13.3, 13.1, 13.5, 13.3,
+  13.6, 13.3, 13.2, 13.5 s; zero failures, so no timing-test flake seen.
+- `-j 1`: 63.9 s, 1183 tests, 2 skipped (same counts as serial).
+- `SAY_ONCE_TEST_NO_GIT=1`: serial 58.1 s, 94 skipped; runner 13.1 s, 94 skipped.
+- `tests/run-py39` (Docker, Python 3.9, no git): all 52 modules pass, 29.2 s, 99 skipped.
+
+## Mutations (predictions written before each run)
+1. Ignore the exit code only (the exit-code branch disabled). Prediction: only the fixture that prints OK
+   then exits 3 at shutdown fails; the self-kill, import-error and zero-test fixtures stay green because
+   the missing or parsed summary still catches them. Result: exactly that one test failed. Matched.
+2. Count a zero-test module as fine (both "ran zero tests" reasons removed). Prediction: only
+   test_a_module_with_zero_tests fails. Result: exactly that one. Matched.
+Both reverted from a saved copy; `git diff` empty afterwards.
+
+## Gates
+Serial suite and runner, with and without `SAY_ONCE_TEST_NO_GIT=1`: green. `tests/run-py39`: green.
+`./check`: All good. `git merge-tree --write-tree origin/main HEAD`: clean. No `__pycache__` left in tests/.
+
+## Not confirmed here
+CI on macOS and Windows (the runner uses `taskkill` and `CREATE_NEW_PROCESS_GROUP` there, untested here).
