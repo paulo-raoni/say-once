@@ -10,6 +10,16 @@
 
 Every time in this file is given in CET and BRT from now on.
 
+## Full-freeze checklist (owner, 2026-12-07 evening; before Wednesday 01:00 UTC)
+
+1. Every feature PR landed on main and its CI green; no draft left open except #85.
+2. `./check` green on main; README numbers match main.
+3. The demo video (at most 3:00) rendered outside the repo; the owner uploads it and the link goes
+   in the submission. The video file is never committed; its script and tapes are.
+4. Worktrees and branches of landed work removed.
+5. **Last step before the owner submits: merge the work-log PR #85 into main.** The judges score
+   main at the deadline.
+
 ## The order to the feature freeze (owner, 2026-12-06)
 
 Three lanes at most, file-disjoint, one fix round each. The work log PR (#85, draft) is pushed at the

@@ -79,3 +79,23 @@ apply every finding, with its corrected scene rows and setup. Decisions:
 - Personal data: also no npm log path; `LD_LIBRARY_PATH` set by the person, never written into the
   committed tapes; a text search of tapes, scripts and audit for personal data.
 - Time: 2:45 to 3:30.
+
+---
+
+## Revision 2 (author, from the owner's addendum of 2026-12-07 evening; this section wins)
+
+- The challenge hosts the video elsewhere (YouTube, Vimeo, Loom) and gets a link. **Do not commit the
+  video file.** Commit the script, the tapes and scripts, and the audit only. Write the rendered
+  video to `/home/raoni/say-once-demo/say-once-demo.mp4` (make the folder; it is outside the repo;
+  the owner uploads it). Keep `docs/video/` free of any rendered video (add nothing to .gitignore
+  for it; just do not write it there).
+- **At most 3:00**, hard limit (no longer 2:45-3:30). Screen recording only, on a project of our
+  own (the throwaway demo projects).
+- It must show: something being caught (a refusal on screen), what the plugin kept (the rule with
+  who, when and why) and where it went (`.say-once/rules/<id>.json` and the CLAUDE.md line, shown
+  with `ls`/`cat` on screen at least once).
+- The brief's three extensions break ties. Two are already in the script: scene 4 (a command that
+  keeps failing becomes an instruction) and scene 6 (an instruction backed by a check). Caption them
+  as "Extension: ..." when they appear. If time allows within 3:00, show the third, "retire
+  instructions that never matter" (the "never came up" nudge, see docs/storage.md "Extensions"),
+  in a few seconds; drop it rather than exceed 3:00.
