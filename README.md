@@ -10,6 +10,10 @@ You say a decision once ("from now on we use pnpm, because the lockfile is share
 it: say-once saves the rule with who said it, when and why, brings it back where it applies, and
 turns a rule that keeps being broken into a block that only you can lift.
 
+![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
+
+*Recorded with vhs from a real session; waits cut.*
+
 ```
 claude plugin install say-once --marketplace paulo-raoni/say-once
 ```
@@ -57,6 +61,9 @@ folder with only this plugin loaded.
 3. Look for `.say-once/rules/<id>.json` (such as `r20261207-b47703.json`). If the rule is project-wide,
    accept the CLAUDE.md change Claude proposes; a scoped rule stays out of CLAUDE.md. Run
    `/say-once:rules` to see the rule, who said it, when and why.
+
+   ![The output of /say-once:rules](docs/img/rules.png)
+
 4. To see a block, ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, then ask
    it to edit a file there. say-once shows Claude the rule, or refuses the first write once, and
    Claude usually declines. If an edit goes ahead after the rule was shown, it counts as a strike
