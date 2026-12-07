@@ -174,3 +174,23 @@ Findings:
    backstop and expire hints) are claims. Fix: run that mutation once in the next Windows loop and record it.
 3. **Owner item, not W4: say to quote the glob.** SKILL.md's `--path <glob>` gives no quoting; Bash on any OS
    expands `web/**` when the folder exists. Fix: one line in SKILL.md (`--path 'web/**'`, quoted), its own slice.
+
+## Fix round
+
+Executor: Sonnet 5.5. Commit 371e1e8 (code and test), this section in its own commit.
+
+1. Finding 1 (fail closed): in `secrets._entropic_run` the nt keep of a backslash run now also requires that
+   neither the run nor the token start before it holds `=`. New test
+   `ScrubberOnPosix.test_a_windows_run_holding_an_equals_sign_fails_closed_like_the_slash_path`: with
+   `secrets._is_nt` patched True and `<root>/<RND>` present, `cache\v=<RND>` and `cache\v=<RND>\x` must not
+   hold `<RND>`. Watched failing against the old code first: 2 subtests failed (both texts kept). Green after.
+2. Finding 2: the first W4 mutation (`to_rule_form` nt branch returns the path as it came) run once in the
+   Windows loop (throwaway clone, HOME and USERPROFILE inside it, explicit PATH, CLAUDE_PROJECT_DIR unset).
+   Prediction written before: RuleForm test fails; auto_anchor about 6; backstop and expire hints more than the
+   unmutated baseline. Baseline before mutating: test_s8_win_paths ok, backstop 1 failure (the known 0600 mode
+   test), expire ok. Mutated: test_s8_win_paths 1 failure; test_s8_auto_anchor 6 failures; backstop 2 (the
+   baseline one plus `test_skipped_folders`); expire 1 (`test_without_git_line_only_and_same_name_hint`).
+   As predicted. The mutation lived only in the clone; the branch never held it.
+   Deleted: the clone and its run script; `ls` of the Windows temp folder finds no `say-once*` entry; no process left.
+3. Gates: `tests/run_parallel.py` 1342 tests, 0 failures; with `SAY_ONCE_TEST_NO_GIT=1` 0 failures; `tests/run-py39`
+   0 failures; `./check` all good. Finding 3 not touched (separate slice on main).
