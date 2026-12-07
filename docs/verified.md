@@ -9,7 +9,7 @@ Back to the [README](../README.md).
 | Models | Live end-to-end tests on Sonnet 5.5 (`claude-sonnet-5-5`) and Opus 5.5 (`claude-opus-5-5`); two blind gradings (below) | Other models |
 | Python | 3.9 to 3.13, the fast suite, in CI; also 3.9 (the `python:3.9-slim` image, through `tests/run-py39`) and the system Python on the dev machine (3.14) | Live tests on any Python other than the dev machine's |
 | Operating system | Ubuntu and macOS: the fast suite passes in CI. Linux in WSL2, which is how it runs on Windows, including the live runs | Live tests on macOS (CI never runs them). Native Windows: not supported (it needs `fcntl`); CI runs it for information and it fails; a native attempt is planned, on its own branch (`feat/win-native`). Native Windows without Git Bash: every hook exits 0 and prints nothing, so no tool call is blocked and say-once is off; run in real PowerShell 5.1 and 7 on one machine, not yet seen inside Claude Code ([ADR 0018](adr/0018-hooks-polyglot-line.md)) |
-| Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu and macOS, Python 3.9 to 3.13, the fast suite (`python -B -m unittest discover -s tests`) | No live tests in CI (`SAY_ONCE_E2E` is never set) |
+| Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu and macOS, Python 3.9 to 3.13, the fast suite (`python -B tests/run_parallel.py`) | No live tests in CI (`SAY_ONCE_E2E` is never set) |
 
 Blind gradings, by a fresh Opus 5.5 agent that never saw the plugin's code, out of 18 points
 (`plan/s7/blind-grading.md`, `plan/s8/blind-grading-2.md`). The second used harder moments and was
@@ -22,8 +22,9 @@ run before the fixes of PRs #53 to #57; neither was run again.
 
 The secrets check passed on both models in both gradings.
 
-Tests: 1,171 fast tests run in about 50 seconds
-(`python3 -B -m unittest discover -s tests`). The live tests that failed on main earlier (tidy's npm
+Tests: the fast tests run in about 13 seconds with the parallel runner
+(`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
+(`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and
 #49. `tests.e2e.test_s3_failures` fails on Sonnet on main: after the refusal of `npm test`, the
 model does not run the command it was told to.
