@@ -260,3 +260,55 @@ Re-run: nothing-lost 145 units, 123 matched, 22 unmatched: the original 9 plus t
 (Install not-verified paragraph, "Start a new session" paragraph, Mermaid edge, jobs 3 and 4, the commands
 `list` row, Secrets bullets, Why Python, the timings note, and the limits groups that carry a fixed sentence);
 none is a dropped paragraph. Links: 52 checked, 0 bad. `./check` all PASS; `git merge-tree` clean.
+
+## Re-review
+
+Reviewer: Opus 5.5 (`claude-opus-5-5`), the landing reviewer. Reviewed 9a1471b against 90ff5bc and
+origin/main d216744. This round changes only README.md, five `docs/*.md` pages and this audit.
+
+### Gates (all pass)
+- `./check`: all PASS (README 154 lines).
+- `git merge-tree` against origin/main: clean.
+- My own link check: 52 links, 0 bad. All five badges are present.
+- My own nothing-lost script splits more finely than the executor's: 245 units, 23 unmatched. The
+  extra one is the Contents heading, which my split counts on its own.
+- Each unmatched unit is a rewrite this audit records, not a dropped paragraph. Every one has its
+  counterpart in the new files: either a long common run with the new text, or a known replacement
+  (Contents, the Windows sentence, the GIF slot, the first command limit).
+- The word diff 90ff5bc..9a1471b shows only the replaced words. No other sentence was removed.
+
+### Fixes confirmed against the code
+- **Finding 1, limits.md:25-26:** true; `recommends` passes the plain shapes.
+- **Finding 2:** "on this page".
+- **Finding 5:** the piped test run.
+- **Finding 6:** only SessionStart prints the off line (`bin/say-once:40-47`).
+- **Finding 7:** the PR list.
+- **Finding 8:** 20 hex characters stay readable and 24 are redacted (run).
+- **Finding 9:** `--all` now includes stale.
+- **Finding 10:** "Never run `npm test -- --ci`".
+- **Finding 11:** the `status` exception.
+- **Finding 12:** run: lower case and Capitalized are kept; all capitals and a token with a digit
+  are `[secret]`.
+- **Finding 13:** the `$`-expansion refusal in `guard.py`.
+- **The minor ones:** the duplicate H2s and the repeated "Start a new session" are gone. README:35-36
+  ("were not run") no longer names a day.
+
+### Findings
+R1. **docs/how-it-works.md:112** still says the PR end needs "a message that is not a question".
+- False. The question test is per sentence like the rest (`expire.py:1114`: `"?" in sentence`).
+- Run: `_merged_in("PR #42 was merged. Can you check the build?")` gives `{42}`, so the rule ends.
+- Fix: "in a sentence that is not a question and has no word such as ...".
+
+R2. **docs/how-it-works.md:98-100**: "...is marked `stale`, unless the path is ignored by git or the
+rule is enforced; otherwise Claude is asked whether to update or retire it."
+- "otherwise" says Claude is asked only when the rule is not marked stale. In the code the ask line
+  is added in every case, once per rule and path (`expire.py:782-793`, after the stale update).
+- Fix: "...or the rule is enforced. Either way, Claude is asked once whether to update or retire
+  it."
+
+R3. Minor, true as written: secrets.md:14 says nothing about hashes of 21 to 23 characters. They also
+stay readable (run). "Up to 23" would be exact. No fix needed to land.
+
+### Verdict: not yet
+Fix R1 and R2, two one-clause wording changes in docs/how-it-works.md, then land. Everything else in
+the round checks out.
