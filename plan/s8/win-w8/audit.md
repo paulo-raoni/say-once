@@ -190,3 +190,5 @@ both are the test harness, not say-once. Correction to the task's grouping: the 
 
 Not verified: either fix on Windows, which only a Windows CI run can confirm. Product class (b):
 none found. Unknown (c): none.
+
+Step 4: applied both fixes in tests only (`MSYS` left out of `ThroughSh.run_sh`'s child env on Windows; `fake_argv` starts the fake as `[sys.executable, fake, ...]` on Windows in `test_s8_win_wrapper`, which also passes SYSTEMROOT through to the child there). Linux: 62 modules, 1430 tests, 0 failures; not verified on Windows.

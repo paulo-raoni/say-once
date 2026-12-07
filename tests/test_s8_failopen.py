@@ -68,11 +68,15 @@ class ThroughSh(ProjectCase):
             self.stubs.append(root)
 
     def run_sh(self, argv, root, payload, **env):
+        child = clean_env(CLAUDE_PROJECT_DIR=self.proj, CLAUDE_PLUGIN_DATA=self.data,
+                          CLAUDE_PLUGIN_ROOT=root, **env)
+        if os.name == "nt":
+            # support.py sets MSYS=noglob; with it Git Bash splits the -c line without honouring
+            # a backslash-quote, which Claude Code's own spawn (MSYS as it comes) does.
+            child.pop("MSYS", None)
         return subprocess.run(argv, cwd=self.proj, input=json.dumps(payload),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, timeout=30,
-                              env=clean_env(CLAUDE_PROJECT_DIR=self.proj, CLAUDE_PLUGIN_DATA=self.data,
-                                            CLAUDE_PLUGIN_ROOT=root, **env))
+                              universal_newlines=True, timeout=30, env=child)
 
     def same_as_plain(self, event, root, payload, **env):
         got = self.run_sh([SH, "-c", commands()[event]], root, payload, **env)

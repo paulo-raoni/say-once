@@ -48,10 +48,10 @@ exit 0
 """
 
 
-def via_bash(argv):
-    """On Windows a shebang script is started by Git Bash (the shebang is not Windows' to read); on
-    POSIX the argv is unchanged."""
-    return argv if os.name != "nt" else [support._git_bash(), argv[0].replace("\\", "/")] + argv[1:]
+def fake_argv(argv):
+    """On Windows the fake interpreter (a Python script) is started by the interpreter it names,
+    since bash would read it as a shell script; on POSIX the shebang starts it."""
+    return argv if os.name != "nt" else [sys.executable] + argv
 
 
 def script(path, text):
@@ -241,8 +241,10 @@ class EntryOnWindows(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="say-once-winentry-")
         self.addCleanup(shutil.rmtree, tmp, True)
         e = {"PATH": "/usr/bin:/bin", "FAKE_LOG": os.path.join(tmp, "log"), "HOME": tmp}
+        if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+            e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         e.update(env)
-        return subprocess.run(via_bash([self.fake(tmp), "-s", "-E", "-B", ENTRY, "status"]),
+        return subprocess.run(fake_argv([self.fake(tmp), "-s", "-E", "-B", ENTRY, "status"]),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env=e, cwd=tmp, timeout=20)
 
@@ -259,7 +261,9 @@ class EntryOnWindows(unittest.TestCase):
                       OLD_NT.replace('"nt"', '"posix"') % {"name": "cyg", "py": sys.executable})
         e = {"PATH": "/usr/bin:/bin", "FAKE_LOG": os.path.join(tmp, "log"), "HOME": tmp,
              "SAY_ONCE_INTERNAL_WRAPPER": "1"}
-        r = subprocess.run(via_bash([fake, "-s", "-E", "-B", ENTRY, "status"]), stdout=subprocess.PIPE,
+        if os.name == "nt" and os.environ.get("SYSTEMROOT"):
+            e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        r = subprocess.run(fake_argv([fake, "-s", "-E", "-B", ENTRY, "status"]), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, env=e, cwd=tmp,
                            timeout=20)
         self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)
