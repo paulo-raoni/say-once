@@ -12,7 +12,7 @@ turns a rule that keeps being broken into a block that only you can lift.
 
 ![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
 
-*Recorded with vhs from a real session; waits cut.*
+*Recorded with vhs from real sessions; waits cut.*
 
 ```
 claude plugin install say-once --marketplace paulo-raoni/say-once

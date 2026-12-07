@@ -1,5 +1,6 @@
 # Hero GIF: a real interactive Claude Code session pair. Run through record.sh, which sets
-# SAY_ONCE_PLUGIN, SAY_ONCE_TAPES and LD_LIBRARY_PATH if needed. Waits for the model are cut with Hide.
+# SAY_ONCE_PLUGIN and SAY_ONCE_TAPES. LD_LIBRARY_PATH is not set there: set it yourself when Chromium
+# needs it. Waits for the model are cut with Hide.
 Output hero-raw.gif
 Set Shell bash
 Set Width 1000
