@@ -79,3 +79,7 @@ date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (w
 - README secrets line now says "scrubbed before anything is stored, and from what it shows" (docs/secrets.md: scrubbed before storing, and again before most output).
 - Cuts: the "each job links" line, the permissions pointer in Try it, the lines after the table (now two), More folded to one paragraph (storage and secrets links kept inline only), "on purpose" folded into the limit line.
 - Clarity: data folder named (`~/.claude/plugins/data/`, as docs/storage.md:42); "strikes" and "superseded" and "backticked" removed from the README (table rows 1, 5, 6 reworded: row 1 no longer uses pnpm, row 5 says "after an npm rule ... replaced"); pnpm now appears twice.
+
+## Revision 3
+
+- The six-jobs table is restored byte for byte from origin/main:README.md (rows 1, 5 and 6 had been reworded in e8c9492). It now uses pnpm in rows 1 and 5 as before; the "pnpm at most twice" limit does not apply to the table.

@@ -37,12 +37,12 @@ and was not verified is in [Verified](docs/verified.md).
 
 | Job | One example |
 |---|---|
-| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on tests go next to the code, it is the team style"; later, "what did we agree?" names who said it, when and why. |
+| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on we use pnpm, the lockfile is shared"; later, "what did we agree?" names who said it, when and why. |
 | [2. Bring it back where it belongs](docs/how-it-works.md#2-bring-it-back-where-it-belongs) | A rule saved for `generated/**` joins Claude's context when it reads or edits a file there, and does not appear for work in `server/`. |
 | [3. End it when its condition is met](docs/how-it-works.md#3-end-it-when-its-condition-is-met) | "Until the redesign branch is merged, keep the old layout" ends when that branch is merged. |
 | [4. Learn from failures](docs/how-it-works.md#4-learn-from-failures) | Claude runs `npm run lint`, the script does not exist, and it is asked to save what works; next week the same command is refused once with the lesson. |
-| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after an npm rule: say-once points at the contradiction and the old rule is replaced, so CLAUDE.md holds one line, not two. |
-| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn count as two breaks, and the third edit is refused until you lift the block. |
+| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
+| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
 
 How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-rules-life). Lines you
 already wrote in CLAUDE.md that forbid a command or path in backquotes are enforced too.
