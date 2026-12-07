@@ -141,3 +141,43 @@ Findings 1 to 6 of the landing review fixed as Revision 2 says; finding 7's gate
   reachable; new tests for the missing-entry status line and for a posix-named Python under the wrapper.
   No assertion loosened or removed.
 - Nothing run on Windows or macOS.
+
+## Re-review
+
+Reviewer: Opus 5.5, a fresh context that wrote neither W2 nor the fix round. Read TASK.md (Revision 2), the
+landing review and the fix round; reviewed `git diff 5446397..HEAD` (ef81d41) myself. Nothing run on Windows.
+
+**Verdict: land on the branch.** All six items are fixed as Revision 2 asks; macOS and Linux behaviour is unchanged.
+
+Checked and true:
+1. ADR 0019: the blockquote matches Revision 2's text byte for byte (checked with `diff`); the old paragraph is gone.
+2. The low-byte / 0x57 comment sits directly above `[ "$rc" -eq 87 ] && continue`.
+3. Missing entry on Windows: SessionStart line as before; `status` prints the off line only when none of
+   `py`, `python`, `python3` is found, as POSIX prints it only when `$py` is empty. `no_root` removed.
+4. `uname` appears once (`os=$(uname -s 2>/dev/null)`); the Darwin test reads `$os`.
+5. The entry exits 87 on `SAY_ONCE_INTERNAL_WRAPPER == "1"` alone. The POSIX branch sets that variable to
+   `$here_abs/<name>`, which always holds a `/`, so it can never be `"1"`; a too-old POSIX Python keeps the
+   hand-back path. A native Python without the wrapper still exits 0 (its `_py` is empty).
+6. The test now sets `SAY_ONCE_INTERNAL_PY=/x/py`, so without the 87 block the entry would `execv` `/bin/sh 1`
+   and not exit 87: the assertion bites. A new test covers a posix-named too-old Python under the wrapper.
+- macOS and Linux: outside the Windows `case`, the only change is `"$(uname -s ...)"` -> `"$os"` in the Darwin
+  test; the Darwin candidates, the off output and the `exec` hand-back are untouched. `sh -n`, `dash -n` clean.
+- 87 from say-once itself: `run` returns 0, 1 or 2 (`cli.py` raises `SystemExit(2)`); no other numeric exit or
+  return in `solution/lib`; the only 87 is the entry's under-the-wrapper line.
+- No assertion loosened: the only removed test lines are the old comment and the `run_entry` call, replaced by
+  a stricter call. Nothing outside the six items and the audit changed.
+- Gate: `python3 -B tests/run_parallel.py`: 1294 tests, 0 failures, 2 skipped.
+- Mutation (C-32; none of the executor's three), prediction written first: in the missing-entry block,
+  `! command -v py >/dev/null 2>&1 &&` -> `false &&`. Predicted exactly one failure,
+  `test_missing_entry_and_no_python_gives_the_posix_status_line`, with `test_missing_entry_is_off_for_session_start_only`
+  green. Result in `test_s8_win_wrapper` (17 tests, the only module run under the mutation): exactly that one.
+  Reverted with `git checkout -- solution/bin/say-once`; `git status --short` and `git diff HEAD --stat` empty;
+  the full suite above ran after the revert.
+
+Notes, none blocking:
+- The fix round says "finding 7's gates run below" but records no result for `tests/run-py39`, `./check` or
+  `claude plugin validate`, and no mutation of its own. I did not run them either; they stay unverified.
+- The wrapper header still says 87 is "RESERVED in lib/say_once_run.py"; no such word is there (from d238fae,
+  not this round).
+- The missing-entry `status` check counts a WindowsApps `python` stub as a Python, so with only the Store stub
+  it prints nothing; harmless, the entry is missing either way.
