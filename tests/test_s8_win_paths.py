@@ -162,6 +162,16 @@ class ScrubberOnPosix(unittest.TestCase):
             self.assertEqual(self.scrub("cache\\%s\\n" % RND), "cache\\[secret]\\n")
             self.assertEqual(self.scrub("cache/%s/n" % RND), "cache/%s/n" % RND)
 
+    def test_a_windows_run_holding_an_equals_sign_fails_closed_like_the_slash_path(self):
+        # Fix round: `cache/v=<RND>` is redacted when only `<root>/<RND>` exists; what `/` redacts,
+        # `\\` redacts, so the nt keep must not ask about the part after the `=` alone.
+        os.makedirs(os.path.join(self.root, RND), exist_ok=True)
+        for text in ("cache\\v=%s" % RND, "cache\\v=%s\\x" % RND):
+            with self.subTest(text=text):
+                with mock.patch.object(secrets, "_is_nt", return_value=True):
+                    got = self.scrub(text)
+                self.assertNotIn(RND, got)
+
     def test_no_stat_is_made_for_a_backslash_run_off_windows(self):
         with mock.patch.object(secrets, "_lstat") as lstat:
             self.scrub("cache\\%s\\n" % RND)

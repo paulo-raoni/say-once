@@ -561,7 +561,9 @@ def _entropic_run(run, before, prefix="", after=""):
             return SECRET, True
         return run, False
     if _redacted(run):
-        if _is_nt() and "\\" in (before, after) and _kept_path(prefix, [run], 0):
+        # A run or a token start holding "=" is never kept here: what `/` redacts, `\\` redacts.
+        if (_is_nt() and "\\" in (before, after) and "=" not in run and "=" not in prefix
+                and _kept_path(prefix, [run], 0)):
             return run, False
         return SECRET, True
     return run, False
