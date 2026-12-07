@@ -70,10 +70,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   enforces only the first half.
 - A saved rule and a CLAUDE.md line about the same command both strike one call: noise, with the
   block at the same point.
-- While a written rule is blocked, the line guard lets through `git -C . rm CLAUDE.md`,
-  `bash -c 'mv CLAUDE.md x'`, `sudo mv CLAUDE.md x`, `find . -name CLAUDE.md -delete` and
-  `rsync /dev/null CLAUDE.md`, `eval 'mv CLAUDE.md x'` and
-  `timeout 5 mv CLAUDE.md x`, and refuses the harmless `ln -s CLAUDE.md AGENTS.md`. Writing a `.env`
+- While a written rule is blocked, the line guard refuses the harmless `ln -s CLAUDE.md AGENTS.md`.
+  It reads `bash -c`, `eval`, `env -S`, the prefixes `sudo`, `timeout`, `nice`, `exec`, `xargs`,
+  here-strings, heredocs and text piped into a shell, and `git rm`/`git -C`, `find -delete` and
+  `rsync` onto the file; a command too nested to read in full (more than 64 inner commands or one
+  over 64 KB) is refused. Writing a `.env`
   value that matches words of a blocked line changes its id and ends the block.
 
 **Tidy and ends**
@@ -170,13 +171,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   "here"; a shallow clone redacts commits beyond its boundary.
 
 **The guard and the shell**
-- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
-  (`rm -rf .say-once` followed by a NUL byte was allowed).
+- A NUL byte in a command can still make the store guard raise, and the dispatcher then lets the
+  call through (`rm -rf .say-once` followed by a NUL byte was allowed); the line guard keeps a word
+  it cannot resolve as possibly the protected file.
 - The guard reads command text; it does not run it, so a disguised command (`eval` with any string,
-  `bash -c` with a built string, `source`, `base64 | sh`) can get past it. So can a command that does
+  `bash -c` with a built string, `source`, `base64 | sh`, `curl ... | sh`) can get past it. So can a command that does
   not name `.say-once` exactly: a glob such as `rm -rf .say-once*`, or a program planted where
-  `PATH` reaches.
-- Some wrappers and groupings let a plain `rm -rf .say-once` through: `timeout 5 rm -rf .say-once`,
+  `PATH` reaches. A command with more than 64 nested commands is refused unread.
+- Some groupings let a plain `rm -rf .say-once` through:
   `! rm -rf .say-once`, `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's
   `${ cmd; }`.
 - The guard reads a file that a command copies or links into an instruction file only when the
