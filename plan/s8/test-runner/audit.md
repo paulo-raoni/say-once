@@ -180,3 +180,23 @@ copy is identical and `git diff --quiet` was clean.
 Minor, not blocking: the edited line in `docs/design.md` now runs past the file's wrap width.
 
 ### Verdict: land
+
+## Revision 3
+
+Cause: on PR #90's CI the wall-clock test `test_hardening_3` failed on 3-4 core runners loaded by the other
+modules. Thresholds untouched.
+
+Change: `tests/run_parallel.py` has one named constant `TIMED_MODULES` (`test_s8_fix_secret_nested`,
+`test_hardening_3`, `test_s8_redteam`) with a comment saying why and that a module there must hold a
+wall-clock assertion. With `-j` above 1 the other modules run in parallel first, then the timed ones one at a
+time with nothing else running; `-j 1` keeps today's order. `--timed` overrides the list (used by the tests).
+Two tests (`Timed`) on fixtures that write start and end times to a file: a timed module starts only after all
+others ended, and timed modules do not overlap each other.
+
+Mutation (prediction first): run the timed modules in the parallel phase (`run_phase(modules, args.j)`).
+Predicted: the two `Timed` tests fail, the other 15 stay green. Result: exactly those two failed. Reverted;
+the diff holds only the intended change.
+
+Times (14 cores, load 1.2 to 2.9): runner on the real suite 23.0, 22.5, 22.3 s (52 modules, 1188 tests, 2
+skipped); with SAY_ONCE_TEST_NO_GIT=1 21.6 s; serial 58.7 s. Docs now say about 22 s. `tests/run-py39`: exit 0,
+44.3 s, 1188 tests, 99 skipped. `./check` all good; merge-tree against origin/main clean.

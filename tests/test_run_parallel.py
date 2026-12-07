@@ -21,6 +21,17 @@ OK_THEN_EXIT = ("import atexit, os, unittest\natexit.register(lambda: os._exit(3
                 "class T(unittest.TestCase):\n    def test_a(self): pass\n")
 
 
+def stamped(tag, secs):
+    """A module that appends its start and end times to stamps.txt beside it, and takes `secs` seconds."""
+    return ("import os, time, unittest\n"
+            "F = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stamps.txt')\n"
+            "def put(what):\n"
+            "    with open(F, 'a') as f: f.write('%s " + tag + " %r\\n' % (what, time.time()))\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self):\n"
+            "        put('start'); time.sleep(" + repr(secs) + "); put('end')\n")
+
+
 class RunnerCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="runner-fixture-")
@@ -57,6 +68,35 @@ class Passing(RunnerCase):
         rc, out = self.run_runner("-v")
         self.assertEqual(rc, 0, out)
         self.assertIn("test_a (test_one.T", out)
+
+
+class Timed(RunnerCase):
+    def stamps(self):
+        got = {}
+        with open(os.path.join(self.dir, "stamps.txt")) as f:
+            for line in f:
+                what, tag, t = line.split()
+                got[(what, tag)] = float(t)
+        return got
+
+    def test_a_timed_module_starts_only_after_all_others_have_ended(self):
+        for i in range(3):
+            self.add("test_plain%d.py" % i, stamped("plain%d" % i, 0.6))
+        self.add("test_slowclock.py", stamped("timed", 0.1))
+        rc, out = self.run_runner("-j", "4", "--timed", "test_slowclock.py")
+        self.assertEqual(rc, 0, out)
+        got = self.stamps()
+        last_plain_end = max(got[("end", "plain%d" % i)] for i in range(3))
+        self.assertGreaterEqual(got[("start", "timed")], last_plain_end)
+
+    def test_timed_modules_do_not_overlap_each_other(self):
+        self.add("test_t1.py", stamped("t1", 0.3))
+        self.add("test_t2.py", stamped("t2", 0.3))
+        rc, out = self.run_runner("-j", "4", "--timed", "test_t1.py,test_t2.py")
+        self.assertEqual(rc, 0, out)
+        got = self.stamps()
+        first, second = sorted(("t1", "t2"), key=lambda t: got[("start", t)])
+        self.assertGreaterEqual(got[("start", second)], got[("end", first)])
 
 
 class Failing(RunnerCase):

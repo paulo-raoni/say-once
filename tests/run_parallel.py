@@ -5,7 +5,8 @@ Usage, from the repository root:  python3 -B tests/run_parallel.py [-j N] [--fol
 Each tests/test*.py module runs as `python -B -m unittest discover -s <folder> -p <module>` in its own
 process, so imports behave as in the serial run. Output is buffered and printed whole, failing modules
 first, then one summary line. The exit code is non-zero if any module fails, errors, crashes, times
-out or runs zero tests, or if no module is found. -j 1 runs the modules one at a time. The environment
+out or runs zero tests, or if no module is found. -j 1 runs the modules one at a time, in order. The modules in TIMED_MODULES
+(wall-clock assertions) run alone, after all the others. The environment
 is passed through unchanged. The serial command `python3 -B -m unittest discover -s tests` still works.
 Python 3.9, standard library only.
 """
@@ -23,6 +24,10 @@ sys.dont_write_bytecode = True
 
 PASS_THROUGH = ("-v", "-q", "-f", "-b", "-c")
 DEFAULT_TIMEOUT = 300
+# Modules that hold wall-clock assertions. They run one at a time, after every other module has
+# finished, with nothing else running, because a loaded runner makes a timing limit fail without any
+# fault in the code (seen on 3-4 core CI machines). A module added here must also hold such an assertion.
+TIMED_MODULES = ("test_s8_fix_secret_nested.py", "test_hardening_3.py", "test_s8_redteam.py")
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 RESULT = re.compile(r"^(OK|FAILED)(?: \((.*)\))?\s*$", re.M)
 
@@ -111,6 +116,8 @@ def main(argv=None):
     ap.add_argument("--folder", default=os.path.dirname(os.path.abspath(__file__)),
                     help="folder with the test*.py modules (default: this file's folder)")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds per module (default 300)")
+    ap.add_argument("--timed", default=",".join(TIMED_MODULES),
+                    help="comma-separated modules run alone after all others (default: the wall-clock ones)")
     args, rest = ap.parse_known_args(argv)
     bad = [a for a in rest if a not in PASS_THROUGH]
     if bad:
@@ -132,29 +139,38 @@ def main(argv=None):
         except (AttributeError, ValueError):
             pass
     start = time.time()
-    queue = list(modules)
-    lock = threading.Lock()
     results = []
 
-    def worker():
-        while True:
-            with lock:
-                if not queue:
-                    return
-                name = queue.pop(0)
-            try:
-                r = run_module(folder, name, rest, args.timeout)
-            except Exception:
-                r = {"name": name, "out": traceback.format_exc(), "counts": (0, 0, 0, 0, False),
-                     "reasons": ["runner error while running the module"], "secs": 0.0}
-            with lock:
-                results.append(r)
+    def run_phase(names, jobs):
+        queue = list(names)
+        lock = threading.Lock()
 
-    threads = [threading.Thread(target=worker) for _ in range(min(args.j, len(modules)))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+        def worker():
+            while True:
+                with lock:
+                    if not queue:
+                        return
+                    name = queue.pop(0)
+                try:
+                    r = run_module(folder, name, rest, args.timeout)
+                except Exception:
+                    r = {"name": name, "out": traceback.format_exc(), "counts": (0, 0, 0, 0, False),
+                         "reasons": ["runner error while running the module"], "secs": 0.0}
+                with lock:
+                    results.append(r)
+
+        threads = [threading.Thread(target=worker) for _ in range(max(1, min(jobs, len(queue))))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    timed = [m for m in modules if m in set(args.timed.split(","))]
+    if args.j == 1:
+        run_phase(modules, 1)  # the serial order, unchanged
+    else:
+        run_phase([m for m in modules if m not in timed], args.j)
+        run_phase(timed, 1)
 
     reported = set(r["name"] for r in results)
     for name in modules:
