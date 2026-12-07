@@ -67,3 +67,63 @@ no Claude config read, no `CLAUDE_CONFIG_DIR`, no Claude Code.
 
 ## Not verified
 Too-old Python on real Windows (none installed); the Python install manager; Windows mutations; macOS.
+
+## Landing review
+
+Reviewer: Opus 5.5, a fresh context that did not write W2. Read TASK.md (Revision 1), the critique and this
+audit; reviewed `git diff 8f79651..HEAD` (d238fae, 0262574) myself. Nothing run on the Windows side.
+
+**Verdict: land.** The code does what Revision 1 asks; no finding below changes behaviour on macOS or Linux,
+and none blocks the Windows branch. Findings 1 and 4 are wanted before this branch reaches main.
+
+Checked and true:
+- macOS and Linux: the diff only inserts the Windows `case` before `py=`; the POSIX lookup, the Darwin
+  candidates, ADR 0019's `exec` and hand-back and the off output are byte-for-byte as before. The entry's
+  POSIX path is unchanged (the new `os.name == "nt"` block sits before it). No existing test was edited.
+- Windows branch: `MINGW*|MSYS*|CYGWIN*`; order `py -3`, `python`, `python3`; WindowsApps (case-tolerant)
+  skipped for `python`/`python3` only; `"$c" ${flag:+"$flag"} ... "$root/..." "$@"` keeps a spaced root and a
+  spaced candidate path whole; 87 continues, any other code is `exit`ed as is; every path out of the branch
+  exits, so `SAY_ONCE_INTERNAL_WRAPPER=1` never reaches the POSIX code; stdin is untouched by a too-old run
+  (the entry exits before reading). `.gitattributes` gives `eol: lf`, `text: set` (checked with `git check-attr`);
+  `bin/say-once` is the only shebang file under `solution/`.
+- Exit 87 from say-once itself: `main.run` returns only 0, 1 or 2 (`cli.py` raises `SystemExit(2)`), and no
+  command passes a child's return code through; I found no 87 anywhere in `solution/lib` except the new line.
+- Gates I ran: `python3 -B tests/run_parallel.py` 1292 tests, 0 failures, 2 skipped; with
+  `SAY_ONCE_TEST_NO_GIT=1` 1292, 0 failures, 98 skipped; `sh -n` and `dash -n` clean.
+- Mutation (C-32, a line the executor did not touch), prediction written first: in `say_once_run.py`,
+  `if os.name == "nt":` -> `if False:`. Predicted 4 failures (entry exits 87; too-old then next; stdin reaches
+  next; all too old gives off), rest green. Result: exactly those 4 (3 failures, 1 error from the off JSON not
+  being there); the full parallel suite failed only in `test_s8_win_wrapper.py`. Reverted with
+  `git checkout -- solution/lib/say_once_run.py`; `git status --short` and `git diff HEAD --stat` empty after;
+  suite green again.
+
+Findings:
+1. ADR 0019 wording (decision document, C-05). The added paragraph carries process notes
+   ("W2 of S8; added by the executor, flagged for the owner") that belong in this audit, not the ADR; it says a
+   too-old Python "exits with code 87" without the condition (only when `SAY_ONCE_INTERNAL_WRAPPER` is set,
+   else 0); it does not say that any other exit code reaches the caller; and it leaves the Decision's sentence
+   "No say-once process waits on another ... the process tree is as before" true only off Windows, where the
+   shell now waits on its child. The ADR's Status names the owner's acceptance, which does not cover this
+   paragraph. Fix wanted: the author rewrites it as a decision (Windows: child run, 87 only under the wrapper,
+   other codes passed through, the shell stays the parent, no `SAY_ONCE_INTERNAL_PY`/`SKIP` on Windows) and
+   the owner accepts it, or it moves to a new ADR.
+2. Exit 87 can be mistaken in one narrow case: Windows exit codes are 32-bit and bash sees the low byte, so a
+   native crash or launcher error whose low byte is 0x57 would read as "too old"; the next candidate would
+   then run with stdin possibly already read, and a hook could run twice. say-once itself never exits 87, so
+   this is improbable. Fix wanted: one comment line in the wrapper naming the low-byte caveat; no code change.
+3. Off output differs in one case: with the entry missing and no Python at all, the POSIX branch prints the
+   `status` off line (it checks `$py` first) and the Windows branch prints nothing (`no_root=1`). Fix wanted:
+   either match it (on a missing entry, print the status line when `command -v` finds none of the three) or
+   say in the audit that the difference is accepted.
+4. Every macOS and Linux call now forks `uname` twice (the new `case` and the Darwin test), against ADR 0019's
+   speed goal. Behaviour is the same; the cost is about one process start per call. Fix wanted: one
+   `os=$(uname -s 2>/dev/null)` before the `case`, reused by the Darwin test.
+5. A Cygwin or MSYS2 Python (`os.name == "posix"`) under Git Bash that is too old takes the POSIX path with
+   `SAY_ONCE_INTERNAL_PY` unset and exits 0 silently: not skipped, no off line. Git for Windows ships no Python,
+   so this is rare. Fix wanted: in the entry, test the Windows mode by the wrapper's value
+   (`_wrapper == "1"`, which only the Windows branch sets) as well as `os.name == "nt"`.
+6. `test_too_old_on_nt_exits_87_without_execv`: its comment says an `execv` would leave a mark, but with
+   `SAY_ONCE_INTERNAL_PY` unset the POSIX path never calls `execv` anyway; only the 87 assertion bites. Fix
+   wanted: set `SAY_ONCE_INTERNAL_PY` in that test so the `execv` path is reachable, or correct the comment.
+7. Not verified by me: `claude plugin validate solution` (not run, by the standing rule; the author's gate),
+   `tests/run-py39`, `./check`, and anything on Windows or macOS.
