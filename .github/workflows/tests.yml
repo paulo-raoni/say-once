@@ -40,4 +40,4 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Fast suite, no live tests (SAY_ONCE_E2E is never set)
-        run: python -B -m unittest discover -s tests
+        run: python -B tests/run_parallel.py
