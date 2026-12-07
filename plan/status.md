@@ -64,6 +64,12 @@ those find. Only fixes after the freeze, no features.
   every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
   full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
   needed; rerun the macOS jobs on main if wanted.
+- Grading 4 triage (plan/s8/grading-4-triage.md): three slices before the freeze. A rewords the
+  end of a first-use refusal to say it is a one-time reminder, not a block (the behaviour the owner
+  ruled on is unchanged). B flags a rule saved twice under scopes spelled differently, and does not
+  refuse a scoped rule in the same session that just saved it (the triage called that borderline;
+  decided: Claude was just told the rule, so the refusal is noise). C says in `add --help` what a
+  keyword scope does. Undo: revert the slice's commit; B's "same session" part is separable.
 - #110 (the short README, docs only) was merged on its five Ubuntu checks with two macOS jobs still
   queued, under the owner's rule for docs PRs. Undo: revert #110.
 - Blind grading 4 runs against main at 884a2fc, with the plugin loaded from the main checkout; the
@@ -72,7 +78,8 @@ those find. Only fixes after the freeze, no features.
   folder and `.say-once/`, the tests only their own temp folders, and no session ran a deleting
   command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
   scratchpad. Nested sessions now run in their own `mktemp -d` outside it.
-- Grading 3 triage closed: items 1-5 and the `--by` hint are fixed (#103-#106); items 6, 9, 10, 11 and
+- Grading 3 triage closed: items 1, 2 and 5 and the `--by` hint are fixed (#103-#105); items 3 and 4
+  were left out of #103's narrowed task and are built after grading 4 (slice B below); items 6, 9, 10, 11 and
   the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
   (`git add && git commit` under a path rule) are not built before the freeze, as the triage
   advised: 7's effect on the models is unproven, 8 is low value and sits in `scope.py`. Undo: build
