@@ -67,3 +67,39 @@ Independent reviewer (Opus), diff 4e6446f..c117a92 read in full. Verdict: **fix 
 - docs/limits.md: (b) is off for the command only, hooks still keep a digest; `.say-once/` takes the project
   folder's access lists; same-size edit worded as Windows reporting another time as change time. Test comments fixed.
 - Forcing win32 on Linux: the twin passes; the beside-path test cannot be simulated there (Linux still writes the digest). Real Windows CI is not run.
+
+## Re-review
+
+Independent re-reviewer (Opus), diff 02c2869..d4420fc read in full. Verdict: **not yet** (one wrong Windows expected value).
+
+1. macOS and Linux assert what main asserts. Against `origin/main:tests/test_s8_redact_b.py`, the differences that are
+   not Windows-gated are: the `shlex`/`sys` imports; `support.wrapper_argv(...)` in place of `[support.BIN, ...]`
+   (two places), which `build_wrapper_argv` returns unchanged as `[wrapper] + args` off `nt`; and
+   `shlex.quote(self.dd)` in the `SAY_ONCE_DATA` export check, which matches `main.py:197` (already quoting on main)
+   and equals `self.dd` for the plain temp paths the tests use. Everything else is `NEEDS_DIGEST` (skip on win32) or a
+   `sys.platform` branch whose non-Windows side is main's line. The no-digest test now unlinks unconditionally off
+   Windows: finding 1 is fixed.
+2. Twin test: its Windows value is right. Simulated on Linux with `main.py:75` forced to `if True:` (the command keeps
+   no data folder, as on Windows) and the test module's `sys.platform` set to win32: it passes, and its remaining
+   assertion `["cache/[secret]/**"]` still proves the hand-pasted value is redacted.
+3. **Token-beside-a-trusted-path test: its Windows value is wrong.** The same simulation fails it:
+   got `['cache/[secret]/**']`, expected `['cache/[secret]/**', 'cache/[secret]/**']`. With no digest both entries
+   scrub to the same string, and `store._str_list` (store.py:80, `item not in out`) drops the duplicate during
+   `validate`. Real Windows CI should fail the same way. Fix: on win32 expect `["cache/[secret]/**"]`; that value still
+   proves the token is gone (no `ghp_` remains). The fix round's note that this test "cannot be simulated" on Linux is
+   not so: the simulation above does it.
+4. Limits wording is true. (b): `main.py:75` gives the command no data folder on `nt`, so it records no digest;
+   hooks get `CLAUDE_PLUGIN_DATA/<digest>` (`main.py:104`), and a strike's `store.update` with a derived `check`
+   (`enforce.py:847`) goes through `_write` -> `_record_digests` with that value given, so "the hooks still keep a
+   digest for a check they derive when a rule strikes" holds. Access lists: `atomic_write` uses `mkstemp` beside the
+   target, so data-folder files and `.say-once/` rule files inherit their folder's ACL. Same-size edit: the signature
+   uses `st_ctime_ns` (`store.py:934`), which Python on Windows fills with the creation time; nit, it is Python, not
+   Windows, that reports it, but the effect stated is right. Both fixed test comments are true.
+5. Mutation (mine; a line the executor did not touch). Prediction written first: `store.py:502` `_is_trusted` ->
+   `return True` must fail the twin and the no-digest test and keep the token-beside-a-trusted-path test green (a
+   known-shape token is caught without the random-name step). Result: twin and no-digest failed, beside-path stayed
+   green, as predicted; 13 failures and 6 errors in the module in all, every one a digest-guard test (corrupt,
+   other-project, wrong-pair, laundering, random-looking hand-pasted), which is what trusting every path should break.
+   Reverted with `git checkout`; `git status --short` and `git diff --stat` empty.
+6. `python3 -B tests/run_parallel.py`: 62 modules, 1430 tests, 0 failures, 0 errors, 19 skipped. `./check` not run by
+   me. Not verified: real Windows (the CI run on this branch was not awaited).
