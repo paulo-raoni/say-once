@@ -70,6 +70,11 @@ those find. Only fixes after the freeze, no features.
   refuse a scoped rule in the same session that just saved it (the triage called that borderline;
   decided: Claude was just told the rule, so the refusal is noise). C says in `add --help` what a
   keyword scope does. Undo: revert the slice's commit; B's "same session" part is separable.
+- Windows CI on feat/win-native after main was merged in (run 47906068210; two earlier runs ended
+  in a GitHub "startup_failure" with no jobs): 1,486 tests; 3.9, 3.11, 3.12 and 3.13 pass; 3.10 has one
+  timing failure (`test_blind_b`, a 0.5 s budget measured at 0.515 s on the shared runner), passed on
+  every other version and run. Left as is: loosening a test needs the owner, and Windows CI is
+  informational.
 - #110 (the short README, docs only) was merged on its five Ubuntu checks with two macOS jobs still
   queued, under the owner's rule for docs PRs. Undo: revert #110.
 - Blind grading 4 runs against main at 884a2fc, with the plugin loaded from the main checkout; the
