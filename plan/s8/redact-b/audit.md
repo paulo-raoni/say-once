@@ -192,3 +192,60 @@ Mutation (prediction first: exactly the named test fails, all else green):
 - Drop the folder mode check in `_cli_data_dir`: only the wrong-mode forged-folder test failed. Reverted.
 Gates: redact-b tests 32 OK; full suite 1232 OK, 2 skipped; ./check All good; git diff --check clean.
 Not run: tests/run-py39.
+
+## Re-review
+
+Reviewer: an independent context that wrote neither the slice nor the fix, model Opus 5.5
+(claude-opus-5-5), 2026-12-07. Read TASK.md Revision 2, the landing review, the fix round, and
+`git diff a09df26..HEAD` (c77f734).
+
+### Findings 1 to 4
+1. Fixed. `_cli_data_dir` returns no folder on Windows (`os.name == "nt"` or no `getuid`), and
+   otherwise only for an existing folder that `lstat` shows as a directory owned by the user with
+   no group/other bits, and whose `rulepaths.json` (if present) `lstat` shows as a regular file
+   with the same owner and mode rule. A missing folder makes `lstat` fail, so the store's
+   `os.makedirs` in `_record_digests` is never reached from the command.
+   Possible bypasses checked:
+   - A symlink as the last part is refused, and so is `rulepaths.json` as a symlink, because both
+     use `lstat`.
+   - A symlink in a parent directory resolves to the real folder, whose owner and mode are then
+     checked. Another user can only reach one of their own folders that way, and the owner check
+     refuses it.
+   - Race between the check and the read: the store reads `rulepaths.json` after the check.
+     Swapping the folder in between needs write access to its parent. Another user has that only
+     if the user's own `SAY_ONCE_DATA` points into a folder that user controls, and a same-user
+     process can forge a folder anyway (the recorded limit). Not a finding.
+   The limit is unchanged and recorded in the docstring and the audit: a process running as the
+   user, which includes the agent, can still make a 0700 lookalike that passes.
+2. Fixed. I reran the R2 mutation (`(field, value) not in before` replaced with `True`): exactly
+   the new Store-level test failed, 1 of 61 in the redact test files. Reverted.
+3. Fixed. `addCleanup(self.move_back)` is registered right after `move_away`, and `move_back` does
+   nothing when the folder is already back.
+4. Fixed. `git diff --check a09df26..HEAD` is clean.
+
+### My own mutation (a different line from the executor's; prediction written first)
+- Changed `os.lstat(data)` to `os.stat(data)` in `_cli_data_dir`. Predicted: only
+  `test_a_forged_data_folder_that_is_a_symlink_gives_no_trust` fails. Result: as predicted, 1
+  failure of 61. Reverted. `git status --short` is clean afterwards.
+
+### Weakened tests, and changes outside the findings
+No existing assertion was removed or loosened. The old manual rename back became `move_back()`.
+`setUp` now makes the data folder 0700 before the command runs, as the hook does, so the existing
+tests keep exercising the trusted path. Nothing outside the four findings changed besides the
+docstring and the audit.
+
+### Nit (not blocking)
+In `test_a_missing_data_folder_gives_no_trust_and_is_not_created`, the variable `missing`
+(`<tmp>/nowhere/<digest>`) is never passed to the command, so
+`assertFalse(os.path.exists(missing))` cannot fail. The test still has teeth through
+`assertFalse(os.path.exists(self.dd))` after `rmtree`.
+
+### Gates I re-ran
+- Redact test files: 61 OK.
+- Full suite: 1232 OK, 2 skipped.
+- `SAY_ONCE_TEST_NO_GIT=1`: 1232 OK, 97 skipped.
+- `tests/run-py39` (docker, Python 3.9): 1232 OK, 102 skipped.
+
+Not checked by me: Windows itself. That branch was read, not run.
+
+### Verdict: land
