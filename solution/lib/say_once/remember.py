@@ -616,10 +616,34 @@ def on_PostToolUse(payload, ctx):
     tool_input = payload.get("tool_input") or {}
     if isinstance(tool_input, dict) and is_save_command(tool_input.get("command")):
         state.reset(ctx, "pending")
+        _mark_shown(ctx, _response_text(payload.get("tool_response")))
     return None
 
 
 _FAILED_SAVED = re.compile(r"(?m)^saved (r\d{8}-[0-9a-f]{6})\s*$")
+
+
+def _response_text(response):
+    if isinstance(response, dict):
+        response = response.get("stdout")
+    return response if isinstance(response, str) else ""
+
+
+def _mark_shown(ctx, text):
+    """The session that saved a rule was just told it: mark each `saved r<id>` line whose rule
+    this session stored as shown, so its first in-scope write is not refused. The key is the one
+    compaction clears. Proof is the line plus the rule in the store; a failure changes nothing."""
+    try:
+        if ctx.session_id == "unknown":
+            return
+        store = common.store(ctx)
+        for rule_id in _FAILED_SAVED.findall(text):
+            rule = store.get(rule_id)
+            if rule is not None and rule["status"] == "active" \
+                    and rule["source"].get("session_id") == ctx.session_id:
+                state.add_item(ctx, "shown", rule_id)
+    except Exception:
+        pass
 
 
 def on_PostToolUseFailure(payload, ctx):
@@ -640,6 +664,7 @@ def on_PostToolUseFailure(payload, ctx):
                 or rule["source"].get("session_id") != ctx.session_id:
             return None
         state.reset(ctx, "pending")
+        _mark_shown(ctx, error)
     except Exception:
         pass
     return None

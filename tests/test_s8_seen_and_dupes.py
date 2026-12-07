@@ -78,5 +78,83 @@ class Dupes(ProjectCase):
         self.assertNotIn("Duplicate rules", self.cli("tidy").stdout)
 
 
+class SavedHere(ProjectCase):
+    def setUp(self):
+        super().setUp()
+        self.write("src/utils/a.js", "x\n")
+
+    def save(self, session=UUID, text="Use the helpers in src/utils, not copies"):
+        r = self.cli("add", "--text", text, "--why", "copies drifted", "--quote", "q",
+                     "--by", "person", "--path", "src/utils/**", CLAUDE_CODE_SESSION_ID=session)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()[1], r.stdout
+
+    def posted(self, out, session=UUID, command="say-once add --text x --path src/utils/**"):
+        return self.hook("PostToolUse", {"tool_name": "Bash", "session_id": session,
+                                         "tool_input": {"command": command},
+                                         "tool_response": {"stdout": out, "stderr": ""}})
+
+    def edit(self, session=UUID):
+        r = self.hook("PreToolUse", {"tool_name": "Edit", "session_id": session,
+                                     "tool_input": {"file_path": os.path.join(
+                                         self.proj, "src", "utils", "a.js")}})
+        return r.stdout
+
+    def denied(self, out):
+        return bool(out.strip()) and \
+            json.loads(out)["hookSpecificOutput"].get("permissionDecision") == "deny"
+
+    def test_saving_session_is_not_refused(self):
+        _, out = self.save()
+        self.posted(out)
+        self.assertFalse(self.denied(self.edit()))
+
+    def test_other_session_is_refused_once(self):
+        _, out = self.save()
+        self.posted(out)
+        self.assertTrue(self.denied(self.edit(OTHER)))
+        self.assertFalse(self.denied(self.edit(OTHER)))
+
+    def test_rule_saved_by_another_session_is_refused_here(self):
+        _, out = self.save(session=OTHER)
+        self.posted(out)
+        self.assertTrue(self.denied(self.edit()))
+
+    def test_a_command_that_only_prints_a_saved_line_marks_nothing(self):
+        _, out = self.save()
+        self.posted(out, command="cat notes.txt")
+        self.assertTrue(self.denied(self.edit()))
+
+    def test_failed_call_with_a_save_marks_it_too(self):
+        _, out = self.save()
+        self.hook("PostToolUseFailure", {"tool_name": "Bash",
+                                         "tool_input": {"command": "say-once add --text x; false"},
+                                         "error": "Exit code 1\n" + out})
+        self.assertFalse(self.denied(self.edit()))
+
+    def test_after_a_compaction_the_first_edit_is_refused_again(self):
+        _, out = self.save()
+        self.posted(out)
+        self.assertFalse(self.denied(self.edit()))
+        self.hook("SessionStart", {"source": "compact"})
+        self.assertTrue(self.denied(self.edit()))
+        self.assertFalse(self.denied(self.edit()))
+
+    def test_a_check_backed_rule_broken_after_its_save_gets_a_strike_not_a_refusal(self):
+        r = self.cli("add", "--text", "Never call eval in src/utils", "--why", "unsafe",
+                     "--quote", "q", "--by", "person", "--path", "src/utils/**",
+                     "--forbid", "eval(", CLAUDE_CODE_SESSION_ID=UUID)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = r.stdout.split()[1]
+        self.posted(r.stdout)
+        ti = {"file_path": os.path.join(self.proj, "src", "utils", "a.js"),
+              "old_string": "x", "new_string": "eval(y)"}
+        pre = self.hook("PreToolUse", {"tool_name": "Edit", "tool_input": ti})
+        self.assertFalse(self.denied(pre.stdout))
+        self.hook("PostToolUse", {"tool_name": "Edit", "tool_input": ti})
+        rule = self.read_rule(rid)
+        self.assertEqual((rule["strikes"], rule["mode"]), (1, "remind"))
+
+
 if __name__ == "__main__":
     unittest.main()
