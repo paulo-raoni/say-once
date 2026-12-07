@@ -222,6 +222,11 @@ class WinWrapper(unittest.TestCase):
         self.assertEqual(self.run_w("status").stdout, "")
         self.assertEqual(self.lines(), [])
 
+    def test_missing_entry_and_no_python_gives_the_posix_status_line(self):
+        os.remove(os.path.join(self.root, "lib"))
+        r = self.run_w("status")
+        self.assertEqual((r.returncode, r.stdout), (0, STATUS_OFF))
+
 
 class EntryOnWindows(unittest.TestCase):
     def fake(self, tmp, name="nt"):
@@ -238,8 +243,22 @@ class EntryOnWindows(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "shebang fakes need W3")
     def test_too_old_on_nt_exits_87_without_execv(self):
-        # /bin/sh named as the wrapper would, if execv were called, leave a mark.
-        r = self.run_entry(SAY_ONCE_INTERNAL_WRAPPER="1")
+        # With SAY_ONCE_INTERNAL_PY set, the POSIX path would call execv; the 87 means it did not.
+        r = self.run_entry(SAY_ONCE_INTERNAL_WRAPPER="1", SAY_ONCE_INTERNAL_PY="/x/py")
+        self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)
+
+    @unittest.skipIf(os.name == "nt", "shebang fakes need W3")
+    def test_too_old_posix_python_under_the_windows_wrapper_exits_87(self):
+        # A Cygwin or MSYS Python reports os.name "posix"; the wrapper's value alone decides.
+        tmp = tempfile.mkdtemp(prefix="say-once-winentry-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fake = script(os.path.join(tmp, "py"),
+                      OLD_NT.replace('"nt"', '"posix"') % {"name": "cyg", "py": sys.executable})
+        e = {"PATH": "/usr/bin:/bin", "FAKE_LOG": os.path.join(tmp, "log"), "HOME": tmp,
+             "SAY_ONCE_INTERNAL_WRAPPER": "1"}
+        r = subprocess.run([fake, "-s", "-E", "-B", ENTRY, "status"], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, env=e, cwd=tmp,
+                           timeout=20)
         self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)
 
     @unittest.skipIf(os.name == "nt", "shebang fakes need W3")

@@ -127,3 +127,17 @@ Findings:
    wanted: set `SAY_ONCE_INTERNAL_PY` in that test so the `execv` path is reachable, or correct the comment.
 7. Not verified by me: `claude plugin validate solution` (not run, by the standing rule; the author's gate),
    `tests/run-py39`, `./check`, and anything on Windows or macOS.
+
+## Fix round
+
+Findings 1 to 6 of the landing review fixed as Revision 2 says; finding 7's gates run below.
+- ADR 0019: paragraph replaced with the author's text, verbatim.
+- Wrapper: comment on the 87 check (low byte, 0x57); `uname` run once (`os`), reused by the Darwin test;
+  a missing entry on Windows prints the same `status` off line as POSIX, only when none of py, python,
+  python3 is found (the SessionStart line as before); `no_root` removed.
+- Entry: exits 87 when `SAY_ONCE_INTERNAL_WRAPPER == "1"` (set only by the Windows branch), whatever
+  `os.name` is; without it a too-old Python takes the POSIX path as before.
+- Tests: `test_too_old_on_nt_exits_87_without_execv` now sets `SAY_ONCE_INTERNAL_PY`, so an `execv` is
+  reachable; new tests for the missing-entry status line and for a posix-named Python under the wrapper.
+  No assertion loosened or removed.
+- Nothing run on Windows or macOS.
