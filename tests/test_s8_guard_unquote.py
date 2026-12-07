@@ -135,5 +135,56 @@ class HookRefusesTheCopy(ProjectCase):
         self.refused("cat secret.txt\\>CLAUDE.md")
 
 
+@POSIX
+class HookRefusesTheEscapes(ProjectCase):
+    """Part 2: an escape the word splitter or the name match did not see. Each copies a file that
+    holds a fake secret into CLAUDE.md, and each is allowed before the fix."""
+
+    refused = HookRefusesTheCopy.refused
+    make = HookRefusesTheCopy.make
+
+    def test_escaped_space(self):
+        self.make("a b.txt")
+        self.refused("cp a\\ b.txt CLAUDE.md")
+
+    def test_escaped_quote(self):
+        self.make("it's.txt")
+        self.refused("cp it\\'s.txt CLAUDE.md")
+
+    def test_backslash_in_the_command_name(self):
+        self.make("ab.txt")
+        self.refused("c\\p ab.txt CLAUDE.md")
+
+    def test_backslash_in_the_instruction_file_name(self):
+        self.make("ab.txt")
+        self.refused("cp ab.txt CLAUDE.m\\d")
+
+    def test_quoted_forms_of_the_same(self):
+        self.make("a b.txt")
+        self.refused("cp 'a b.txt' CLAUDE.md")
+        self.refused('cp "a b.txt" CL"AUDE".md')
+
+    def test_a_clean_copy_is_still_allowed(self):
+        self.write("a b.txt", "nothing secret here\n")
+        r = self.hook("PreToolUse", {"tool_name": "Bash",
+                                     "tool_input": {"command": "cp a\\ b.txt CLAUDE.md"}})
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "")
+
+
+class TokensUnit(unittest.TestCase):
+    def test_default_splitting_is_unchanged(self):
+        words = [w[0] for w in guard.Parsed("cp a\\ b.txt CLAUDE.md").words]
+        self.assertEqual(words, ["cp", "a\\", "b.txt", "CLAUDE.md"])
+
+    def test_escape_pass_joins_an_escaped_space_and_quote(self):
+        words = [w[0] for w in guard.Parsed("cp a\\ b it\\'s CLAUDE.md", escapes=True).words]
+        self.assertEqual(words, ["cp", "a\\ b", "it\\'s", "CLAUDE.md"])
+
+    def test_escape_pass_still_splits_at_an_escaped_operator(self):
+        words = [w[0] for w in guard.Parsed("cat s.txt\\>CLAUDE.md", escapes=True).words]
+        self.assertEqual(words, ["cat", "s.txt\\", "CLAUDE.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
