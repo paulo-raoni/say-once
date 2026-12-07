@@ -20,7 +20,7 @@ Per TASK.md and Revision 1. Nothing binary is in the repo; the material is in
   middle of scene 1 (visible only in the cropped header); the crop still holds.
 - Over 3:00: the first build was 3:04.9. Per Revision 1 item 10 I cut the hold at the end of each
   scene from 4 s to 2.5 s (captions.txt), nothing else; title and close cards stay 7 s.
-- Narration: `plan/s8/video/narration.md`, 400 words, about 2:40 at 150 words a minute.
+- Narration: `plan/s8/video/narration.md`, 413 words, about 2:45 at 150 words a minute. Revision 2 fixes applied after the independent frame review: secrets row no longer claims the key was stored nowhere (the grep skips .git and .claude, and Claude keeps the key for the session), the 00:59.8 start, "a single rule line", the unblock row no longer claims typing that is cut, "cites" the rule, the scene 4 row says Claude runs npm run lint again and it fails, and the secrets row names the Stop hook note.
 
 ## What differs from the placeholder take (item 9)
 

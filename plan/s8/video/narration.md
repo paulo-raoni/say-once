@@ -12,24 +12,24 @@ little late without losing the picture. Stand-in names only (Ana Souza, `/tmp/de
 | 00:13.5 | 00:20.0 | Permission prompts, then the saved-rule answer | I approve the skill and the new CLAUDE.md file, and Claude reports the saved rule with its id. |
 | 00:20.0 | 00:30.0 | New session: "What did we agree about the package manager?" | In a fresh session I ask what we agreed, and Claude answers from the saved rule, naming Ana Souza and the date. |
 | 00:30.0 | 00:38.0 | Job 2, Bring it back where it belongs: an edit in server/ | The rule stays quiet where it does not matter, so an edit to the server code goes through with no mention of it. |
-| 00:38.0 | 00:46.9 | Edit asked inside generated/ | But when I ask for an edit inside the generated folder, Claude stops, quotes the saved rule, and offers three ways forward. |
+| 00:38.0 | 00:46.9 | Edit asked inside generated/ | But when I ask for an edit inside the generated folder, Claude stops, cites the saved rule, and offers three ways forward. |
 | 00:46.9 | 00:54.0 | Job 3, End it when its condition is met: typing and the two saved rules | Job three, end a rule when its condition is met: keep the old layout until the redesign branch is merged. |
-| 00:54.0 | 00:59.0 | git merge in the shell | Then I merge that branch myself, in the shell. |
-| 00:59.0 | 01:09.4 | New session: "Is the old-layout rule still in force?" | In a new session I ask if the old layout rule still applies, and Claude says it has ended because the branch was merged. |
+| 00:54.0 | 00:59.8 | git merge in the shell | Then I merge that branch myself, in the shell. |
+| 00:59.8 | 01:09.4 | New session: "Is the old-layout rule still in force?" | In a new session I ask if the old layout rule still applies, and Claude says it has ended because the branch was merged. |
 | 01:09.4 | 01:17.0 | Job 4, Learn from failures: lint request and the saved note | Job four, learn from failures: Claude finds there is no lint script and saves a note to run npm run check instead. |
-| 01:17.0 | 01:25.2 | Next session: npm run lint, the hook answer | In the next session the hook stops the first attempt and shows the saved reason, and then Claude explains what happened. |
+| 01:17.0 | 01:25.2 | Next session: npm run lint, the hook answer | In the next session the hook refuses the first attempt and shows the saved reason, then Claude runs npm run lint again and it fails. |
 | 01:25.2 | 01:32.0 | Job 5, Keep CLAUDE.md short: "Actually, use yarn" and the answer | Job five, keep CLAUDE.md short: I switch to yarn, and Claude replaces the pnpm rule instead of adding a second one. |
 | 01:32.0 | 01:37.5 | /say-once:rules answer | The slash rules command lists the one active rule, with the reason, who said it, and when. |
-| 01:37.5 | 01:44.0 | cat CLAUDE.md in the shell | In the shell, CLAUDE.md now holds a single line, not two. |
+| 01:37.5 | 01:44.0 | cat CLAUDE.md in the shell | In the shell, CLAUDE.md now holds a single rule line, not two. |
 | 01:44.0 | 01:57.1 | ls .say-once/rules and the rule JSON | The older rule is not lost: both rules sit in the say-once rules folder, and the replaced one is marked superseded. |
 | 01:57.1 | 02:08.0 | Job 6, Block a rule that keeps being broken: two strikes typed by hand | Job six, block a rule that keeps being broken: I log two strikes against the generated folder rule by hand, so it becomes a block. |
 | 02:08.0 | 02:17.5 | Write into generated/ is refused | Now Claude's attempt to write there is refused, and the message shows the rule and says only I can lift the block. |
-| 02:17.5 | 02:25.2 | /say-once:unblock with a reason, then the write | I type slash unblock with a reason, and the write goes through, with the strike counted. |
-| 02:25.2 | 02:34.0 | Secrets: the sandbox key and Claude's answer | Last, secrets: I tell Claude a sandbox API key, and it refuses to save it, because say-once rules must never hold a secret. |
-| 02:34.0 | 02:43.8 | grep for the key finds nothing | A search of the project for that key finds nothing, so it was never stored. |
+| 02:17.5 | 02:25.2 | /say-once:unblock with a reason, then the write | With slash unblock and a reason, the write goes through, with the strike counted. |
+| 02:25.2 | 02:34.0 | Secrets: the sandbox key and Claude's answer | Last, secrets: I tell Claude a sandbox API key, and it does not save it, because say-once rules must never hold a secret, and a Stop hook note says nothing was saved. |
+| 02:34.0 | 02:43.8 | grep for the key finds nothing | A search of the project for that key finds nothing, so say-once did not save it. |
 | 02:43.8 | 02:50.8 | Close card | Install it with one line, and the project is on GitHub. |
 
-Words in the `say` column: 400. At a normal 150 words a minute that reads in about 2:40.
+Words in the `say` column: 413. At a normal 150 words a minute that reads in about 2:45.
 
 Two things the video shows and the narration says the same way: scene 4 (job 4) is the hook stopping
 the first attempt and Claude then running the command because it was asked for exactly that; scene 6
