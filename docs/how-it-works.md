@@ -2,6 +2,9 @@
 
 How a rule lives, and what each of the six jobs does. Back to the [README](../README.md).
 
+Most of what say-once prints goes to Claude, not to you: hints, refusals and recalled rules arrive as
+context or as a tool refusal. You see Claude acting on them.
+
 ## Before and after
 
 One moment from the second blind grading (`plan/s8/blind-grading-2.md`, moments A3, A3b and B2,
@@ -61,7 +64,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   reason.
 - **You see:** a saved rule id, a line "anchored to `...`" when the text names existing files (see
   the [anchor limits](limits.md#known-limits)), and a CLAUDE.md change to accept. Ask "what did we agree?" or
-  run `/say-once:rules`: each rule comes with who said it, when and why.
+  run `/say-once:rules`: each rule comes with who said it, when and why. The rule is a file such as
+  `.say-once/rules/r20261207-b47703.json`. If the rule is project-wide, accept the CLAUDE.md change
+  Claude proposes; a scoped rule stays out of CLAUDE.md.
 - **Written rules.** A line you already wrote in CLAUDE.md, `.claude/CLAUDE.md`, CLAUDE.local.md or
   `.claude/rules/*.md` that forbids a backticked command or path after "never", "don't" or "avoid",
   or says "use X, not Y", is enforced as a rule with a `w-` id, with no `say-once add` and no copy.
@@ -160,5 +165,11 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **For a rule about code in a folder:** if the rule was saved with `--forbid "<code>"` (or
   struck with it), the block refuses only a write that adds that code there, not every write in
   the folder. See [Extensions](storage.md#extensions).
+- **To see it:** ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, then
+  ask it to edit a file there. say-once shows Claude the rule, or refuses the first write once, and
+  Claude usually declines. If an edit goes ahead after the rule was shown, it counts as a strike
+  without a complaint; you can also say "you did it again" (or ask Claude to run
+  `say-once strike <id> --path 'generated/**'`). After the second strike every such edit is refused
+  until you run `/say-once:unblock <id>`.
 - **When a written rule is blocked:** a Bash write to CLAUDE.md is refused, because it could drop or
   change the blocked line; an Edit that keeps the line goes through.

@@ -619,6 +619,32 @@ def on_PostToolUse(payload, ctx):
     return None
 
 
+_FAILED_SAVED = re.compile(r"(?m)^saved (r\d{8}-[0-9a-f]{6})\s*$")
+
+
+def on_PostToolUseFailure(payload, ctx):
+    """A save inside a Bash call that failed overall still counts, but only on proof: a save
+    command, a `saved r<id>` line in the error text, and that rule stored by this session."""
+    try:
+        if payload.get("tool_name") != "Bash":
+            return None
+        tool_input = payload.get("tool_input")
+        if not isinstance(tool_input, dict) or not is_save_command(tool_input.get("command")):
+            return None
+        error = payload.get("error")
+        m = _FAILED_SAVED.search(error) if isinstance(error, str) else None
+        if not m:
+            return None
+        rule = common.store(ctx).get(m.group(1))
+        if rule is None or ctx.session_id == "unknown" \
+                or rule["source"].get("session_id") != ctx.session_id:
+            return None
+        state.reset(ctx, "pending")
+    except Exception:
+        pass
+    return None
+
+
 def on_Stop(payload, ctx):
     if not state.get(ctx, "pending"):
         return None

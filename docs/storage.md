@@ -35,7 +35,7 @@ is not a rule id. It removes symlinks (the link, never what it points to).
 
 **CLAUDE.md.** The managed block sits between `<!-- say-once:start -->` and `<!-- say-once:end -->`.
 It lists the newest 25 active rules that have no scope. When it should change, say-once prints the
-new block and Claude applies it with Edit, so you see the change and accept it. Project-wide rules
+new block and Claude applies it with Edit (or Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
 beyond the newest 25 are given to Claude at SessionStart instead. It only ever points at the
 project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 

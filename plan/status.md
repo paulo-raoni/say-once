@@ -58,6 +58,35 @@ those find. Only fixes after the freeze, no features.
 
 ## Decided while Paulo was away
 
+- GitHub's macOS runners were short of capacity on 7 December ("not acquired by Runner ... capacity
+  constraints"): jobs sat queued for over an hour, then were cancelled. A pull request that changes no
+  code under `solution/` or `tests/` (#99 and #102 plan and docs, #101 the CI trigger) was merged on
+  every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
+  full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
+  needed; rerun the macOS jobs on main if wanted.
+- Grading 3 scratchpad wipe (14:48:32 UTC): not say-once. The plugin deletes only inside its data
+  folder and `.say-once/`, the tests only their own temp folders, and no session ran a deleting
+  command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
+  scratchpad. Nested sessions now run in their own `mktemp -d` outside it.
+- Grading 3 triage closed: items 1-5 and the `--by` hint are fixed (#103-#106); items 6, 9, 10, 11 and
+  the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
+  (`git add && git commit` under a path rule) are not built before the freeze, as the triage
+  advised: 7's effect on the models is unproven, 8 is low value and sits in `scope.py`. Undo: build
+  either after the freeze.
+- W6 review: a Python installed from the Microsoft Store puts its `python`/`python3` aliases in
+  WindowsApps, which the wrapper skips (to avoid the Store stub), so such a user gets say-once off.
+  Kept the skip (telling the stub from a real Store Python would mean running it, and the stub opens
+  the Store); the docs now tell Windows users to install Python from python.org, which brings `py`.
+  Undo: accept WindowsApps paths after a version probe.
+- #100 (the timing test's CI limit, tests only) was merged on 9 of 10 checks: its macOS 3.9 job was
+  cancelled by GitHub twice for capacity, and that job is the flaky timing test this PR fixes; the
+  other four macOS versions and all Ubuntu passed. Undo: revert #100.
+- Work-log-only pushes no longer start CI (#101). Why: each one queued ten jobs ahead of real PRs.
+  Undo: revert #101.
+- Three grading-3 fixes built and reviewed before the freeze (learn-compound #105, save-seen #103,
+  skill-scope #104), and the wrapper forms (#106). Why: each makes a job better as a user sees it
+  or a check stricter; none loosens secret handling (each review checked it). Undo: revert the PR.
+
 Owner's standing rule of 2026-12-07 (`plan/workflow.md`, section 7). One line each: what, why, how to
 undo.
 
@@ -102,6 +131,9 @@ undo.
   `sudo apt-get remove ffmpeg ttyd` (then `sudo apt-get autoremove` for what they pulled in).
 - vhs's headless Chromium, downloaded by vhs (go-rod) into `~/.cache/rod` on its first run, allowed
   by the owner 2026-12-07. Remove: `rm -rf ~/.cache/rod`.
+  Downloaded 2026-12-07 (about 400 MB). It needs `libnss3` and `libnspr4`, which are not installed;
+  they are fetched with `apt-get download` from Ubuntu's archive and unpacked into the session
+  scratch folder only, never installed (nothing to remove; the scratch folder goes with the session).
 
 ## Earlier status
 

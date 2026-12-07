@@ -70,10 +70,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   enforces only the first half.
 - A saved rule and a CLAUDE.md line about the same command both strike one call: noise, with the
   block at the same point.
-- While a written rule is blocked, the line guard lets through `git -C . rm CLAUDE.md`,
-  `bash -c 'mv CLAUDE.md x'`, `sudo mv CLAUDE.md x`, `find . -name CLAUDE.md -delete` and
-  `rsync /dev/null CLAUDE.md`, `eval 'mv CLAUDE.md x'` and
-  `timeout 5 mv CLAUDE.md x`, and refuses the harmless `ln -s CLAUDE.md AGENTS.md`. Writing a `.env`
+- While a written rule is blocked, the line guard refuses the harmless `ln -s CLAUDE.md AGENTS.md`.
+  It reads `bash -c`, `eval`, `env -S`, the prefixes `sudo`, `timeout`, `nice`, `exec`, `xargs`,
+  here-strings, heredocs and text piped into a shell, and `git rm`/`git -C`, `find -delete` and
+  `rsync` onto the file; a command too nested to read in full (more than 64 inner commands or one
+  over 64 KB) is refused. Writing a `.env`
   value that matches words of a blocked line changes its id and ends the block.
 
 **Tidy and ends**
@@ -170,13 +171,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   "here"; a shallow clone redacts commits beyond its boundary.
 
 **The guard and the shell**
-- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
-  (`rm -rf .say-once` followed by a NUL byte was allowed).
+- A NUL byte in a command can still make the store guard raise, and the dispatcher then lets the
+  call through (`rm -rf .say-once` followed by a NUL byte was allowed); the line guard keeps a word
+  it cannot resolve as possibly the protected file.
 - The guard reads command text; it does not run it, so a disguised command (`eval` with any string,
-  `bash -c` with a built string, `source`, `base64 | sh`) can get past it. So can a command that does
+  `bash -c` with a built string, `source`, `base64 | sh`, `curl ... | sh`) can get past it. So can a command that does
   not name `.say-once` exactly: a glob such as `rm -rf .say-once*`, or a program planted where
-  `PATH` reaches.
-- Some wrappers and groupings let a plain `rm -rf .say-once` through: `timeout 5 rm -rf .say-once`,
+  `PATH` reaches. A command with more than 64 nested commands is refused unread.
+- Some groupings let a plain `rm -rf .say-once` through:
   `! rm -rf .say-once`, `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's
   `${ cmd; }`.
 - The guard reads a file that a command copies or links into an instruction file only when the
@@ -233,7 +235,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
 - **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0 (`say-once status` alone prints
-  one line saying so); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
+  one line saying so, "say-once is off: Python 3.9+ not found. See Troubleshooting in the README"); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
   "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session. A Python that is too old is skipped: the entry checks its own
   version and hands back to the wrapper, which tries the next one. A `python3` that is executable but
@@ -244,6 +246,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
   `.say-once/`, or else the current folder (with git, the first folder that holds `.say-once/` or
   `.git`). Without git, `--until-branch` never ends, rules carry no git name, every commit hash stays redacted and written rules get no `git blame` date; the rest works.
-- **A refusal you did not expect:** the message names the rule and its why. If the change follows
-  the rule, retry; the retry goes through. To see every rule, run `/say-once:rules --all`.
-- **The in-session install forms:** not verified yet; see [Install](../README.md#install).
+- **A refusal you did not expect:** the message names the rule and its why. For a first-time
+  reminder, if the change follows the rule, retry; the retry goes through. A block stays until
+  `/say-once:unblock`. A refusal that names no rule (an edit inside `.say-once/`, a secret headed for
+  CLAUDE.md, or Claude trying to lift a block itself) is not lifted by retrying. To see every rule,
+  run `/say-once:rules --all`.
+- **The in-session install forms:** not verified yet; see [Install forms](verified.md#install-forms).

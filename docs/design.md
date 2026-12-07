@@ -21,6 +21,6 @@ say-once markers in `CLAUDE.md`.
 skipped; a crash never blocks a tool call or the session (refusals and Stop blocks are on
 purpose). It is plain Python standard library, with no installs. Run the unit tests with
 `python3 -B tests/run_parallel.py` (one process per test module, about 22 s on a 14-core machine; the serial
-`python3 -B -m unittest discover -s tests` still works and takes about 60 s). The live end-to-end tests spend Claude usage, so they
+`python3 -B -m unittest discover -s tests` still works and takes about 60 s). To try the plugin without installing it, clone the repo and run `./try-plugin <folder>`: Claude starts in that folder with only this plugin loaded. The live end-to-end tests spend Claude usage, so they
 skip unless you set `SAY_ONCE_E2E=1`. The `plan/` folder holds the design, the
 critiques and the audits, and `.worklog/` holds the work log.

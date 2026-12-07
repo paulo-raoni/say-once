@@ -204,6 +204,20 @@ def split_segments(command):
     return segments
 
 
+def split_pipeline(line):
+    """[(tokens, the separator that follows)] for one line, split like split_segments, but with
+    the separator kept (`|` tells a pipe from `;`)."""
+    out, current = [], []
+    for tok in _tokens(line):
+        if tok in _SEPARATORS:
+            out.append((current, tok))
+            current = []
+        else:
+            current.append(tok)
+    out.append((current, ""))
+    return out
+
+
 def strip_assignments(words):
     """Drop leading NAME=value words; a segment that is only `export ...` is dropped whole."""
     words = list(words)
