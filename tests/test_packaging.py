@@ -123,7 +123,10 @@ class MakeSample(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_it(self, target):
-        return subprocess.run([self.SCRIPT, target], stdout=subprocess.PIPE,
+        # On Windows the script is a shell script: it runs through Git Bash, with the native path.
+        argv = ([self.SCRIPT, target] if os.name != "nt"
+                else [support._git_bash(), self.SCRIPT.replace("\\", "/"), target])
+        return subprocess.run(argv, cwd=self.tmp, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=clean_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
                                             GIT_COMMITTER_NAME="t",

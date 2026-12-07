@@ -56,6 +56,7 @@ class Base(ProjectCase):
         for k in keep:
             del os.environ[k]
         values = dict(CLAUDE_PROJECT_DIR=self.proj, CLAUDE_PLUGIN_DATA=self.data, HOME=self.home,
+                      USERPROFILE=self.home,  # `~` on Windows is USERPROFILE, not HOME
                       CLAUDE_CONFIG_DIR=self.home)
         values.update(env)
         old = {k: os.environ.get(k) for k in values}
