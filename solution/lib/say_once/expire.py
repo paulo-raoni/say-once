@@ -1171,7 +1171,12 @@ def _response_stdout(response):
     return response if isinstance(response, str) else ""
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUseFailure(payload, ctx):
+    """The same note for an add inside a failing call: the id comes from the `error` text."""
+    return on_PostToolUse(payload, ctx, failed=True)
+
+
+def on_PostToolUse(payload, ctx, failed=False):
     """After `say-once add`: a rule whose text says when it ends, saved with no end condition."""
     try:
         if payload.get("tool_name") != "Bash":
@@ -1180,7 +1185,8 @@ def on_PostToolUse(payload, ctx):
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         if not isinstance(command, str) or not _SAY_ONCE_ADD.search(command):
             return None
-        m = _SAVED.search(_response_stdout(payload.get("tool_response")))
+        m = _SAVED.search(_response_stdout(
+            payload.get("error") if failed else payload.get("tool_response")))
         if not m:
             return None
         rule_id = m.group(1)

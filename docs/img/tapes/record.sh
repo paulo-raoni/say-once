@@ -15,6 +15,8 @@ vhs "$SAY_ONCE_TAPES/rules.tape"
 # The Claude Code start header (plan, folder) stays in the top 145 px of the hero because the
 # terminal is tall enough that the screen never scrolls: crop it away, never blur it. The rules
 # screen has scrolled past the header; look at the PNG to confirm.
+# 145 is fixed: it is the header height of the Claude Code version recorded (2.1.337). If a new version
+# has a taller or shorter header, change the 145 in the crop filter below after looking at the first frame.
 ffmpeg -y -loglevel error -i hero-raw.gif \
   -vf "crop=iw:ih-145:0:145,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse" \
   "$root/docs/img/hero.gif"

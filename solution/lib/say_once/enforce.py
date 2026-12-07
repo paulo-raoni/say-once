@@ -16,13 +16,14 @@ edited by hand is never echoed raw. Without a data dir (no state) this module de
 counts nothing.
 """
 
+import fnmatch
 import os
 import re
 import shlex
 import stat
 import time
 
-from say_once import common, gitrun, remember, scope, secrets, state
+from say_once import common, gitrun, guard, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
 
@@ -737,15 +738,17 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
         p = tool_input.get("file_path")
         if isinstance(p, str) and p:
             paths.append(os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p)))
-    elif tool == "Bash" and isinstance(tool_input.get("command"), str):
-        for words, redirects, seg_cwd in _segments(tool_input["command"], ctx.root, cwd):
-            for p in _written_paths(words, redirects):
-                if p:
-                    paths.append(_real(p, seg_cwd))
-            paths += _shell_removals(words, seg_cwd, [(r, rule["written"]["file"]) for rule, r in targets])
+    budget = guard.Budget()
+    unread = False
+    if tool == "Bash" and isinstance(tool_input.get("command"), str):
+        paths += _bash_paths(tool_input["command"], ctx.root, cwd,
+                             [(r, rule["written"]["file"]) for rule, r in targets], 0, budget)
+        unread = budget.cut
     out = []
     for rule, real in targets:
-        if real not in paths:
+        named = unread and os.path.basename(rule["written"]["file"]).lower() in \
+            tool_input["command"].lower()
+        if real not in paths and _UNRESOLVED not in paths and not named:
             continue
         if tool in ("Write", "Edit", "MultiEdit"):
             old = written.read_file(real) or ""
@@ -762,9 +765,42 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
     return out
 
 
+def _bash_paths(command, root, cwd, files, depth, budget=None):
+    """The real paths among `files` that a Bash command writes, moves or removes, read through
+    prefixes (sudo, timeout, nice, env, xargs ...), `bash -c`, `eval`, here-strings, heredocs and
+    literal text piped into a shell (the reader in guard), up to guard.MAX_NESTING deep and within
+    one guard.Budget for the whole command. A word that cannot be resolved is _UNRESOLVED."""
+    budget = budget or guard.Budget()
+    paths = []
+    for words, redirects, seg_cwd in _segments(command, root, cwd):
+        words = guard.strip_prefixes(words)
+        for p in _written_paths(words, redirects):
+            if p:
+                paths.append(_real(p, seg_cwd))
+        paths += _shell_removals(words, seg_cwd, files)
+        if depth < guard.MAX_NESTING:
+            for inner in guard.shell_texts(words):
+                if budget.take(inner):
+                    paths += _bash_paths(inner, root, seg_cwd, files, depth + 1, budget)
+    if depth < guard.MAX_NESTING:
+        for inner in guard.fed_texts(command, budget):
+            paths += _bash_paths(inner, root, cwd, files, depth + 1, budget)
+    return paths
+
+
+_UNRESOLVED = "\0unresolved"
+
+
 def _real(path, cwd):
-    full = os.path.expanduser(path)
-    return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    """The real path of a word, or _UNRESOLVED when it cannot be resolved (a NUL byte): the line
+    guard treats that as possibly the protected file."""
+    if "\0" in path or "\0" in cwd:  # CPython 3.9.13 and older: realpath does not raise on a NUL
+        return _UNRESOLVED
+    try:
+        full = os.path.expanduser(path)
+        return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    except (ValueError, OSError):
+        return _UNRESOLVED
 
 
 _ONE_LINER_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
@@ -778,9 +814,18 @@ def _shell_removals(words, cwd, files):
     cmd = os.path.basename(words[0])
     ops = [w for w in words[1:] if w and not w.startswith("-")]
     hit = []
-    if cmd in ("mv", "rm", "ln", "unlink", "shred") or (
-            cmd == "git" and ops and ops[0] in ("rm", "checkout", "restore", "mv")):
-        hit = [_real(w, cwd) for w in ops[1:] if cmd == "git"] or [_real(w, cwd) for w in ops]
+    if cmd == "git":
+        sub, rest, cwd = _git_sub(words, cwd)
+        if sub in ("rm", "checkout", "restore", "mv"):
+            hit = [_real(w, cwd) for w in rest if w and not w.startswith("-")]
+    elif cmd in ("mv", "rm", "ln", "unlink", "shred"):
+        hit = [_real(w, cwd) for w in ops]
+    elif cmd == "find":
+        hit = _find_removals(words, cwd, files)
+    elif cmd == "rsync" and len(ops) >= 2:
+        hit = [_real(ops[-1], cwd)]
+        if "--remove-source-files" in words:
+            hit += [_real(w, cwd) for w in ops[:-1]]
     elif cmd == "cp" and len(ops) >= 2:
         hit = [_real(ops[-1], cwd)]
     elif _ONE_LINER_TOOLS.match(cmd) and any(w in ("-c", "-e") or (w.startswith("-") and
@@ -789,7 +834,67 @@ def _shell_removals(words, cwd, files):
         for real, rel in files:
             if any(os.path.basename(rel) in w or os.path.basename(real) in w for w in words[1:]):
                 hit.append(real)
-    return [h for h in hit if h in [r for r, _ in files]]
+    return [h for h in hit if h == _UNRESOLVED or h in [r for r, _ in files]]
+
+
+_GIT_VALUED = ("-c", "--exec-path", "--namespace", "--super-prefix", "--config-env")
+
+
+def _git_sub(words, cwd):
+    """(subcommand, its words, cwd) of a git call, past the global options: -C DIR moves the
+    folder, -c K=V, --git-dir=, --work-tree= and the flags."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        w = words[i]
+        if w == "-C" and i + 1 < len(words):
+            cwd = os.path.join(cwd, os.path.expanduser(words[i + 1]))  # resolved by _real, links first
+            i += 2
+        elif w in _GIT_VALUED or w in ("--git-dir", "--work-tree"):
+            i += 2
+        else:
+            i += 1
+    if i >= len(words):
+        return None, [], cwd
+    return words[i], words[i + 1:], cwd
+
+
+_FIND_NAME_TESTS = ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename")
+
+
+def _find_removals(words, cwd, files):
+    """The real paths among `files` that a `find` call deletes: -delete, or -exec/-execdir of
+    rm, mv, unlink or shred, with a start folder holding the file and a -name or -path test the
+    file matches. A find with no such test is left alone (it cannot be told what it removes)."""
+    acts = "-delete" in words or any(
+        w in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(words)
+        and os.path.basename(words[i + 1]) in ("rm", "mv", "unlink", "shred")
+        for i, w in enumerate(words))
+    if not acts:
+        return []
+    starts = []
+    for w in words[1:]:
+        if w.startswith("-") or w in ("(", "!"):
+            break
+        starts.append(w)
+    tests = [(w.lower() if w.startswith("-i") else w, words[i + 1])
+             for i, w in enumerate(words[:-1]) if w in _FIND_NAME_TESTS]
+    if not tests:
+        return []
+    hit = []
+    for real, rel in files:
+        for start in starts or ["."]:
+            base = _real(start, cwd)
+            if real != base and not real.startswith(base.rstrip(os.sep) + os.sep):
+                continue
+            shown = start.rstrip("/") + "/" + os.path.relpath(real, base) if real != base else start
+            for test, pattern in tests:
+                fold = test.startswith("-i")
+                name = os.path.basename(real) if test in ("-name", "-iname") else shown
+                if fold:
+                    name, pattern = name.lower(), pattern.lower()
+                if fnmatch.fnmatchcase(name, pattern):
+                    hit.append(real)
+    return hit
 
 
 def _after_edit(tool, tool_input, old):

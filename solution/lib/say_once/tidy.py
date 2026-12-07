@@ -455,7 +455,13 @@ def _saved_id(response):
     return m.group(1) if m else None
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUseFailure(payload, ctx):
+    """The same note for a save inside a failing call: the id comes from the `error` text and
+    must be a rule in the store."""
+    return on_PostToolUse(payload, ctx, failed=True)
+
+
+def on_PostToolUse(payload, ctx, failed=False):
     try:
         if payload.get("tool_name") != "Bash":
             return None
@@ -463,8 +469,10 @@ def on_PostToolUse(payload, ctx):
         if not isinstance(tool_input, dict) or not remember.is_save_command(
                 tool_input.get("command")):
             return None
-        rule_id = _saved_id(payload.get("tool_response"))
+        rule_id = _saved_id(payload.get("error") if failed else payload.get("tool_response"))
         if rule_id is None:
+            return None
+        if failed and common.store(ctx).get(rule_id) is None:
             return None
         lines, contra = new_rule_hits(ctx.root, common.store(ctx), rule_id)
         if contra:
