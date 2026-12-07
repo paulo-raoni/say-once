@@ -1,0 +1,25 @@
+# Design, uninstall and how it is built
+
+Back to the [README](../README.md).
+
+## Design decisions
+
+Eighteen records of the decisions behind say-once, each with its context, the alternatives and
+where it was decided, are in [`docs/adr/`](adr/README.md).
+
+## Uninstall
+
+`claude plugin uninstall say-once` (or `/plugin uninstall`) removes the plugin and its data folder;
+`--keep-data` keeps the folder. In each project, delete `.say-once/` and the lines between the
+say-once markers in `CLAUDE.md`.
+
+## How it is built
+
+`solution/hooks/hooks.json` sends each of the six events to one dispatcher, `bin/say-once`. It runs
+`lib/say_once/main.py`, which calls the modules in `main.MODULES` order: `guard`, `expire`,
+`remember`, `scope`, `failures`, `enforce`, `tidy`, `store`, `backstop`. A module that crashes is
+skipped; a crash never blocks a tool call or the session (refusals and Stop blocks are on
+purpose). It is plain Python standard library, with no installs. Run the unit tests with
+`python3 -B -m unittest discover -s tests`. The live end-to-end tests spend Claude usage, so they
+skip unless you set `SAY_ONCE_E2E=1`. The `plan/` folder holds the design, the
+critiques and the audits, and `.worklog/` holds the work log.

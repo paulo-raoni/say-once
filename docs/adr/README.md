@@ -27,3 +27,4 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0015](0015-one-fix-round.md) | Accepted, 2026-12-04; extended 2026-12-05 | One fix round per slice; edge cases go to `plan/hardening.md`. |
 | [0016](0016-plan-committed.md) | Accepted, 2026-12-04 | `plan/` is committed, task and audit files included. |
 | [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |
+| [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
