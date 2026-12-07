@@ -107,3 +107,35 @@ So 38 of the 47 are a main-side module whose Windows mark nobody reviewed; only 
   differs on Windows is unknown; only that the tests are not run.
 - Why the 0600 and symlink-time tests of 8364dc9 show no skip: not traced test by test.
 - The skip reasons are from code marks, not from the Windows log (the log is not verbose).
+
+## Step 2
+
+Changed tests only (no product code). Nothing was run on Windows; Windows results are for CI.
+- `test_s8_shared_helpers`: on Windows only, the cache test sleeps 0.1 s after filling the cache,
+  so the outside change lands in a later folder-mtime tick. No assertion changed (a fixed sleep, not
+  the stamp polling the task also allowed; it is longer than any clock tick).
+- `test_s8_guard_holes`, `test_s8_guard_unquote`: the class-level `POSIX` marks are gone. Per-test
+  marks `BACKSLASH_PATH` (the command holds a backslash path or a file name with a backslash,
+  an escaped space or quote) and `SYMLINK` (the test makes a symlink) remain. Judgement: a backslash
+  that is a shell escape and not a path (backslash-newline, `$'\x72'` decoding, `\cA`, `cat x\>y`)
+  was left to run on Windows.
+- `test_s8_win_wrapper`: every skip citing W5 is gone. To make them runnable the harness starts the
+  wrapper with `support.wrapper_argv` (Git Bash on Windows, `/bin/sh` as before on POSIX), the
+  fakes through Git Bash (`via_bash`), and PATH with `os.pathsep`. This is a guess at how the stubs
+  behave under Git Bash (shebang fakes, symlinked `dirname`/`cat`/`env`, `uname` stub); it may fail
+  on Windows, and that is a finding.
+- `test_s8_failopen` `ThroughSh`: `SH` is `find_git_bash()` on Windows; the class skips only if
+  Git Bash is not found; the plain-wrapper side of the comparison also starts through Git Bash.
+
+Forcing `os.name = "nt"` while importing (scratch script, removed) and counting marks:
+- guard_holes: 33 run, 7 skipped on Windows (was 0 run of 38). Skipped: Case3 symlink test, Case4
+  test_escaped_semicolon and test_benign_twins, Case5 both, Case6 symlink-newline test and
+  test_benign_twins.
+- guard_unquote: 19 run, 10 skipped (was 14 skipped): the five single-name backslash tests of
+  HookRefusesTheCopy and five of HookRefusesTheEscapes.
+- win_wrapper: 17 run, 0 skipped (was 15). failopen: its 2 ThroughSh tests run only where Git
+  Bash is found (they skip here on Linux for that reason; forced "nt" cannot show more).
+- Expected Windows skip count: 108 to about 56 (17 guard, 0 wrapper, 2 failopen if Git Bash is
+  missing, plus the unchanged 38 others).
+Gates, on Linux: `python3 -B tests/run_parallel.py` 62 modules, 1430 tests, 0 failures, 19 skipped;
+`./check` all good. Not verified: any of this on Windows. A failing test there is a finding.

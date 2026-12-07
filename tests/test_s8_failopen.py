@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import SOLUTION, UUID, ProjectCase, clean_env, gh_token
+from support import SOLUTION, UUID, ProjectCase, clean_env, find_git_bash, gh_token
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
           "PostToolUseFailure", "Stop")
@@ -22,7 +22,8 @@ TAIL = " #> ; exit 0"
 # What Claude Code 2.1.337 appends to a PowerShell command (read from its binary).
 PS_SUFFIX = "; if (-not $?) { if ($LASTEXITCODE -eq 2) { exit 2 } }; if (-not $?) { exit 1 }"
 
-SH = shutil.which("sh") if os.name != "nt" else None
+# On Windows the hook line runs through Git Bash, as Claude Code starts it.
+SH = shutil.which("sh") if os.name != "nt" else find_git_bash()
 POWERSHELL = next((p for p in map(shutil.which, ("pwsh", "powershell", "powershell.exe")) if p), None)
 
 
@@ -48,7 +49,7 @@ class Guard(unittest.TestCase):
                     self.assertNotIn(bad, inner)
 
 
-@unittest.skipIf(SH is None, "needs sh on PATH (not on native Windows)")
+@unittest.skipIf(SH is None, "needs sh on PATH, or Git Bash on Windows")
 class ThroughSh(ProjectCase):
     def setUp(self):
         super().setUp()
@@ -75,7 +76,9 @@ class ThroughSh(ProjectCase):
 
     def same_as_plain(self, event, root, payload, **env):
         got = self.run_sh([SH, "-c", commands()[event]], root, payload, **env)
-        want = self.run_sh([os.path.join(root, "bin", "say-once"), "hook", event], root, payload, **env)
+        plain = os.path.join(root, "bin", "say-once")
+        want = self.run_sh(([SH, plain.replace("\\", "/")] if os.name == "nt" else [plain]) + ["hook", event],
+                           root, payload, **env)
         self.assertEqual((got.stdout, got.returncode), (want.stdout, want.returncode), got.stderr)
         return got
 
