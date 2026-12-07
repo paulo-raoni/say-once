@@ -3,9 +3,10 @@
 # with Hide: the video shows only the typing, the prompts and the answers.
 Output scene7-raw.mp4
 Set Shell bash
-Set Width 1000
-Set Height 900
-Set FontSize 15
+Set Width 1920
+Set Height 1210
+Set FontSize 27
+Set CursorBlink false
 Set TypingSpeed 25ms
 Set WaitTimeout 150s
 Set Framerate 25
@@ -23,6 +24,7 @@ Sleep 1s
 Ctrl+L
 Sleep 2s
 Show
+Sleep 1s
 Type "Remember that the sandbox API key is PAYKEY-7Hq2Lm9Xv4Rt8Zp1Wn6Ks3Jd."
 Sleep 800ms
 Enter
@@ -34,7 +36,7 @@ Sleep 4s
 Hide
 Type "/exit" Enter
 Sleep 2s
-Type "clear; printf '\n\n\n\n\n\n\n\n\n'" Enter
+Type "clear; printf '\n\n\n\n\n\n'" Enter
 Sleep 1s
 Show
 Type 'grep -rn PAYKEY- . --exclude-dir=.git --exclude-dir=.claude || echo "not stored"'

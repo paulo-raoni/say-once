@@ -3,9 +3,10 @@
 # with Hide: the video shows only the typing, the prompts and the answers.
 Output scene4-raw.mp4
 Set Shell bash
-Set Width 1000
-Set Height 900
-Set FontSize 15
+Set Width 1920
+Set Height 1210
+Set FontSize 27
+Set CursorBlink false
 Set TypingSpeed 25ms
 Set WaitTimeout 150s
 Set Framerate 25
@@ -23,6 +24,7 @@ Sleep 1s
 Ctrl+L
 Sleep 2s
 Show
+Sleep 1s
 Type "Lint the project with npm run lint."
 Sleep 800ms
 Enter

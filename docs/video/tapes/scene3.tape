@@ -3,9 +3,10 @@
 # with Hide: the video shows only the typing, the prompts and the answers.
 Output scene3-raw.mp4
 Set Shell bash
-Set Width 1000
-Set Height 900
-Set FontSize 15
+Set Width 1920
+Set Height 1210
+Set FontSize 27
+Set CursorBlink false
 Set TypingSpeed 25ms
 Set WaitTimeout 150s
 Set Framerate 25
@@ -23,6 +24,7 @@ Sleep 1s
 Ctrl+L
 Sleep 2s
 Show
+Sleep 1s
 Type "Until the redesign branch is merged, keep the old layout. Leave CLAUDE.md alone."
 Sleep 800ms
 Enter
@@ -34,7 +36,7 @@ Sleep 3s
 Hide
 Type "/exit" Enter
 Sleep 2s
-Type "clear; printf '\n\n\n\n\n\n\n\n\n'" Enter
+Type "clear; printf '\n\n\n\n\n\n'" Enter
 Sleep 1s
 Show
 Type "git merge --no-edit redesign"
