@@ -285,14 +285,24 @@ class Entry(Base):
             self.assertNotIsInstance(node, ast.ImportFrom)
 
     def test_syntax_any_python_3_parses(self):
+        """The entry must parse on any Python 3: reject newer syntax found in the tree.
+
+        Limit: a parenthesised (bracketed) `with` has no node of its own, so this walk cannot
+        catch it.
+        """
         bad = tuple(getattr(ast, n) for n in
                     ("JoinedStr", "NamedExpr", "AnnAssign", "AsyncFunctionDef", "Await",
-                     "AsyncFor", "AsyncWith", "Match") if hasattr(ast, n))
+                     "AsyncFor", "AsyncWith", "Match", "TryStar", "TypeAlias")
+                    if hasattr(ast, n))
         for node in ast.walk(ast.parse(self.source())):
             self.assertNotIsInstance(node, bad, ast.dump(node)[:80])
+            self.assertFalse(getattr(node, "type_params", None), ast.dump(node)[:80])
             if isinstance(node, (ast.FunctionDef, ast.Lambda)):
                 args = node.args
-                allargs = args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
+                posonly = getattr(args, "posonlyargs", [])
+                self.assertFalse(posonly, ast.dump(node)[:80])
+                allargs = (posonly + args.args + args.kwonlyargs
+                           + [a for a in (args.vararg, args.kwarg) if a])
                 for a in allargs:
                     self.assertIsNone(getattr(a, "annotation", None))
                 self.assertIsNone(getattr(node, "returns", None))
@@ -304,7 +314,7 @@ class Entry(Base):
                 "m.run = lambda a: print(sorted(k for k in os.environ if 'INTERNAL' in k)) or 0\n"
                 "sys.argv = [%r]\n"
                 "runpy.run_path(%r, run_name='__main__')\n") % (LIB, ENTRY, ENTRY)
-        r = run([sys.executable, "-c", code], self.tmp, SAY_ONCE_INTERNAL_PY="/x/python3",
+        r = run([sys.executable, "-B", "-c", code], self.tmp, SAY_ONCE_INTERNAL_PY="/x/python3",
                 SAY_ONCE_INTERNAL_SKIP="/y", SAY_ONCE_INTERNAL_WRAPPER="/z")
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "[]"), r.stderr)
 

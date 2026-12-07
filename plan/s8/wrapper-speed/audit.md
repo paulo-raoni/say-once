@@ -43,7 +43,7 @@ Hook: `hook PreToolUse`, 50 calls, interleaved before/after, before = `git archi
 | 1 | 103.9 (3.62) | 89.6 (3.49) |
 | 2 | 107.7 (3.37) | 90.5 (3.26) |
 | 3 | 107.7 (3.16) | 88.9 (3.07) |
-| median | 107.7 | 89.6 (about 17 % less) |
+| median | 107.7 | 89.6 (about 17 % less; measured under load, overstated, see Fix round) |
 
 Serial suite, `python3 -B -m unittest discover -s tests`, interleaved, two series of three.
 Series 1 after-runs failed one test, `test_no_bytecode_written`, because a `__pycache__` appeared in
@@ -157,3 +157,13 @@ launch; the audit's 17 % was measured at load 3 to 3.6 and overstates it.
 4. Not a defect, recorded: `SAY_ONCE_INTERNAL_SKIP` set by hand is honoured, so it can skip a
    candidate or turn say-once off. Only someone who already controls the environment can do that.
    Fix wanted: none.
+
+## Fix round
+
+- Finding 1: the syntax test now also rejects positional-only parameters (and annotations on them),
+  `TryStar`, `TypeAlias` and non-empty `type_params`, all through `getattr`/`hasattr` so it runs on
+  Python 3.9. Its docstring says a bracketed `with` cannot be caught by an AST walk.
+- Finding 2: `Entry.test_normal_path_removes_the_variables` passes `-B` in its argv.
+- Hook saving corrected to the reviewer's interleaved figure on a quiet machine: about 7 %, 100.9 ms
+  to 93.5 ms per `hook PreToolUse` call. The 17 % above (107.7 to 89.6 ms) was measured under load and
+  overstates it.
