@@ -1,0 +1,139 @@
+"""S8 slice "guard-unquote": the secret check reads a quoted word the way the shell does.
+
+Every fake secret is built at run time (support.gh_token), so this file holds no secret shape.
+Part 1: `guard.unquote` follows the shell's quoting rules. Part 2: four escapes the word splitter
+and the command-name match did not see (an escaped space or quote, a backslash inside a command
+name, a backslash inside the instruction file name).
+"""
+
+import json
+import os
+import unittest
+
+import support
+from support import ProjectCase, gh_token
+
+from say_once import backstop, guard
+
+NL = "\n"
+POSIX = unittest.skipIf(os.name == "nt", "a backslash is a path separator on Windows")
+
+
+class UnquoteRules(unittest.TestCase):
+    def test_single_quotes_keep_a_backslash(self):
+        self.assertEqual(guard.unquote("'a\\b'"), "a\\b")
+
+    def test_double_quotes_keep_a_backslash_before_an_ordinary_character(self):
+        self.assertEqual(guard.unquote('"a\\b"'), "a\\b")
+
+    def test_unquoted_backslash_escapes_the_next_character(self):
+        self.assertEqual(guard.unquote("a\\b"), "ab")
+
+    def test_double_quotes_escape_five_characters(self):
+        self.assertEqual(guard.unquote('"a\\"b"'), 'a"b')
+        self.assertEqual(guard.unquote('"a\\\\b"'), "a\\b")
+        self.assertEqual(guard.unquote('"a\\$b"'), "a$b")
+        self.assertEqual(guard.unquote('"a\\`b"'), "a`b")
+
+    def test_backslash_newline_is_removed(self):
+        self.assertEqual(guard.unquote('"a\\' + NL + 'b"'), "ab")
+        self.assertEqual(guard.unquote("a\\" + NL + "b"), "ab")
+
+    def test_quotes_join_into_one_word(self):
+        self.assertEqual(guard.unquote("'it'\"'\"'s'"), "it's")
+        self.assertEqual(guard.unquote("a'b c'd"), "ab cd")
+        self.assertEqual(guard.unquote('"it\'s.txt"'), "it's.txt")
+
+    def test_an_unclosed_quote_falls_back_to_stripping(self):
+        self.assertEqual(guard.unquote("'a\\b"), "ab")
+        self.assertEqual(guard.unquote('"a\\b'), "ab")
+        self.assertEqual(guard.unquote("a'b"), "ab")
+
+    def test_a_trailing_lone_backslash_falls_back_to_stripping(self):
+        self.assertEqual(guard.unquote("secret.txt\\"), "secret.txt")
+        self.assertEqual(guard.unquote("'a\\b'c\\"), "ab" + "c")
+
+    def test_plain_words_are_unchanged(self):
+        for word in ("", "plain.txt", "/dev/null", "C:/x/y"):
+            self.assertEqual(guard.unquote(word), word)
+
+
+class StricterOnly(ProjectCase):
+    """What was seen before is still seen."""
+
+    def test_escaped_command_name_still_counts(self):
+        self.assertEqual(guard.unquote("\\cp"), "cp")
+        self.assertEqual(guard.unquote("r\\m"), "rm")
+        self.assertEqual(guard.unquote("'\\cp'"), "\\cp")  # _command_words strips the lead
+        self.assertEqual(guard._command_words([guard.unquote("'\\cp'")]), ["cp"])
+
+    def ro(self, command):
+        return backstop.command_is_read_only(command, _ctx(self.proj))
+
+    def test_quoted_dev_null_stays_read_only(self):
+        # The prefilter in backstop refuses a quoted target today (a doubt, so not read-only);
+        # what is pinned here is that unquote still names it /dev/null and nothing got looser.
+        self.assertEqual(guard.unquote("'/dev/null'"), "/dev/null")
+        self.assertEqual(guard.unquote('"/dev/null"'), "/dev/null")
+        self.assertTrue(self.ro("cat x > /dev/null"))
+
+    def test_backslash_dev_null_in_double_quotes_is_not_read_only(self):
+        self.assertFalse(self.ro('cat x > "\\/dev/null"'))
+
+
+def _ctx(root):
+    class C(object):
+        pass
+    c = C()
+    c.root = root
+    return c
+
+
+@POSIX
+class HookRefusesTheCopy(ProjectCase):
+    """A file whose name holds a backslash or a quote, with a fake secret, copied into CLAUDE.md."""
+
+    def refused(self, command):
+        r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.strip(), "allowed: " + command)
+        out = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny", command)
+        self.assertNowhere(gh_token(), r)
+
+    def make(self, name):
+        self.write(name, "key " + gh_token() + NL)
+
+    def test_single_quoted_backslash_name(self):
+        self.make("a\\b.txt")
+        self.refused("cp 'a\\b.txt' CLAUDE.md")
+
+    def test_double_quoted_backslash_name(self):
+        self.make("a\\b.txt")
+        self.refused('cp "a\\b.txt" CLAUDE.md')
+
+    def test_escaped_backslash_name(self):
+        self.make("a\\b.txt")
+        self.refused("cp a\\\\b.txt CLAUDE.md")
+
+    def test_quote_inside_double_quotes(self):
+        self.make("it's.txt")
+        self.refused('cp "it\'s.txt" CLAUDE.md')
+
+    def test_redirects_and_tee(self):
+        self.make("a\\b.txt")
+        self.refused("cat 'a\\b.txt' > CLAUDE.md")
+        self.refused("cat 'a\\b.txt' >> CLAUDE.md")
+        self.refused("cat 'a\\b.txt' | tee CLAUDE.md")
+
+    def test_escaped_command_name_still_refused(self):
+        self.make("a\\b.txt")
+        self.refused("\\cp 'a\\b.txt' CLAUDE.md")
+
+    def test_unclosed_and_trailing_backslash_still_checked(self):
+        self.write("secret.txt", "key " + gh_token() + NL)
+        self.refused("cat secret.txt\\>CLAUDE.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

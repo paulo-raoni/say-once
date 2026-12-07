@@ -869,7 +869,49 @@ MAX_WORDS = 200
 
 
 def unquote(word):
-    """The word with its quote and backslash characters removed."""
+    """The word as the shell reads it. Inside single quotes everything is literal. Inside double
+    quotes a backslash escapes only $, a backquote, ", a backslash and a newline (the newline is
+    removed). Outside quotes a backslash escapes the next character (a newline is removed). A
+    word the shell would not accept as one (an unclosed quote, or a lone backslash at the end)
+    has every quote and backslash removed instead, so nothing checked before stops being checked."""
+    out, i, n = [], 0, len(word)
+    while i < n:
+        c = word[i]
+        if c == "'":
+            j = word.find("'", i + 1)
+            if j < 0:
+                return _strip_quotes(word)
+            out.append(word[i + 1:j])
+            i = j + 1
+        elif c == '"':
+            i += 1
+            while True:
+                if i >= n:
+                    return _strip_quotes(word)
+                c = word[i]
+                if c == '"':
+                    i += 1
+                    break
+                if c == "\\" and i + 1 < n and word[i + 1] in '$`"\\\n':
+                    if word[i + 1] != "\n":
+                        out.append(word[i + 1])
+                    i += 2
+                else:
+                    out.append(c)
+                    i += 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return _strip_quotes(word)
+            if word[i + 1] != "\n":
+                out.append(word[i + 1])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _strip_quotes(word):
     return re.sub(r"['\"\\]", "", word)
 
 
