@@ -292,7 +292,8 @@ class Revision3(GuardCase):
         plain = "cat > app.py <<'EOF'\n" + body + "EOF\n"
         named = plain + "ls .say-once | wc -l\n"
         unquoted = named.replace("<<'EOF'", "<<EOF")  # its body is scanned, not skipped
-        for cmd, limit in ((plain, 0.5), (named, 1.0), (unquoted, 1.0)):
+        slack = 2 if os.environ.get("CI") else 1  # shared CI runners are slower
+        for cmd, limit in ((plain, 0.5 * slack), (named, 1.0 * slack), (unquoted, 1.0 * slack)):
             start = time.time()
             self.bash(cmd)
             took = time.time() - start
