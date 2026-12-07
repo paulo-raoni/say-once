@@ -139,3 +139,54 @@ Forcing `os.name = "nt"` while importing (scratch script, removed) and counting 
   missing, plus the unchanged 38 others).
 Gates, on Linux: `python3 -B tests/run_parallel.py` 62 modules, 1430 tests, 0 failures, 19 skipped;
 `./check` all good. Not verified: any of this on Windows. A failing test there is a finding.
+
+## Step 3
+
+Run 47857462442, logs w3.9 and w3.13 (identical on both). The 43 failures are two families, and
+both are the test harness, not say-once. Correction to the task's grouping: the four
+`test_real_wrapper_session_start_and_deny` failures are in `test_s8_failopen.ThroughSh`, not in
+`test_s8_win_wrapper`; so failopen has 40 (36 + 4) and `test_s8_win_wrapper` has 3. The 14
+`WinWrapper` tests (the real wrapper's Windows branch through Git Bash) all passed.
+
+### Family 1: `test_s8_failopen.ThroughSh` (40), class (a) harness
+
+- Evidence: every failure is `('', 127)` with stderr
+  `/usr/bin/bash: line 1: ${CLAUDE_PLUGIN_ROOT}/bin/say-once hook: No such file or directory`:
+  the variable unexpanded and " hook" inside the command name. The plain side (`bash.exe <path>
+  hook <event>`, no quotes in any argument) passes, so Git Bash, the wrapper and the stub work.
+- Cause: `tests/support.py` sets `MSYS=noglob` at import on Windows. In the MSYS2 runtime
+  (`winsup/cygwin/dcrt0.cc`, `quoted()`), when globbing is off the Windows command line is split
+  the naive way: a `"` opens a quote and the next `"` closes it, both removed, and `\"` is not an
+  escape. Python's `list2cmdline` writes the `-c` argument as
+  `"set x ... ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook SessionStart #> ; exit 0"`, which then
+  reaches bash as `set x ... ; \${CLAUDE_PLUGIN_ROOT}/bin/say-once\ hook SessionStart #> ...`.
+  Reproduced on Linux by applying that split to `list2cmdline`'s output and running bash: the same
+  127 and the same stderr, character for character. With globbing on (MSYS's default) `quoted()`
+  honours `\"` and the line arrives intact.
+- A Windows user: not affected. Claude Code does not set `MSYS=noglob`; with the default the hook
+  line arrives as written. Only someone who sets `MSYS=noglob` globally would see it, and then
+  every hook would fail with exit 127. That is not specific to say-once. The hook line
+  (ADR 0018) is not at fault.
+- Smallest fix: in `ThroughSh.run_sh`, on Windows, leave `MSYS` out of the child's env (or strip
+  `noglob` from it), so the `-c` line is parsed as Claude Code's spawn would have it parsed. No
+  `*` or `?` is in either argv, so dropping noglob globs nothing. No product change, no assertion
+  changed.
+
+### Family 2: `test_s8_win_wrapper.EntryOnWindows` (3), class (a) harness
+
+- Evidence: exit 2 and stderr `.../py: line 2: import: command not found`, then
+  `syntax error near unexpected token '('`. The fake `py` is a Python script with a
+  `#!<sys.executable>` shebang. Step 2's `via_bash` starts it as `bash.exe <py> ...`, and bash
+  reads a file named as its argument as a shell script and never honours a shebang. On POSIX the
+  kernel honours the shebang, which is why it passes there.
+- A Windows user: not affected. These tests drive `lib/say_once_run.py` (the "too old" exit 87
+  and the quiet exit) through a fake interpreter. The wrapper starts the real Python by name and
+  never feeds a Python file to bash. The wrapper path itself is covered by `WinWrapper`, which
+  passed.
+- Smallest fix: on Windows, start the fake with the interpreter it names:
+  `[sys.executable, fake, "-s", "-E", "-B", ENTRY, "status"]` (in `run_entry` and in
+  `test_too_old_posix_python_under_the_windows_wrapper_exits_87`) in place of `via_bash`. POSIX
+  stays as it is.
+
+Not verified: either fix on Windows, which only a Windows CI run can confirm. Product class (b):
+none found. Unknown (c): none.
