@@ -105,7 +105,9 @@ those find. Only fixes after the freeze, no features.
   command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
   scratchpad. Nested sessions now run in their own `mktemp -d` outside it.
 - Grading 3 triage closed: items 1, 2 and 5 and the `--by` hint are fixed (#103-#105); items 3 and 4
-  were left out of #103's narrowed task and are built after grading 4 (slice B below); items 6, 9, 10, 11 and
+  were left out of #103's narrowed task (#103 took "core only") and were built after grading 4 in
+  #114 (a rule saved twice under another scope spelling is flagged; no first-use refusal in the
+  session that saved the rule); items 6, 9, 10, 11 and
   the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
   (`git add && git commit` under a path rule) are not built before the freeze, as the triage
   advised: 7's effect on the models is unproven, 8 is low value and sits in `scope.py`. Undo: build
