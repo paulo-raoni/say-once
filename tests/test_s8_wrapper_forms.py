@@ -253,19 +253,29 @@ class FixRound(Blocked):
 
     def test_nul_path_refused_when_realpath_does_not_raise(self):
         # CPython 3.9.13 (GitHub macOS, Apple python3 3.9.6): islink is False on a NUL, so
-        # realpath returns the NUL path instead of raising ValueError.
-        real_islink = os.path.islink
+        # realpath returns the NUL path, made absolute, instead of raising ValueError.
+        real_islink, real_realpath = os.path.islink, os.path.realpath
 
         def islink(path):
             return False if "\0" in str(path) else real_islink(path)
 
         def realpath(path, *a, **k):
-            return os.path.normpath(os.fspath(path))
+            path = os.fspath(path)
+            if "\0" in path:
+                return os.path.normpath(os.path.join(os.getcwd(), path))
+            return real_realpath(path, *a, **k)
 
-        with mock.patch("os.path.realpath", realpath), mock.patch("os.path.islink", islink):
-            self.refused("rm \0")
-            self.refused("rm CLAUDE\0.md")
-            self.allowed("ls a\0b")
+        cmds = ("rm \0", "rm CLAUDE\0.md", "git -C \0 rm CLAUDE.md", "git -C \0 restore CLAUDE.md",
+                "git -C \0 mv CLAUDE.md x", "git -C sub/\0/.. rm CLAUDE.md",
+                "bash -c 'git -C \0 rm CLAUDE.md'", "cd \0 && rm CLAUDE.md",
+                "pushd \0; rm CLAUDE.md", "git -C \0 rm foo")
+        for emulate in (False, True):
+            with mock.patch("os.path.realpath", realpath if emulate else real_realpath), \
+                    mock.patch("os.path.islink", islink if emulate else real_islink):
+                for cmd in cmds:
+                    with self.subTest(cmd=cmd, emulate=emulate):
+                        self.refused(cmd)
+                self.allowed("ls a\0b")
 
     def test_git_dash_c_through_a_link_and_dotdot(self):
         os.makedirs(os.path.join(self.proj, "d2"))

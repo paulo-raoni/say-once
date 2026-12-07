@@ -378,3 +378,11 @@ the worktree status was empty throughout.
 - Not changed, same reliance: `guard.Guard._candidates`, `guard` lines using `realpath` on joined words, `enforce._line_guard` Write/Edit `file_path` and `scope.relpath_of`. On 3.9.13 these return a NUL path that matches no protected file (no raise, no false match); only the Bash word path in `_real` fed an allow, so only it needed to fail closed.
 - Check: new test `test_nul_path_refused_when_realpath_does_not_raise` (realpath and islink patched to the 3.9.13 behaviour). With the `_real` check disabled it fails ("allowed: 'rm \x00'"); restored, it passes. Mutation reverted.
 - Gates: suite 1372 tests OK (2 skipped); `./check` all good.
+
+## Revision 5
+
+- Change: `enforce._real` also returns `_UNRESOLVED` when the folder (`cwd`, from `cd`, `pushd`, `git -C`) holds a NUL. All `_real` callers pass the joined folder through it; `guard` joins (`_candidates`, `_bases`) yield a NUL path that matches nothing and the verdict comes from `_real`.
+- Test: the NUL test now emulates 3.9.13 faithfully (NUL path made absolute without raising, real `realpath` otherwise) and runs every listed input, plus `git -C \0 rm foo`, as refused on current Python and under the emulation; `ls a\0b` allowed in both.
+- `guard.resolved` NUL check removed: no test could fail without it (mutation left all green), so no untested code.
+- Mutation: with the cwd part of the check disabled, 8 emulated subtests fail (the git -C, cd and pushd forms); reverted, all pass.
+- Gates: suite and `./check` green.

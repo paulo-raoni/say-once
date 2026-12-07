@@ -101,8 +101,6 @@ def _parts(path):
 
 def resolved(path, root=None):
     """The real path of `path` (symlinks followed), relative paths taken from the project."""
-    if "\0" in path:  # older Pythons do not raise on a NUL in realpath: stay as written, explicitly
-        return path
     try:
         if root and not os.path.isabs(path):
             path = os.path.join(root, path)
