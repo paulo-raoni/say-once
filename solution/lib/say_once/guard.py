@@ -59,8 +59,8 @@ _STORE_ONE_LINER = re.compile(
 MAX_NESTING = 3
 _PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout"}
 # The options of a prefix that take a value in the next word (`nice -n 5`, `timeout -s KILL 5`).
-_PREFIX_VALUED = {"sudo": _SUDO_ARG_OPTIONS, "env": {"-u", "-C", "-S", "--unset", "--chdir"},
-                  "nice": {"-n", "--adjustment"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}}
+_PREFIX_VALUED = {"sudo": _SUDO_ARG_OPTIONS, "env": {"-u", "-C", "--unset", "--chdir"},
+                  "nice": {"-n", "--adjustment"}, "exec": {"-a"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}}
 
 _INSTRUCTION = r"""['"]?[^\s'"|;&<>]*(?:CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules/[^\s'"|;&<>]*)"""
 _WRITE_INSTRUCTION = re.compile(
@@ -289,9 +289,29 @@ def _command_words(segment, xargs=False):
         elif first in _PREFIX_WORDS:
             words = words[1:]
             valued = _PREFIX_VALUED.get(first, ())
+            split = None
             while words and words[0].startswith("-"):
                 option = words[0]
+                if first == "env" and (option == "--split-string" or option.startswith("--split-string=")
+                                       or (not option.startswith("--") and "S" in option[1:]
+                                           and not option.startswith(("-u", "-C")))):
+                    # env -S STR / -SSTR / --split-string=STR: STR is split into the command.
+                    if option.startswith("--split-string="):
+                        split = option.split("=", 1)[1]
+                        words = words[1:]
+                    elif option.startswith("-S") and len(option) > 2 and not option.startswith("--"):
+                        split = option[2:]
+                        words = words[1:]
+                    elif len(words) > 1:
+                        split = words[1]
+                        words = words[2:]
+                    else:
+                        words = words[1:]
+                    break
                 words = words[2:] if option in valued else words[1:]
+            if split is not None:
+                words = [w.strip("'\"") for w in split.split()] + words
+                continue
             if first == "timeout" and words:
                 words = words[1:]  # the duration
         elif xargs and first == "xargs":
@@ -341,18 +361,42 @@ def _is_shell(words):
         _SHELL_C.match(w) for w in words[1:])
 
 
-def fed_texts(command):
+class Budget:
+    """The total work the wrapper reader may do for one command, across every nesting level:
+    `texts` further commands read, `size` bytes of them. Past it `cut` is True and no more text is
+    handed out: the checks judge what they have read, and the line guard refuses a command that
+    names a blocked file and was not fully read."""
+
+    def __init__(self, texts=64, size=65536):
+        self.texts, self.size, self.cut = texts, size, False
+
+    def take(self, text):
+        if self.texts <= 0 or len(text) > self.size:
+            self.cut = True
+            return False
+        self.texts -= 1
+        self.size -= len(text)
+        return True
+
+
+def fed_texts(command, budget=None):
     """The texts a command feeds a shell on its standard input, read as further commands: a
     here-string (`bash <<< TEXT`), a heredoc (`bash <<E ... E`, also `cat <<E | bash`), and the
     literal text of `echo`/`printf` piped into a shell. A pipe from any other producer
-    (`curl ... | sh`) is not read."""
+    (`curl ... | sh`) is not read. A heredoc body is the lines up to its delimiter (an unclosed one
+    runs to the end) and is read once: its lines are not read again as commands of their own."""
     if not _FEED_HINT.search(command):
         return []
+    budget = budget or Budget()
     found = []
     lines = command.split("\n")
-    for index, line in enumerate(lines):
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         if "<<" not in line and "|" not in line:
             continue
+        bodies = []  # (delimiter, strip tabs, feeds a shell), read after this line
         segments = scope.split_pipeline(line)
         for i, (toks, _sep) in enumerate(segments):
             nxt = segments[i + 1][0] if i + 1 < len(segments) and segments[i][1] == "|" else None
@@ -361,21 +405,25 @@ def fed_texts(command):
                 if tok == "<<<" and k + 1 < len(toks) and _is_shell(toks[:k]):
                     found.append(toks[k + 1])
                 elif _HEREDOC_TOKEN.match(tok) and k + 1 < len(toks):
-                    delim = toks[k + 1]
                     prog = strip_prefixes(toks[:k])
-                    if _is_shell(toks[:k]) or (into_shell and prog and
-                                                os.path.basename(prog[0]) == "cat"):
-                        body = []
-                        for later in lines[index + 1:]:
-                            if (later.strip() if tok == "<<-" else later) == delim:
-                                break
-                            body.append(later.strip() if tok == "<<-" else later)
-                        found.append("\n".join(body))
+                    feeds = _is_shell(toks[:k]) or (into_shell and prog and
+                                                    os.path.basename(prog[0]) == "cat")
+                    bodies.append((toks[k + 1], tok == "<<-", bool(feeds)))
             prog = strip_prefixes(toks)
             if into_shell and prog and os.path.basename(prog[0]) in _PRINTERS:
                 args = [t for t in prog[1:] if not re.match(r"^-[neE]+$", t)]
                 found.append(" ".join(args).replace("\\n", "\n").replace("\\t", " "))
-    return list(dict.fromkeys(found))
+        for delim, strip, feeds in bodies:
+            body = []
+            while index < len(lines):
+                later = lines[index]
+                index += 1
+                if (later.strip() if strip else later) == delim:
+                    break
+                body.append(later.strip() if strip else later)
+            if feeds:
+                found.append("\n".join(body))
+    return [t for t in dict.fromkeys(found) if budget.take(t)]
 
 
 def _segment_writes_store(segment, whole):
@@ -877,21 +925,25 @@ def bash_writes_store(command):
         or _wrapped_writes_store(command, 0)
 
 
-def wrapped_texts(command):
+def wrapped_texts(command, budget=None):
     """Every command text a command hands to a shell: `bash -c`, `eval`, a here-string, a heredoc,
     literal `echo` piped into a shell (the one reader the written-line, store and secret checks
     share)."""
+    budget = budget or Budget()
     found = []
     for tokens in scope.split_segments(command):
         found += shell_texts(tokens)
-    return list(dict.fromkeys(found + fed_texts(command)))
+    found = [t for t in dict.fromkeys(found) if budget.take(t)]
+    return list(dict.fromkeys(found + fed_texts(command, budget)))
 
 
-def _wrapped_writes_store(command, depth):
+def _wrapped_writes_store(command, depth, budget=None):
     if depth >= MAX_NESTING or not _STORE_ANYWHERE.search(command):
         return False
+    budget = budget or Budget()
     return any(_writes_store(t) or any(_writes_store(i) for i in _substitutions(t))
-               or _wrapped_writes_store(t, depth + 1) for t in wrapped_texts(command))
+               or _wrapped_writes_store(t, depth + 1, budget)
+               for t in wrapped_texts(command, budget))
 
 
 def _writes_store(command):
@@ -1194,13 +1246,15 @@ class _Info(object):
     """What one command segment does with its words."""
 
     def __init__(self, seg):
-        words = _command_words([unquote(w[0]) for w in seg.words])
-        raw = seg.words[len(seg.words) - len(words):] if words else []
+        words = _command_words([unquote(w[0]) for w in seg.words], xargs=True)
+        raw = seg.words[len(seg.words) - len(words):] if 0 < len(words) <= len(seg.words) else []
+        words = words if raw else []
         self.prog_word = raw[0] if raw else None
         self.prog = os.path.basename(words[0]) if words else ""
         self.dests, self.sources, self.dest, self.no_dir = [], [], None, False
         self.dests.extend(seg.out)
         self.sources.extend(seg.inn)
+        self.sources.extend(_xargs_files_of(seg))
         args = list(zip(words[1:], raw[1:]))
         operands, t_value = [], None
         i = 0
@@ -1233,6 +1287,30 @@ class _Info(object):
             self.dests.extend(operands)
         else:
             self.sources.extend(operands)
+
+
+def _xargs_files_of(seg):
+    """The raw words naming the files `xargs -a FILE` reads its arguments from."""
+    full = [unquote(w[0]) for w in seg.words]
+    plain = _command_words(full)
+    if not plain or os.path.basename(plain[0]) != "xargs":
+        return []
+    start = len(seg.words) - len(plain)
+    found = []
+    i = start + 1
+    while i < len(full) and full[i].startswith("-"):
+        text = full[i]
+        if text == "-a" and i + 1 < len(full):
+            found.append(seg.words[i + 1])
+            i += 1
+        elif text.startswith("-a") and len(text) > 2:
+            found.append(seg.words[i])
+        elif text.startswith("--arg-file="):
+            found.append(seg.words[i])
+        elif text[:2] in ("-I", "-n", "-L", "-P", "-d") and len(text) == 2 and i + 1 < len(full):
+            i += 1
+        i += 1
+    return found
 
 
 class Bash(object):
@@ -1526,11 +1604,12 @@ def on_PreToolUse(payload, ctx):
     return None
 
 
-def _reading_verdict(command, ctx, cwd, depth):
+def _reading_verdict(command, ctx, cwd, depth, budget=None):
     """The verdict on a command, read every way the shell could: as written, with each
     backslash-newline joined, with an escaped space or quote keeping a word whole, and with any
     backslash keeping a word whole, an operator too; and each command inside a `bash -c`, `sh -c`
     or `eval` word, up to MAX_NESTING deep. A refusal of any reading stands."""
+    budget = budget or Budget()
     texts = [command]
     if "\\\n" in command:
         texts.append(command.replace("\\\n", ""))
@@ -1543,8 +1622,9 @@ def _reading_verdict(command, ctx, cwd, depth):
             if verdict:
                 return verdict
         if depth < MAX_NESTING:
-            for inner in _nested_commands(bashes) + fed_texts(text):
-                verdict = _reading_verdict(inner, ctx, cwd, depth + 1)
+            nested = [t for t in _nested_commands(bashes) if budget.take(t)]
+            for inner in nested + fed_texts(text, budget):
+                verdict = _reading_verdict(inner, ctx, cwd, depth + 1, budget)
                 if verdict:
                     return verdict
     return None

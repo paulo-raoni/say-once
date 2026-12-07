@@ -738,12 +738,17 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
         p = tool_input.get("file_path")
         if isinstance(p, str) and p:
             paths.append(os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p)))
-    elif tool == "Bash" and isinstance(tool_input.get("command"), str):
+    budget = guard.Budget()
+    unread = False
+    if tool == "Bash" and isinstance(tool_input.get("command"), str):
         paths += _bash_paths(tool_input["command"], ctx.root, cwd,
-                             [(r, rule["written"]["file"]) for rule, r in targets], 0)
+                             [(r, rule["written"]["file"]) for rule, r in targets], 0, budget)
+        unread = budget.cut
     out = []
     for rule, real in targets:
-        if real not in paths:
+        named = unread and os.path.basename(rule["written"]["file"]).lower() in \
+            tool_input["command"].lower()
+        if real not in paths and _UNRESOLVED not in paths and not named:
             continue
         if tool in ("Write", "Edit", "MultiEdit"):
             old = written.read_file(real) or ""
@@ -760,10 +765,12 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
     return out
 
 
-def _bash_paths(command, root, cwd, files, depth):
+def _bash_paths(command, root, cwd, files, depth, budget=None):
     """The real paths among `files` that a Bash command writes, moves or removes, read through
     prefixes (sudo, timeout, nice, env, xargs ...), `bash -c`, `eval`, here-strings, heredocs and
-    literal text piped into a shell (the reader in guard), up to guard.MAX_NESTING deep."""
+    literal text piped into a shell (the reader in guard), up to guard.MAX_NESTING deep and within
+    one guard.Budget for the whole command. A word that cannot be resolved is _UNRESOLVED."""
+    budget = budget or guard.Budget()
     paths = []
     for words, redirects, seg_cwd in _segments(command, root, cwd):
         words = guard.strip_prefixes(words)
@@ -773,16 +780,25 @@ def _bash_paths(command, root, cwd, files, depth):
         paths += _shell_removals(words, seg_cwd, files)
         if depth < guard.MAX_NESTING:
             for inner in guard.shell_texts(words):
-                paths += _bash_paths(inner, root, seg_cwd, files, depth + 1)
+                if budget.take(inner):
+                    paths += _bash_paths(inner, root, seg_cwd, files, depth + 1, budget)
     if depth < guard.MAX_NESTING:
-        for inner in guard.fed_texts(command):
-            paths += _bash_paths(inner, root, cwd, files, depth + 1)
+        for inner in guard.fed_texts(command, budget):
+            paths += _bash_paths(inner, root, cwd, files, depth + 1, budget)
     return paths
 
 
+_UNRESOLVED = "\0unresolved"
+
+
 def _real(path, cwd):
-    full = os.path.expanduser(path)
-    return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    """The real path of a word, or _UNRESOLVED when it cannot be resolved (a NUL byte): the line
+    guard treats that as possibly the protected file."""
+    try:
+        full = os.path.expanduser(path)
+        return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    except (ValueError, OSError):
+        return _UNRESOLVED
 
 
 _ONE_LINER_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
@@ -816,7 +832,7 @@ def _shell_removals(words, cwd, files):
         for real, rel in files:
             if any(os.path.basename(rel) in w or os.path.basename(real) in w for w in words[1:]):
                 hit.append(real)
-    return [h for h in hit if h in [r for r, _ in files]]
+    return [h for h in hit if h == _UNRESOLVED or h in [r for r, _ in files]]
 
 
 _GIT_VALUED = ("-c", "--exec-path", "--namespace", "--super-prefix", "--config-env")
@@ -829,7 +845,7 @@ def _git_sub(words, cwd):
     while i < len(words) and words[i].startswith("-"):
         w = words[i]
         if w == "-C" and i + 1 < len(words):
-            cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[i + 1])))
+            cwd = os.path.join(cwd, os.path.expanduser(words[i + 1]))  # resolved by _real, links first
             i += 2
         elif w in _GIT_VALUED or w in ("--git-dir", "--work-tree"):
             i += 2

@@ -165,3 +165,38 @@ main refuses is now allowed.
   failures, 1357 tests otherwise green. Reverted with `git checkout`; `git status` empty and the line
   is back.
 - `python3 -B tests/run_parallel.py`: 59 modules, 1357 tests, 0 failures, 24.4 s.
+
+## Fix round
+
+Executor: Sonnet, Revision 2 of TASK.md. Each item below is the landing review's finding of the same
+number.
+
+1. **Heredoc reader (blocker), closed.** `guard.fed_texts` now reads the input line by line once: a
+   heredoc body is the lines up to its delimiter (an unclosed one runs to the end), and those lines
+   are not read again as commands. A `guard.Budget` (64 texts, 64 KB, shared by every nesting level
+   and by `shell_texts` results) bounds the whole command; past it the secret and store checks judge
+   what they read, and `_line_guard` refuses a command that names a blocked file and was not fully
+   read. Timings, in-process hook, blocked line set, ladder `ls` + `bash <<E` x N: old code N=40 1.14 s,
+   N=80 and N=1100 did not finish (killed after 100+ s); new code 0.00 s (363 B), 0.00 s (723 B), 0.03 s
+   (9.9 KB); with `mv CLAUDE.md x` first: 0.01 / 0.01 / 0.05 s, refused. Tests limit 1.0 s locally, 2.0 s
+   when CI is set. (Through the subprocess hook in a plain project both old and new answer in 0.07 s:
+   the slow path needs a session context.)
+2. **`env -S`, closed.** `-S`/`--split-string` are no longer valued options; `_command_words` reads the
+   value as the start of the command (also `-SSTR`, `--split-string=STR`, `-iS`). `env -S 'rm CLAUDE.md'`
+   and `env -S 'rm -rf .say-once'` are refused; `env -S 'npm test'` allowed.
+3. **NUL bytes, closed.** `enforce._real` never raises; a word it cannot resolve becomes `_UNRESOLVED`,
+   which `_line_guard` treats as possibly the protected file. The review's four shapes (`rm`, `rsync`,
+   `bash -c "rm ..."`, `git -C`, `find`) are refused behind `mv CLAUDE.md x`; `ls a<NUL>b` stays allowed.
+4. **Also asked.**
+   - `git -C d/l/..` through a link: closed. `_git_sub` joins without `normpath`, `_real` resolves links
+     first; `git -C d/l rm CLAUDE.md` and `git -C d rm CLAUDE.md` (other folders) stay allowed.
+   - `xargs cp SRC DEST` in the secret check: closed. `_Info` reads xargs's fixed arguments and
+     `xargs -a FILE` counts as a source (the old `xargs -a notes.txt cat >> CLAUDE.md` test still holds).
+   - `exec -a NAME cmd`: closed (`exec` valued option `-a`).
+5. Finding 4 of the review (seven malformed git forms): no code change, as the review says; "only
+   stricter" holds in effect. Finding 7: the example for `rsync` onto a blocked file is
+   `rsync -a other.md CLAUDE.md`, not `rsync /dev/null CLAUDE.md`.
+
+New tests: `FixRound` and `FixRoundHook` in `tests/test_s8_wrapper_forms.py`; 16 subtests fail on the
+previous commit and pass now. Gates: `tests/run_parallel.py` 59 modules 1368 tests 0 failures;
+`SAY_ONCE_TEST_NO_GIT=1` same, 0 failures; `tests/run-py39` 0 failures; `./check` all good.

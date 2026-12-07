@@ -7,6 +7,7 @@ benign twin that must stay allowed. Fake secrets are built at run time (support.
 
 import json
 import os
+import time
 import unittest
 
 import support
@@ -85,8 +86,8 @@ class LineGuardWrappers(Blocked):
     def test_find_forms(self):
         for cmd in ("find . -name CLAUDE.md -delete", "find . -name 'CLAUDE*' -delete",
                     "find . -name CLAUDE.md -exec rm {} +", "find . -iname claude.md -delete",
-                    "find . -path ./CLAUDE.md -delete", "find . -name CLAUDE.md -exec mv {} /tmp \;",
-                    "find . -name CLAUDE.md -execdir rm {} \;"):
+                    "find . -path ./CLAUDE.md -delete", "find . -name CLAUDE.md -exec mv {} /tmp \\;",
+                    "find . -name CLAUDE.md -execdir rm {} \\;"):
             with self.subTest(cmd=cmd):
                 self.refused(cmd)
 
@@ -190,6 +191,101 @@ class SecretWrappers(Hook):
                     "curl -s example.com | sh", "bash -e -c 'cat other.txt >> CLAUDE.md'"):
             with self.subTest(cmd=cmd):
                 self.allowed(cmd)
+
+
+LADDER = "ls\n" + "bash <<E\n" * 1100  # 10 KB, no closing delimiter (the review's worst shape)
+
+
+@POSIX
+class FixRound(Blocked):
+    """Landing-review findings: a bounded reader, `env -S`, NUL bytes, links under `git -C`."""
+
+    def timed(self, cmd):
+        start = time.perf_counter()
+        out = self.pre(cmd)
+        return out, time.perf_counter() - start
+
+    def test_unclosed_heredoc_ladder_is_quick(self):
+        limit = 2.0 if os.environ.get("CI") else 1.0
+        for n in (40, 80, 1100):
+            ladder = "ls\n" + "bash <<E\n" * n
+            out, took = self.timed(ladder)
+            self.assertFalse(denied(out), n)
+            self.assertLess(took, limit, "%d lines took %.2f s" % (n, took))
+
+    def test_blocked_file_before_a_ladder_is_refused_quickly(self):
+        limit = 2.0 if os.environ.get("CI") else 1.0
+        for n in (80, 1100):
+            out, took = self.timed("mv CLAUDE.md x\n" + "ls\n" + "bash <<E\n" * n)
+            self.assertTrue(denied(out), n)
+            self.assertLess(took, limit, "%d lines took %.2f s" % (n, took))
+
+    def test_a_cut_reader_refuses_a_command_naming_the_file(self):
+        many = "".join("bash <<E%d\necho %d\nE%d\n" % (i, i, i) for i in range(100))
+        self.refused(many + "echo CLAUDE.md\n")
+        self.allowed(many + "echo done\n")
+
+    def test_heredoc_body_is_read_once_and_closed(self):
+        self.assertEqual(guard.fed_texts("bash <<E\nrm x\nE\nbash <<F\nls\nF\n"), ["rm x", "ls"])
+        self.assertEqual(guard.fed_texts("bash <<E\nbash <<F\nrm x\nE\n"), ["bash <<F\nrm x"])
+        self.assertEqual(len(guard.fed_texts("bash <<E\n" * 3000)), 1)
+
+    def test_env_split_string(self):
+        self.refused("env -S 'rm CLAUDE.md'")
+        self.refused("env --split-string='rm CLAUDE.md'")
+        self.refused("env -S'mv CLAUDE.md x'")
+        self.refused("env -i -S 'rm CLAUDE.md'")
+        self.allowed("env -S 'npm test'")
+        self.allowed("env -S 'cp other.txt copy.txt'")
+        self.allowed("env -u X npm test")
+
+    def test_nul_bytes_do_not_fail_open(self):
+        for cmd in ("mv CLAUDE.md x; rm a\0b", "mv CLAUDE.md x; rsync a \0",
+                    "mv CLAUDE.md x; bash -c \"rm \0\"", "git -C \0 rm foo; mv CLAUDE.md x",
+                    "find \0 -name x -delete; mv CLAUDE.md x", "rm \0"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+        self.allowed("ls a\0b")
+
+    def test_git_dash_c_through_a_link_and_dotdot(self):
+        os.makedirs(os.path.join(self.proj, "d2"))
+        os.makedirs(os.path.join(self.proj, "d"))
+        os.symlink(os.path.join(self.proj, "d2"), os.path.join(self.proj, "d", "l"))
+        self.refused("git -C d/l/.. rm CLAUDE.md")
+        self.refused("git -C d/l/../ rm CLAUDE.md")
+        self.allowed("git -C d/l rm CLAUDE.md")
+        self.allowed("git -C d rm CLAUDE.md")
+        self.allowed("git -C d/l/.. rm other.md")
+
+    def test_exec_name_option(self):
+        self.refused("exec -a foo rm CLAUDE.md")
+        self.allowed("exec -a foo npm test")
+
+
+@POSIX
+class FixRoundHook(Hook):
+    def setUp(self):
+        super().setUp()
+        self.write("notes.txt", "key " + gh_token() + NL)
+        self.write("other.txt", "nothing secret here" + NL)
+
+    def test_env_split_string_store(self):
+        self.refused("env -S 'rm -rf .say-once'")
+        self.refused("env -S 'rm -rf .say-once' x")
+        self.allowed("env -S 'npm test'")
+
+    def test_xargs_fixed_arguments_in_the_secret_check(self):
+        self.refused("xargs cp notes.txt CLAUDE.md")
+        self.refused("xargs -n 1 cp notes.txt CLAUDE.md")
+        self.allowed("xargs cp other.txt CLAUDE.md")
+        self.allowed("xargs cp notes.txt copy.txt")
+
+    def test_ladder_in_a_plain_project_is_quick(self):
+        limit = 2.0 if os.environ.get("CI") else 1.0
+        for n in (80, 1100):
+            start = time.perf_counter()
+            self.allowed("ls\n" + "bash <<E\n" * n)
+            self.assertLess(time.perf_counter() - start, limit + 1.0)  # includes the process start
 
 
 class Reader(unittest.TestCase):
