@@ -81,7 +81,9 @@ class Files(unittest.TestCase):
             if event.startswith(("PreToolUse", "PostToolUse")):
                 self.assertEqual(entry["matcher"], "*")
             (cmd,) = entry["hooks"]
-            self.assertEqual(cmd["command"], '"${CLAUDE_PLUGIN_ROOT}/bin/say-once" hook ' + event)
+            # The one-line sh and PowerShell polyglot: docs/adr/0018-hooks-polyglot-line.md.
+            self.assertEqual(cmd["command"], 'set x `# <#` ; "${CLAUDE_PLUGIN_ROOT}/bin/say-once" hook '
+                             + event + ' #> ; exit 0')
 
     def test_manifests(self):
         with open(os.path.join(SOLUTION, ".claude-plugin", "plugin.json")) as f:
