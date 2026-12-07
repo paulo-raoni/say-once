@@ -53,13 +53,14 @@ a later change to that suffix.
 ## Consequences
 
 - The line is cryptic. Do not tidy it. In the part sh runs (between `` <#` ; `` and ` #> ; exit 0`)
-  there must never be `#>`, `<#` or a backtick: it would end the comment early in PowerShell. A test
-  checks this.
+  there must never be `#>` (it would end the PowerShell comment early), nor a backtick (a command
+  substitution in sh); `<#` is harmless but kept out for clarity. A test checks all three.
 - The line must stay on one line: split over lines, `exit 0` runs in sh and masks the wrapper's
   exit codes.
 - On Windows without Git Bash say-once is silently off (no "say-once is off" line at SessionStart).
 - It depends on how Claude Code starts PowerShell (`-NoProfile -NonInteractive -ExecutionPolicy
-  Bypass -Command` plus a suffix, read from the 2.1.337 binary). The tests run the line that way.
+  Bypass -Command` plus a suffix, read from the 2.1.337 binary). The tests run the line with those
+  flags and the first two parts of that suffix, not its exit-127 check.
 - Only a live run on Windows can confirm it in Claude Code itself: step 2 of `plan/look.md` (the
   owner's check, not yet run by anyone). The tests ran it in real PowerShell 5.1 and 7 on one
   machine, not inside Claude Code.

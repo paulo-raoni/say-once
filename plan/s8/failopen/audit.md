@@ -48,7 +48,7 @@ wrapper tests and stub code 0 green. Reverted; diff shows only the intended chan
 
 ## Not verified
 - Inside Claude Code on Windows without Git Bash (owner's look.md step 2).
-- Git Bash (not installed here; only dash and the investigation's earlier run).
+- Git Bash was not run by me (I wrongly wrote it is not installed here; it is, 5.3.15, and the landing review ran it).
 - macOS CI (author, after review).
 - Other Claude Code versions' PowerShell spawn.
 
