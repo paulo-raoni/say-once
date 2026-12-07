@@ -297,3 +297,77 @@ Executor: Sonnet, Revision 3 of TASK.md, after the re-review.
    line back; the diff shows no `False and`.
 4. Gates: `run_parallel` 59 modules 1371 tests 0 failures; `SAY_ONCE_TEST_NO_GIT=1` 0 failures;
    `tests/run-py39` 0 failures. Ladder timings unchanged from the Fix round (N=1100 in 0.03 to 0.05 s).
+
+## Re-review 2
+
+Reviewer: Opus 5.5, fresh context, wrote none of this slice. 2026-12-07. Read TASK.md Revision 3 and
+the "README landed" line, "## Re-review" and "## Fix round 2", and `git diff 392ffc3..HEAD -- solution
+tests docs`. The merge df9b95d brings only `docs/design.md` and `docs/limits.md` from main (its tree
+for `solution/` and `tests/` equals 6806ffc); the slice's own change in the range is 6806ffc (guard.py,
+the test file) and eaca81d (limits.md). Method: about 120 commands through the in-process PreToolUse
+hook on a `git archive` of origin/main (a9862ca) and of HEAD (eaca81d), each in a plain project (token
+in `notes.txt`, `.say-once/rules/`) and a blocked-line project.
+
+### Verdict: land
+
+Nothing main refuses is allowed on the branch. The cap refusal hits no plain heredoc file write, no
+`python - <<EOF` script and no generated data, at any size tried (up to 120 KB).
+
+### Findings
+
+1. **Only stricter than main: confirmed.** Across every probe, no command refused on main is allowed
+   on HEAD. The predecessor's shapes are all refused with the new message: 70 `bash -c` then the copy,
+   70 `eval` then `cat >>`, one 66 KB and one 70 KB `bash -c` ending in the copy, the `eval 'rm -rf
+   .say-once'` pad, 70 heredocs then a heredoc copy, and in the blocked project `CLAUDE"".md`,
+   `CLAUDE\.md` and `CLAUDE''.md` (heredoc) past 70 pads.
+2. **Cap boundaries are exact.** 64 nested texts are read (63 pads plus the copy: refused for the
+   secret, as it should be; 64 benign: allowed); 65 are refused unread. A text of 65 536 bytes is read
+   and 65 537 is refused. The same holds for a mix: 32 heredocs plus 32 `bash -c` is allowed, plus 33
+   refused, and 40 heredocs plus 30 `bash -c` then a heredoc copy is refused.
+3. **The size cap is the total, not per text (minor, docs).** `Budget.size` is shared, so two
+   `bash -c` texts of 32 767 bytes each are refused, while two of 32 766 are allowed. Revision 3,
+   Fix round 2 and the new limits.md line all say "one over 64 KB"; the code is stricter than that.
+   Not blocking. The wording to fix later: "more than 64 inner commands, or more than 64 KB of them".
+4. **What the cap newly refuses from ordinary commands.** No plain file write: `cat > f.py <<'EOF'`
+   of Python source at 10, 30, 60, 70 and 120 KB, and `cat > run.sh <<'EOF'` of a shell script full of
+   `bash -c`, `eval`, `sh -c`, pipes and inner heredocs at 10 to 70 KB, are all allowed (a body that
+   no shell reads is never counted). Also allowed: `python3 - <<'EOF'` at 10 to 70 KB, `python3 -c`
+   at 70 KB, CSV through a heredoc or `printf` at 70 KB, two 40 KB heredoc writes in one command, a
+   `git commit -m "$(cat <<'EOF' ...)"`, a `for` loop of `bash -c`, `find -exec sh -c`. Newly refused,
+   both by Revision 3's decision: (a) a script fed to a shell (`bash <<'EOF'`, `cat <<'EOF' | bash`,
+   `bash -c '...'`) of more than 64 KB (60 KB still allowed); (b) a fed script with 64 or more
+   `bash -c`/`eval`/`sh -c` lines of its own, which a 20 KB generated setup script reaches. Neither
+   is a plain heredoc writing a source file, so no blocker.
+5. **`env -S`: closed, twins allowed.** `env -S '-i rm CLAUDE.md'` and `env -S "bash -c 'rm
+   CLAUDE.md'"` are refused in the blocked project, and `env -S '-i rm -rf .say-once'` and
+   `env -S "bash -c 'rm -rf .say-once'"` by the store guard (all four allowed on main). Twins allowed:
+   `env -S '-i rm other.md'`, `env -S "bash -c 'rm other.md'"`, `env -S "bash -c 'echo hi'"`,
+   `env -S '-i npm test'`, `env -S '-i rm -rf build'`, `env -S "bash -c 'cp other.txt c.txt'"`.
+6. **The changed assertion is in this slice's own file.** `tests/test_s8_wrapper_forms.py` is added
+   by 66e60c2 on this branch and is not on origin/main. The one changed line
+   (`self.allowed(many + "echo done\n")` to `self.refused(...)`) follows Revision 3's decision.
+7. **docs/limits.md is true,** checked command by command: the line guard refuses `ln -s CLAUDE.md
+   AGENTS.md`, and every form the new line names (`bash -c`, `eval`, `env -S`, `sudo`, `timeout`,
+   `nice`, `exec`, `xargs rm CLAUDE.md`, here-string, heredoc, `echo ... | sh`, `git rm`, `git -C`,
+   `find -delete`, `rsync`) is refused; `rm -rf .say-once<NUL>` is still allowed, as the NUL line
+   says, and `rm CLAUDE<NUL>.md` refused; `timeout 5 rm -rf .say-once` is now refused, so dropping it
+   from the groupings line is right, and `!`, `coproc`, `{ ...; }`, `${ ...; }`, `curl | sh` and
+   `.say-once*` are still allowed, as listed. One gap not listed and open on main too:
+   `echo CLAUDE.md | xargs rm` (names fed on standard input) is allowed. Minor; only finding 3 is a
+   wording inaccuracy.
+
+### Mutation
+
+A different line from both earlier ones: in `_command_words`, `words = ["env"] + parts + words` to
+`words = parts + words`, on the `git archive` copy of HEAD, not in the worktree. Predicted before:
+exactly `FixRound.test_env_split_string` and `FixRoundHook.test_env_split_string_shapes` fail (the
+`-i` shapes), the other 50 of `test_s8_wrapper_forms` and `test_s8_wrapper_speed` stay green. Result:
+exactly those 2 failures, 52 run. Reverted; `diff` of the copy against `git show HEAD:` is empty and
+the worktree status was empty throughout.
+
+### Gates and processes
+
+- `python3 -B tests/run_parallel.py`: 59 modules, 1371 tests, 0 failures, 0 errors, 2 skipped, 24.6 s.
+- `pgrep -af say-once`: two shells in the main checkout, `gh pr checks` and `gh run watch` loops on
+  CI runs, from another session (not this lane's executor); left running. `pgrep -af run_parallel`:
+  none.
