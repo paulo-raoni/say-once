@@ -70,8 +70,8 @@ class PerfCase(unittest.TestCase):
                                   "error": "Exit code 1\nx"})
 
     def add_rule(self, text, *extra):
-        r = subprocess.run([BIN, "add", "--text", text, "--why", "it breaks the build",
-                            "--quote", "keep to it", "--by", "person"] + list(extra),
+        r = subprocess.run(support.wrapper_argv("add", "--text", text, "--why", "it breaks the build",
+                                            "--quote", "keep to it", "--by", "person", *extra),
                            cwd=self.proj, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True, env=clean_env(SAY_ONCE_PROJECT=self.proj))
         self.assertEqual(r.returncode, 0, r.stderr)

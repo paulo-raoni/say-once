@@ -56,7 +56,7 @@ def script(path, text):
     return path
 
 
-@unittest.skipIf(os.name == "nt", "starts /bin/sh and symlinks; made to pass on Windows in W3")
+@unittest.skipIf(os.name == "nt", "fakes are shebang scripts on a colon PATH under /bin/sh; to run through Git Bash on Windows in W5")
 class WinWrapper(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="say-once-winw-")
@@ -241,13 +241,13 @@ class EntryOnWindows(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env=e, cwd=tmp, timeout=20)
 
-    @unittest.skipIf(os.name == "nt", "shebang fakes need W3")
+    @unittest.skipIf(os.name == "nt", "the fake interpreter is a shebang script, which Windows cannot start directly; W5")
     def test_too_old_on_nt_exits_87_without_execv(self):
         # With SAY_ONCE_INTERNAL_PY set, the POSIX path would call execv; the 87 means it did not.
         r = self.run_entry(SAY_ONCE_INTERNAL_WRAPPER="1", SAY_ONCE_INTERNAL_PY="/x/py")
         self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)
 
-    @unittest.skipIf(os.name == "nt", "shebang fakes need W3")
+    @unittest.skipIf(os.name == "nt", "the fake interpreter is a shebang script, which Windows cannot start directly; W5")
     def test_too_old_posix_python_under_the_windows_wrapper_exits_87(self):
         # A Cygwin or MSYS Python reports os.name "posix"; the wrapper's value alone decides.
         tmp = tempfile.mkdtemp(prefix="say-once-winentry-")
@@ -261,7 +261,7 @@ class EntryOnWindows(unittest.TestCase):
                            timeout=20)
         self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)
 
-    @unittest.skipIf(os.name == "nt", "shebang fakes need W3")
+    @unittest.skipIf(os.name == "nt", "the fake interpreter is a shebang script, which Windows cannot start directly; W5")
     def test_too_old_on_nt_without_wrapper_exits_quietly(self):
         r = self.run_entry()
         self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)

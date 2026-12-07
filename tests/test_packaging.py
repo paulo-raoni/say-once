@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import support
 from support import BIN, REPO, SOLUTION, clean_env
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -29,13 +30,13 @@ class Wrapper(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for tool in ("dirname", "uname"):
-            os.symlink(shutil.which(tool), os.path.join(self.bin, tool))
+            support.fake_tool(self.bin, tool)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_without_python(self, *args):
-        return subprocess.run(["/bin/sh", BIN] + list(args), stdin=subprocess.DEVNULL,
+        return subprocess.run(support.wrapper_argv(*args, sh="/bin/sh"), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"}, cwd=self.tmp)
 
@@ -61,12 +62,12 @@ class Wrapper(unittest.TestCase):
 
     def test_runs_from_path_without_plugin_root(self):
         env = clean_env(PATH=os.path.dirname(BIN) + os.pathsep + os.environ["PATH"])
-        r = subprocess.run(["say-once", "--help"], cwd=self.tmp, env=env,
+        r = subprocess.run(support.command_argv("say-once --help"), cwd=self.tmp, env=env,
                            stdout=subprocess.PIPE, universal_newlines=True)
         self.assertIn("add", r.stdout)
 
     def test_no_bytecode_written(self):
-        subprocess.run([BIN, "--help"], stdout=subprocess.DEVNULL, env=clean_env())
+        subprocess.run(support.wrapper_argv("--help"), stdout=subprocess.DEVNULL, env=clean_env())
         found = [d for d, _, _ in os.walk(SOLUTION) if os.path.basename(d) == "__pycache__"]
         self.assertEqual(found, [])
 

@@ -8,8 +8,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import unittest
 
+import support
 from support import BIN, SOLUTION, UUID, ProjectCase, clean_env, scrubbed
 
 from say_once import remember
@@ -112,7 +114,7 @@ class Screen(Fixture):
     def test_hooks_not_seen_without_the_project_variable(self):
         env = clean_env()
         env.pop("SAY_ONCE_PROJECT", None)
-        r = subprocess.run([BIN, "status"], cwd=self.proj, env=env, stdout=subprocess.PIPE,
+        r = subprocess.run(support.wrapper_argv("status"), cwd=self.proj, env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertEqual(r.returncode, 0)
         self.assertIn("Hooks ran this session: not seen", r.stdout)
@@ -163,13 +165,13 @@ class NoPython(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for tool in ("dirname", "uname"):
-            os.symlink(shutil.which(tool), os.path.join(self.bin, tool))
+            support.fake_tool(self.bin, tool)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_wrapper(self, wrapper, *args):
-        return subprocess.run(["/bin/sh", wrapper] + list(args), stdin=subprocess.DEVNULL,
+        return subprocess.run(support.wrapper_argv(*args, sh="/bin/sh", wrapper=wrapper), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"},
                               cwd=self.tmp)
@@ -190,7 +192,7 @@ class NoPython(unittest.TestCase):
         copy = os.path.join(self.tmp, "w", "bin")
         os.makedirs(copy)
         shutil.copy(BIN, os.path.join(copy, "say-once"))
-        os.symlink(shutil.which("python3"), os.path.join(self.bin, "python3"))
+        support.fake_tool(self.bin, "python3", target=sys.executable if os.name == "nt" else None)
         r = self.run_wrapper(os.path.join(copy, "say-once"), "status")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 

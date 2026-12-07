@@ -253,7 +253,7 @@ class ListForgetBlock(ProjectCase):
         rule_id = self.add("rule a")
         sub = os.path.join(self.proj, "api", "deep")
         os.makedirs(sub)
-        r = subprocess.run([support.BIN, "list"], cwd=sub, stdout=subprocess.PIPE,
+        r = subprocess.run(support.wrapper_argv("list"), cwd=sub, stdout=subprocess.PIPE,
                            universal_newlines=True, env=clean_env())
         self.assertIn(rule_id, r.stdout)
 

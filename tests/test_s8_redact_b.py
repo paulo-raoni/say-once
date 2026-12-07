@@ -94,7 +94,7 @@ class Base(ProjectCase):
     def cli_env(self, *args, **env):
         """The command with a SAY_ONCE_PROJECT of the test's choosing."""
         import subprocess
-        return subprocess.run([support.BIN] + list(args), cwd=self.proj, stdout=subprocess.PIPE,
+        return subprocess.run(support.wrapper_argv(*args), cwd=self.proj, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=support.clean_env(**env), timeout=30)
 
@@ -285,7 +285,7 @@ class Flow(Base):
         import subprocess
         payload = {"session_id": support.UUID, "hook_event_name": "SessionStart",
                    "source": "startup", "cwd": proj}
-        return subprocess.run([support.BIN, "hook", "SessionStart"], cwd=proj,
+        return subprocess.run(support.wrapper_argv("hook", "SessionStart"), cwd=proj,
                               input=json.dumps(payload), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=support.clean_env(CLAUDE_PROJECT_DIR=proj,
