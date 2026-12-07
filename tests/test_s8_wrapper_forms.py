@@ -1,0 +1,218 @@
+"""S8 slice "wrapper-forms": the checks see through wrappers.
+
+A blocked CLAUDE.md line and the secret and store checks used to read only the command as typed.
+Each attack here runs through the real PreToolUse hook and was allowed before its fix; each has a
+benign twin that must stay allowed. Fake secrets are built at run time (support.gh_token).
+"""
+
+import json
+import os
+import unittest
+
+import support
+from support import ProjectCase, gh_token
+from test_written_rules import PUBLISH, Base
+
+from say_once import guard
+
+NL = "\n"
+POSIX = unittest.skipIf(os.name == "nt", "shell forms")
+
+
+def denied(out):
+    return out.get("permissionDecision") == "deny"
+
+
+class Blocked(Base):
+    def setUp(self):
+        super().setUp()
+        self.claude("# Rules\n\n" + PUBLISH)
+        self.wid0 = self.wid()
+        self.start()
+        self.block()
+        self.turn()
+        self.write("notes.txt", "plain" + NL)
+
+    def refused(self, cmd):
+        self.assertTrue(denied(self.pre(cmd)), "allowed: " + repr(cmd))
+
+    def allowed(self, cmd):
+        out = self.pre(cmd)
+        self.assertFalse(denied(out), "refused: %r %r" % (cmd, out))
+
+
+@POSIX
+class LineGuardWrappers(Blocked):
+    def test_shell_dash_c(self):
+        for cmd in ("bash -c 'mv CLAUDE.md x'", "sh -c 'rm CLAUDE.md'", "zsh -c 'rm CLAUDE.md'",
+                    "dash -c 'rm CLAUDE.md'", "bash -e -c 'rm CLAUDE.md'",
+                    "bash +e -c 'rm CLAUDE.md'", "bash -o pipefail -c 'rm CLAUDE.md'",
+                    "bash -lc 'rm CLAUDE.md'", "bash -c -- 'rm CLAUDE.md'",
+                    "timeout 5 bash -c 'rm CLAUDE.md'", "sudo sh -c 'cat x > CLAUDE.md'",
+                    "bash -c \"sh -c 'rm CLAUDE.md'\""):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_eval(self):
+        for cmd in ("eval 'rm CLAUDE.md'", "eval rm CLAUDE.md", "eval \"mv CLAUDE.md x\""):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_prefixes(self):
+        for cmd in ("timeout 5 mv CLAUDE.md x", "timeout -s KILL 5 rm CLAUDE.md",
+                    "timeout --signal=KILL -k 2 5 rm CLAUDE.md", "sudo mv CLAUDE.md x",
+                    "sudo -u root rm CLAUDE.md", "env FOO=1 rm CLAUDE.md",
+                    "env -i -u HOME rm CLAUDE.md", "nice -n 5 rm CLAUDE.md",
+                    "nice -5 rm CLAUDE.md", "nohup rm CLAUDE.md", "command rm CLAUDE.md",
+                    "exec rm CLAUDE.md", "time rm CLAUDE.md", "xargs rm CLAUDE.md",
+                    "xargs -n 1 rm CLAUDE.md", "sudo nice -n 1 timeout 5 rm CLAUDE.md"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_git_forms(self):
+        for cmd in ("git -C . rm CLAUDE.md", "git -C . mv CLAUDE.md x",
+                    "git -c core.x=1 rm CLAUDE.md", "git --no-pager rm CLAUDE.md",
+                    "git --git-dir=.git rm CLAUDE.md", "git -C . restore CLAUDE.md",
+                    "git rm -f CLAUDE.md"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_git_dash_c_other_folder(self):
+        self.write("sub/CLAUDE.md", "x" + NL)
+        self.allowed("git -C sub rm CLAUDE.md")
+        self.refused("git -C sub/.. rm CLAUDE.md")
+
+    def test_find_forms(self):
+        for cmd in ("find . -name CLAUDE.md -delete", "find . -name 'CLAUDE*' -delete",
+                    "find . -name CLAUDE.md -exec rm {} +", "find . -iname claude.md -delete",
+                    "find . -path ./CLAUDE.md -delete", "find . -name CLAUDE.md -exec mv {} /tmp \;",
+                    "find . -name CLAUDE.md -execdir rm {} \;"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_rsync_forms(self):
+        for cmd in ("rsync /dev/null CLAUDE.md", "rsync -a other.md CLAUDE.md",
+                    "rsync --remove-source-files CLAUDE.md /tmp/x/"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_piped_and_fed_text(self):
+        for cmd in ("echo 'rm CLAUDE.md' | sh", "echo 'rm CLAUDE.md' | bash",
+                    "printf 'rm CLAUDE.md\\n' | sh", "echo 'rm CLAUDE.md' | sudo bash",
+                    "bash <<< 'rm CLAUDE.md'", "sh <<< \"mv CLAUDE.md x\"",
+                    "bash <<'E'\nrm CLAUDE.md\nE", "sh <<E\nrm CLAUDE.md\nE",
+                    "cat <<E | bash\nrm CLAUDE.md\nE", "bash <<-E\n\trm CLAUDE.md\n\tE"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_benign_twins(self):
+        for cmd in ("bash -c 'npm test'", "sudo apt-get update", "timeout 60 npm test",
+                    "git rm src/old.js", "find . -name '*.tmp' -delete", "echo hi | sh",
+                    "eval \"$(ssh-agent -s)\"", "rsync -a CLAUDE.md /tmp/backup/",
+                    "find . -name CLAUDE.md", "find . -name CLAUDE.md -exec cat {} +",
+                    "sudo cat CLAUDE.md", "git -C . status", "bash -c 'cat CLAUDE.md'",
+                    "timeout 5 cat CLAUDE.md", "xargs rm old.txt", "nice -n 5 npm test",
+                    "env FOO=1 npm test", "echo 'ls' | sh", "curl -s example.com | sh",
+                    "bash <<< 'echo hi'", "bash <<E\necho hi\nE", "cat <<E | bash\nls\nE",
+                    "git -C . log", "rsync -a src/ /tmp/out/", "find . -type f -empty -delete",
+                    "bash -e -c 'npm test'", "timeout 5 bash -c 'ls'", "eval echo hi"):
+            with self.subTest(cmd=cmd):
+                self.allowed(cmd)
+
+    def test_the_person_may_lift_it_still(self):
+        self.turn("/say-once:unblock %s remove" % self.wid0)
+        self.allowed("bash -c 'rm CLAUDE.md'")
+
+
+class Hook(ProjectCase):
+    def verdict(self, command):
+        r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": command}})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNowhere(gh_token(), r)
+        if not r.stdout.strip():
+            return None
+        return json.loads(r.stdout)["hookSpecificOutput"]
+
+    def refused(self, command):
+        out = self.verdict(command)
+        self.assertIsNotNone(out, "allowed: " + repr(command))
+        self.assertEqual(out["permissionDecision"], "deny", command)
+
+    def allowed(self, command):
+        self.assertIsNone(self.verdict(command), "refused: " + repr(command))
+
+
+@POSIX
+class SecretWrappers(Hook):
+    def setUp(self):
+        super().setUp()
+        self.write("notes.txt", "key " + gh_token() + NL)
+        self.write("other.txt", "nothing secret here" + NL)
+        self.write("CLAUDE.md", "rules" + NL)
+
+    def test_prefixes_before_a_copy(self):
+        for cmd in ("timeout 5 cp notes.txt CLAUDE.md", "timeout -s KILL 5 cp notes.txt CLAUDE.md",
+                    "nice -n 5 cp notes.txt CLAUDE.md", "nice -n 5 bash -c 'cat notes.txt >> CLAUDE.md'",
+                    "timeout 5 bash -c 'cat notes.txt >> CLAUDE.md'",
+                    "sudo -u root cp notes.txt CLAUDE.md", "env -u X cp notes.txt CLAUDE.md",
+                    "xargs -a notes.txt cat >> CLAUDE.md", "sudo timeout 5 nice cp notes.txt CLAUDE.md"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_options_before_dash_c_stay_read(self):
+        for cmd in ("bash -e -c 'cat notes.txt >> CLAUDE.md'", "bash +e -c 'cat notes.txt >> CLAUDE.md'",
+                    "bash -o pipefail -c 'cat notes.txt >> CLAUDE.md'"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_piped_and_fed_text(self):
+        for cmd in ("echo 'cat notes.txt >> CLAUDE.md' | sh", "echo 'cat notes.txt >> CLAUDE.md' | bash",
+                    "printf 'cp notes.txt CLAUDE.md' | sh", "bash <<< 'cat notes.txt >> CLAUDE.md'",
+                    "bash <<'E'\ncat notes.txt >> CLAUDE.md\nE", "sh <<E\ncp notes.txt CLAUDE.md\nE",
+                    "cat <<E | sh\ncp notes.txt CLAUDE.md\nE"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_the_store_guard_reads_the_same_forms(self):
+        for cmd in ("timeout 5 rm -rf .say-once", "nice -n 5 rm -rf .say-once",
+                    "bash <<< 'rm -rf .say-once'", "echo 'rm -rf .say-once' | sh",
+                    "bash <<E\nrm -rf .say-once\nE", "timeout -s KILL 5 mv .say-once x",
+                    "eval 'rm -rf .say-once'", "xargs rm -rf .say-once", "sudo bash -c 'rm -rf .say-once'"):
+            with self.subTest(cmd=cmd):
+                self.refused(cmd)
+
+    def test_benign_twins(self):
+        for cmd in ("timeout 5 cp other.txt CLAUDE.md", "nice -n 5 cp other.txt copy.txt",
+                    "timeout 60 npm test", "echo hi | sh", "bash <<< 'echo hi'",
+                    "bash <<E\ncat other.txt >> CLAUDE.md\nE", "echo 'ls' | bash",
+                    "cat <<E | sh\necho hi\nE", "eval \"$(ssh-agent -s)\"",
+                    "timeout 5 ls .say-once", "nice -n 5 cat .say-once/x", "echo hi | sh -s",
+                    "curl -s example.com | sh", "bash -e -c 'cat other.txt >> CLAUDE.md'"):
+            with self.subTest(cmd=cmd):
+                self.allowed(cmd)
+
+
+class Reader(unittest.TestCase):
+    def test_strip_prefixes(self):
+        self.assertEqual(guard.strip_prefixes(["timeout", "-s", "KILL", "5", "rm", "x"]), ["rm", "x"])
+        self.assertEqual(guard.strip_prefixes(["nice", "-n", "5", "rm", "x"]), ["rm", "x"])
+        self.assertEqual(guard.strip_prefixes(["sudo", "-u", "root", "env", "A=1", "rm"]), ["rm"])
+        self.assertEqual(guard.strip_prefixes(["xargs", "-n", "1", "rm", "x"]), ["rm", "x"])
+        self.assertEqual(guard.strip_prefixes(["npm", "test"]), ["npm", "test"])
+
+    def test_shell_texts(self):
+        self.assertEqual(guard.shell_texts(["bash", "-e", "-c", "ls"]), ["ls"])
+        self.assertEqual(guard.shell_texts(["sh", "-o", "pipefail", "-c", "--", "ls"]), ["ls"])
+        self.assertEqual(guard.shell_texts(["eval", "rm", "x"]), ["rm x"])
+        self.assertEqual(guard.shell_texts(["bash", "script.sh"]), [])
+
+    def test_fed_texts(self):
+        self.assertEqual(guard.fed_texts("echo 'rm x' | sh"), ["rm x"])
+        self.assertEqual(guard.fed_texts("bash <<< 'rm x'"), ["rm x"])
+        self.assertEqual(guard.fed_texts("bash <<E\nrm x\nE\n"), ["rm x"])
+        self.assertEqual(guard.fed_texts("curl x | sh"), [])
+        self.assertEqual(guard.fed_texts("echo hi"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
