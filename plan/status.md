@@ -24,7 +24,8 @@ end of each working block.
    wrapper under Git Bash, W3 tests start the wrapper through Git Bash, W4 Windows paths, W5 and W5b
    the rest. Windows CI: 1389 tests, 11 failing, every one of them waiting on the owner's three
    Windows questions (`plan/waiting-for-paulo.md`); with a yes to the recommendation on all three the
-   column goes green. Then W6 (README, look steps) and the owner's live check.
+   column goes green. Then W6 (README and docs; task written and critiqued, on hold until those
+   answers and a green run) and the owner's live check.
 6. Done: the README restructure, PR #89. The vhs recordings wait for ffmpeg and ttyd (apt needs
    sudo) and for a headless browser; see `plan/waiting-for-paulo.md`.
 Also done: the skill quotes the glob it passes to `--path` (PR #94, from the W4 review); the secret
@@ -44,6 +45,16 @@ The owner's look (`plan/look.md`) is on Monday during the day.
 After the feature freeze (Tuesday): a third blind grading on both models, the full live suite, the
 Python 3.9 run and CI, a final README pass against the final code, `./check`, and fixes for what
 those find. Only fixes after the freeze, no features.
+
+## Owner's answers, 2026-12-07 about 08:30 UTC
+- vhs may download its Chromium into `~/.cache/rod`; it goes on the installed list. The owner
+  installs ffmpeg and ttyd and says when; the recordings start then.
+- Native Windows: redaction (b) off, no mode 0600, and the three Windows-only failures: skip those
+  tests on Windows, with lines in docs/limits.md (task `plan/s8/win-w7/`). The carriage-return case
+  was checked first: not a bypass (see `plan/s8/win-w7/TASK.md`). Then the Windows README step (W6).
+- The timing test: 1.0 s locally, 2.0 s when `CI` is set (task `plan/s8/timing-ci/`).
+- Started now, in parallel: the third blind grading on both models against current main
+  (`plan/s8/blind-grading-3/`), and a final README pass (`plan/s8/readme-final/`).
 
 ## Decided while Paulo was away
 
@@ -87,7 +98,10 @@ undo.
 - `~/.local/bin/vhs`, v0.12.1, from github.com/charmbracelet/vhs releases, the
   `vhs_0.12.1_Linux_x86_64.tar.gz` asset, sha256 checked against that release's `checksums.txt`.
   Remove: `rm ~/.local/bin/vhs`.
-- Not yet: ffmpeg and ttyd from Ubuntu's apt (needs sudo, see `plan/waiting-for-paulo.md`).
+- ffmpeg and ttyd from Ubuntu's apt: being installed by the owner (2026-12-07). Remove:
+  `sudo apt-get remove ffmpeg ttyd` (then `sudo apt-get autoremove` for what they pulled in).
+- vhs's headless Chromium, downloaded by vhs (go-rod) into `~/.cache/rod` on its first run, allowed
+  by the owner 2026-12-07. Remove: `rm -rf ~/.cache/rod`.
 
 ## Earlier status
 
