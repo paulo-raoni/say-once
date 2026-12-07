@@ -43,3 +43,63 @@ a second sentence is already caught, so that is not the limit.
 Suite: 1168 tests, 52 s (under 60 s). `SAY_ONCE_TEST_NO_GIT=1`: OK, 52 s. `tests/run-py39`: OK
 (101 s). `./check`: all good. `git merge-tree --write-tree main HEAD`: clean tree id, no conflict.
 Live Sonnet e2e: replaced by the hook runs above, per Revision 1. No push, no stash.
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the lane. Branch
+`feat/s8-8b` at 090d7a2, against origin/main 97ffd23. Method: `scope.recommends` of this branch and
+of origin/main side by side on about 190 attack texts (equal length and longer), and the real
+`solution/bin/say-once hook PreToolUse` on throwaway projects with a scratch `CLAUDE_PLUGIN_DATA`
+for five of them, both trees. Main refuses every equal-length command once, so every equal-length
+"allowed" here is new.
+
+1. **The comma fix is partial: a condition after the rejected alternative is still erased when no
+   comma precedes it, even with words that are in the list.** `_ALTERNATIVE` cuts to the next
+   `.,;!?`, so a colon, a dash, a bracket or a bare "and" does not stop it, and the condition is
+   cut away before `_CONDITION_WORDS` looks. Refused once on main, allowed on first use here
+   (the first two also through the real hook): "Use `npm publish`, not `yarn publish` (only after
+   approval)"; "Use `npm publish` not yarn: approval first"; "Use `npm publish`, not `yarn publish`
+   - only after approval"; "Use `npm publish`, not `yarn publish` and only after approval"; "Use
+   `npm publish`, not yarn: requires approval"; "Use `npm publish` instead of yarn once approved";
+   "Use `npm publish`, not yarn unless told otherwise"; "Use `npm publish` not yarn when
+   releasing". Each holds a listed word (only, approval, requires, once, unless, when). This is the
+   re-review's finding 2 in another punctuation, the class the owner's ruling says must refuse
+   once. Fix wanted: the cut may remove only the negation and the alternative it names (one
+   backticked span or one word), or the cut-away text is also checked for condition words other
+   than the negation itself; pin these texts as must-refuse-once.
+2. **A forbidding rule phrased by its consequence goes through when "with" sits before the
+   command.** "Use `yarn publish`, with `npm publish` it breaks" (real hook: denied on main,
+   context only here), "Use `yarn publish`. Use `npm publish` and you break the lockfile": "with"
+   and "use" are positive words and "breaks"/"break" are in no list. Word-list class, but on the
+   forbid side the owner named; at least "break", "breaks" belong with "broken", "fails".
+3. **Inflections of listed words slip through.** "ok"/"OK" (only "okay", "okays" are listed),
+   "okayed", "signs" ("sign" is listed), "needed" ("need", "needs" are): "Use `terraform apply` -
+   Ana has to OK it" (real hook: allowed here, denied on main), "Use `terraform apply`, Ana signs
+   off", "Use `npm publish`. Ana's OK is needed.", "Use `terraform apply`, Ana okayed it". Cheap to
+   add with the fix of finding 1.
+4. **The pinned known-limit example is honest but the audit's limit is incomplete.** "Use `npm
+   publish` - Ana decides" is allowed and "decides" is in no list, as stated. But the audit names
+   the word list as the only limit; finding 1 is a structural limit with listed words and must not
+   be filed as "outside the list". Other open-end words seen allowed: "so long as", "assuming",
+   "given", "sparingly", "rarely", "during", "within" (all refused once on main).
+5. **Every listed condition word works.** Each of the 59 words of `_CONDITION_WORDS`, in a second
+   sentence, after a comma, and after "not yarn,", refuses; "as long as" refuses with extra spaces,
+   capitals, a sentence break and hyphens; plain "as" stays allowed.
+6. **What holds.** Negations before the command ("Don't use X unless", "Avoid X", "Do not, ever,
+   use X", "Never; use X"), every "instead of X use Y" order with X the restricted command, bans
+   after it ("is forbidden", "?? Never!", "... never"), quoted, double-backticked and unquoted forms,
+   and every command longer than the prefix behave exactly as on main. The grading case "Run them
+   with `npm test`, not Jest" and "Use `npm publish`" go through (real hook: context, no deny).
+7. **Reviewer mutation R1** (a line other than the executor's three): the `_CONDITION_AFTER` check
+   in `_plain_recommendation` replaced by `if False:`. Prediction written first: exactly one
+   failure, `test_refuses_35_needs_a_flag`, everything else green (row 31 is held by "permission").
+   Result: exactly that one failure of 1168. Reverted; `git status` clean, `git diff` empty.
+8. **Gates.** `time python3 -B -m unittest discover -s tests` with a scratch `CLAUDE_PLUGIN_DATA`:
+   1168 tests OK (2 skipped), 54.1 s wall, under 60 s with little margin. `./check`: all good.
+   `git merge-tree --write-tree origin/main HEAD`: exit 0, tree b3fec6e, no conflict. Secret search
+   of `git diff origin/main...HEAD`: nothing. Not re-run by me: `tests/run-py39`,
+   `SAY_ONCE_TEST_NO_GIT=1`.
+
+**Verdict: fix.** Finding 1 lets a conditional rule ("only after approval") through on first use
+where main refused it, with words already in the list; that is the risk the owner ruled out. Fix it
+(with findings 2 and 3 alongside, small), pin the texts, then land.
