@@ -18,3 +18,67 @@ Mutation: prediction, only the four "failed read-only part" shapes fail (`rg` is
 naming path). Disabled the error-line check; exactly those four failed. Reverted; diff shows no trace.
 
 Conflict with the task/contract: none. Not confirmed: live Claude Code run.
+
+## Landing review
+
+Reviewer: Opus 5.5, a fresh context that wrote none of the slice, 2026-12-07. Read TASK.md
+(Revision 1), the critique's "learn-compound" section, this audit and `git diff origin/main..HEAD`.
+Compared main's and the branch's chosen segment on about 70 hand-made PostToolUseFailure payloads
+(main's `failures.py` loaded from `git show origin/main`, scratch only, now removed). No live
+Claude Code run.
+
+**Verdict: fix round.** The slice fixes the graded defect and every critique shape, but "two
+runners in one command say nothing" leaves silent a set of common failures that main nudged
+about correctly, so the job "learn from what went wrong" gets weaker there.
+
+1. **Regression, unambiguous: the same missing tool named twice.** `uv sync && uv run pytest`,
+   `bun install && bun test`, `poetry install && poetry run pytest`, `make && make test`, each with
+   "bash: line 1: <tool>: command not found": main nudged the first segment (right: the shell
+   stopped there), the branch says nothing because the error names two segments. Every hit has
+   the same command word, so nothing is ambiguous. Wanted: when all hits share the named command,
+   take the first one.
+2. **Regression: an `&&` chain of two runners with an error that names no segment.** Main was
+   right, the branch is silent: `npm install && npm test` with npm install's "ENOENT ... no such
+   file or directory, open package.json"; `pip install -r requirements.txt && python3 app.py`
+   with "Could not open requirements file ... No such file or directory";
+   `python3 manage.py migrate && python3 manage.py runserver` with "can't open file";
+   `./gradlew build && ./gradlew test` with "./gradlew: No such file or directory";
+   `python3 app.py && touch done`; and, under pipefail, `python3 app/cli.py hello | tee out.log`,
+   `npm run build 2>&1 | tee build.log`, `python3 app.py | jq .` / `| sort | uniq -c` / `| cut` /
+   `| xargs echo`. Answer to the brief's question: `npm install && npm test` is covered when npm
+   test fails with a named "Missing script" (the branch nudges `npm test`, where main wrongly said
+   `npm install`), and silent when npm install itself fails with an unnamed error. Main was right
+   there only by its first-segment guess, which is also wrong in the same shape
+   (`npm run build && node dist/index.js` with "Cannot find module dist/index.js";
+   `./gradlew test || ./mvnw test`), so silence on true ambiguity is defensible. But the pipe
+   filters and helpers are not ambiguous: `tee`, `jq`, `sort`, `uniq`, `cut`, `xargs`, `touch`,
+   `mkdir`, `sleep`, `date`, `env` are neither read-only nor skip words, so each counts as a
+   second runner. Wanted: those helpers stop counting as candidates (a list beside `_READ_ONLY`,
+   for the fallback count only). Whether an unnamed `&&` chain of two real runners stays silent
+   or keeps main's first-segment guess is a direction call for the author, not the executor.
+3. **Confirmed better than main** (main wrong or silent, branch right): `ls app; python3 ...`,
+   `ls app && ...`, `test -f ... || ...`, `pwd && ...`, newline form, `pwd; ls; npm test`,
+   `git pull && npm test` (main said `git pull`), `git status && npm test`, `echo start; python3
+   app.py`, `cat x || npm test` with both errors, `mkdir -p build && cmake ..` (cmake named), and
+   no nudge for `ls nope && npm run build`, `cat missing.txt && make build`, `grep -q ... &&
+   ./deploy.sh`, `rg foo src && npm test`, `cd nope && npm test` (bash `line 1:` form).
+4. **Still false, not a regression (same as main):** `cd nope && npm test` with
+   "/bin/bash: line 1: cd: ..." or "bash: cd: ..." (the `_LINE_WORD` prefix takes no `/` and needs
+   `line N:`) and `source .venv/bin/activate && pytest` with the activate file missing nudge the
+   runner. Small; worth folding into the fix round.
+5. **Secrets: clean.** Eight shapes with a GitHub-style and an `sk-` token built at runtime, in a
+   command word, an argument, an env assignment, a `--token` value, a curl header and the error
+   text, through `on_PostToolUseFailure` and `main.build_output`: no token reached the output.
+   The nudge prints only the signature, which still goes through `segment_signature`.
+6. **Lists.** `pwd` added to `_READ_ONLY` (used only in `failures.py`); skip list unchanged;
+   `say-once` segments excluded from the count (critique point 4). See finding 2 for the missing
+   helpers.
+7. **Tests can fail.** The new file against main's code: 10 failures, as the audit says; the
+   `cd app && python3 ...` guard passes on main by design. Reviewer mutation (a different line
+   from the executor's): dropped `and not is_read_only(hits[0])` from the named-hit return.
+   Prediction written first: only the `rg foo src && npm test` subtest fails, all else green.
+   Result: exactly that subtest failed (suite: 1 failure in 1346). Reverted with `git checkout`;
+   `git diff HEAD --quiet` true and the line present again.
+8. **Gates.** `python3 -B tests/run_parallel.py` on the clean branch: 59 modules, 1346 tests,
+   0 failures, 2 skipped. (It also ran once under the mutation.) `./check` not run by the
+   reviewer. The audit matches the diff; no conflict with the contract found.
