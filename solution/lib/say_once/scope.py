@@ -344,11 +344,13 @@ _AFTER_BAN = frozenset((
 _CONDITION_WORDS = _BEFORE_BAN | _AFTER_BAN | frozenset((
     "ask", "asks", "approve", "approves", "approved", "approver", "once", "when", "whenever",
     "first", "needs", "need", "review", "reviewed", "sign", "signoff", "but", "friday", "fridays",
-    "do", "should", "must", "unless", "while", "then"))
+    "do", "should", "must", "unless", "while", "then", "provided", "pending", "okay", "okays"))
+# Phrases of the same kind that no single word can carry ("as" alone is too common).
+_CONDITION_PHRASES = ("as long as",)
 # Words that condition a command only when they follow it: "run them with `npm test`" is plain,
 # "run `npm test` with `--runInBand`" is not.
 _CONDITION_AFTER = frozenset(("with", "on", "in", "for", "from", "at", "by"))
-_ALTERNATIVE = re.compile(r"^[`'\"]*\s*[,;]?\s*(?:not|instead of|rather than)\b[^.;!?]*", re.I)
+_ALTERNATIVE = re.compile(r"^[`'\"]*\s*[,;]?\s*(?:not|instead of|rather than)\b[^.,;!?]*", re.I)
 _OPENERS = " `'\"("
 _WORD = re.compile(r"[a-z']+")
 _NEAREST = re.compile(r"([A-Za-z]+)$")
@@ -424,7 +426,9 @@ def _plain_recommendation(text, segment):
                 return False
         kept.append(part)
         at += 1
-    return not any(w in _CONDITION_WORDS for w in _words_of(" ".join(kept)))
+    whole = " ".join(_words_of(" ".join(kept)))
+    return not (any(w in _CONDITION_WORDS for w in whole.split())
+                or any(" %s " % ph in " %s " % whole for ph in _CONDITION_PHRASES))
 
 
 def keyword_in(keyword, text):
