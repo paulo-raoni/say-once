@@ -14,7 +14,8 @@ turns a rule that keeps being broken into a block that only you can lift.
 claude plugin install say-once --marketplace paulo-raoni/say-once
 ```
 
-Needs macOS or Linux and Python 3.9 or later. Start a new session after installing. Install details,
+Needs macOS, Linux, or Windows with Git for Windows (native Windows not yet run inside Claude Code), and
+Python 3.9 or later. Start a new session after installing. Install details,
 and what was and was not verified, are under [Install](#install); trouble is under
 [Troubleshooting](#troubleshooting).
 
@@ -36,14 +37,15 @@ forms.
 **Native Windows needs Git for Windows and Python 3.9 or later.** Claude Code runs a plugin's hooks
 through Git Bash on Windows (from Claude Code's hooks documentation), and say-once's wrapper then
 looks for Python as `py -3`, `python` or `python3` on the PATH that Git Bash sees; a `python` or
-`python3` inside a Microsoft Store `WindowsApps` folder is skipped, because it is the Store stub. If
+`python3` inside a `WindowsApps` folder is skipped: that is where the Microsoft Store's stub lives, and also
+the aliases of a Store-installed Python, so install Python from python.org, which brings `py`. If
 Git is installed somewhere unusual, Claude Code's own setting `CLAUDE_CODE_GIT_BASH_PATH` points to
 `bash.exe`. On native Windows without Git Bash, every hook exits 0 and prints nothing, so no tool call
 is blocked and say-once is off; this was run in real PowerShell 5.1 and 7, not yet inside Claude Code
 ([ADR 0018](docs/adr/0018-hooks-polyglot-line.md)). What was checked: the fast suite runs on Windows in
 CI (informational, it does not block a merge) and starts the wrapper through Git Bash. What was not: a
 live run inside Claude Code on native Windows. A few things differ there; see
-[Native Windows](docs/limits.md#known-limits). WSL2 keeps working as before.
+[Known limits](docs/limits.md#known-limits) (the Native Windows group). WSL2 keeps working as before.
 
 Built for macOS and Linux and, under Git Bash, native Windows; the tests run on all three in CI, and
 live runs were on Linux (WSL2). It needs Python 3.9 or later; details and the other requirements are in
@@ -152,7 +154,9 @@ install forms, an interactive session, live tests on macOS, a live run inside Cl
 - A rule held until anything other than a branch, a date, a path, a pull request or a git tag is not
   ended by the plugin; it asks you once per session.
 - `.say-once/` is for rules only: the store watcher deletes anything else there, including your notes.
-- Native Windows (Git Bash) has not been run inside Claude Code, and keeps no digest for redaction (b) and no mode 0600; see [Native Windows](docs/limits.md#known-limits).
+- Native Windows (Git Bash) has not been run inside Claude Code; there the `say-once` command keeps no digest for
+  redaction (b), files take the folder's access lists instead of mode 0600, and a same-size edit with its time
+  put back is missed by the rescan; see [Known limits](docs/limits.md#known-limits) (the Native Windows group).
 
 All of them, grouped by kind, are in [Known limits](docs/limits.md#known-limits).
 
