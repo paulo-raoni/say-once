@@ -338,6 +338,11 @@ _BEFORE_BAN = frozenset((
 _AFTER_BAN = frozenset((
     "forbidden", "banned", "prohibited", "disallowed", "deprecated", "wrong", "broken", "fails",
     "never", "requires", "approval", "only", "before", "after", "until", "unless", "if"))
+# At equal length (the command is the rule's whole `--command`) the rule goes through on first use
+# only when its whole text is one of a few plain shapes (an allow-list): anything else refuses once,
+# as it did before the owner's ruling of 2026-12-06. A deny-list of condition words cannot be closed.
+_VERB = r"(?:use|run|prefer|always use|always run)"
+_ALT = r"(?:`[^`]+`|[a-z0-9._-]+)"
 _OPENERS = " `'\"("
 _WORD = re.compile(r"[a-z']+")
 _NEAREST = re.compile(r"([A-Za-z]+)$")
@@ -368,8 +373,9 @@ def recommends(text, prefix, words):
 
     The owner's decision of 2026-12-05: a rule that names a command to use lets that command
     through on its first use, shown as context; "npm publish requires approval" and every other
-    restricted command still refuse once. True only when all hold. The segment is strictly longer
-    than `prefix`. The text holds it whole, after a space, a backtick, a quote or "(", ending at
+    restricted command still refuse once. True only when all hold. The segment is at least as long
+    as `prefix` (the owner's ruling of 2026-12-06: a recommended command equal to the rule's own
+    `--command` goes through on first use). The text holds it whole, after a space, a backtick, a quote or "(", ending at
     the text's end, before a backtick or a quote, before one of `,;:!?)`, or before ". ". The
     nearest word before it is a positive one (use, run, with, via, always, prefer). No word
     earlier in its sentence negates or conditions it (never, not, only, before, ask ...), and no
@@ -380,9 +386,11 @@ def recommends(text, prefix, words):
     except ValueError:
         want = prefix.split()
     segment = " ".join(words)
-    if not segment or len(words) <= len(want):
+    if not segment or len(words) < len(want):
         return False
     text = " ".join(text.split())
+    if len(words) == len(want):
+        return _plain_shape(text, segment)
     found = False
     start = text.find(segment)
     while start >= 0:
@@ -397,6 +405,20 @@ def recommends(text, prefix, words):
             found = True
         start = text.find(segment, start + 1)
     return found
+
+
+def _plain_shape(text, segment):
+    """The equal-length rule: the whole text is "<verb> [them|it with] <cmd>", optionally with one
+    rejected alternative after it, or "instead of <alt>, <verb> <cmd>". `<cmd>` is the backticked
+    segment; `<alt>` is one backticked command or one bare word. Nothing else goes through."""
+    cmd = "`(?-i:%s)`" % re.escape(segment)
+    core = r"%s (?:(?:them|it) with )?%s" % (_VERB, cmd)
+    shape = r"(?:%s(?:%s %s)?|instead of %s, %s)\.?" % (
+        core, r"(?:, not| not| instead of| rather than)", _ALT, _ALT, core)
+    m = re.fullmatch(shape, text, re.I)
+    if not m:
+        return False
+    return ("`%s`" % segment) not in re.sub(core, "", text, count=1, flags=re.I)
 
 
 def keyword_in(keyword, text):

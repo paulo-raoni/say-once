@@ -13,9 +13,13 @@ case "$0" in
 esac
 root=$(cd -- "$here/.." 2>/dev/null && pwd -P) || root=
 
-# good PY: true when PY runs and is 3.9 or newer.
-good() {
-  "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1
+# usable PY: a candidate is only checked for being executable here. Its version is checked by the
+# entry itself (lib/say_once_run.py), so a normal call starts Python once. A too-old Python hands
+# back to this wrapper with SAY_ONCE_INTERNAL_SKIP naming it, and the next candidate is tried.
+skip=${SAY_ONCE_INTERNAL_SKIP-}
+usable() {
+  [ -x "$1" ] || return 1
+  case ":$skip:" in *":$1:"*) return 1 ;; esac
 }
 
 py=
@@ -26,14 +30,14 @@ if [ "$(uname -s 2>/dev/null)" = Darwin ] && [ "${SAY_ONCE_TEST_ONLY_NO_FIXED_PY
   # Never touch the /usr/bin/python3 shim unless the Command Line Tools are installed:
   # without them it opens an install dialog.
   for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
-    if [ -x "$c" ] && good "$c"; then py=$c; break; fi
+    if usable "$c"; then py=$c; break; fi
   done
   if [ -z "$py" ] && [ -x /usr/bin/python3 ] && [ -x /usr/bin/xcode-select ] &&
-    /usr/bin/xcode-select -p >/dev/null 2>&1 && good /usr/bin/python3; then
+    /usr/bin/xcode-select -p >/dev/null 2>&1 && usable /usr/bin/python3; then
     py=/usr/bin/python3
   fi
 else
-  c=$(command -v python3 2>/dev/null) && good "$c" && py=$c
+  c=$(command -v python3 2>/dev/null) && usable "$c" && py=$c
 fi
 
 if [ -z "$py" ] || [ -z "$root" ] || [ ! -f "$root/lib/say_once_run.py" ]; then
@@ -46,6 +50,14 @@ if [ -z "$py" ] || [ -z "$root" ] || [ ! -f "$root/lib/say_once_run.py" ]; then
   fi
   exit 0
 fi
+
+# The entry hands back to this wrapper (os.execv of /bin/sh on it) when this Python is too old; it
+# reads these three variables and removes them before it imports say-once.
+here_abs=$(cd -- "$here" && pwd -P) || here_abs=$here
+SAY_ONCE_INTERNAL_PY=$py
+SAY_ONCE_INTERNAL_WRAPPER=$here_abs/${0##*/}
+SAY_ONCE_INTERNAL_SKIP=$skip
+export SAY_ONCE_INTERNAL_PY SAY_ONCE_INTERNAL_WRAPPER SAY_ONCE_INTERNAL_SKIP
 
 # -s: no user site-packages; -E: no PYTHON* variables; -B: no bytecode. Run as a script, so the
 # current folder never lands on sys.path.

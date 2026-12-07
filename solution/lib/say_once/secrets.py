@@ -353,7 +353,12 @@ _GIT_TIMEOUT = 1.0        # for one call
 _ENV_SUBSTRING_MIN = 7    # a shorter .env value is not matched inside a hash
 _PARTIAL_KEYS = r"^(extensions\.partialclone|remote\..*\.promisor)$"
 _now = time.monotonic
-_GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {}}
+# lstat calls one hook or command may make for the path exception. A rescan writes its result back
+# to the rule file, and the scrubber cannot tell that from display text, so the cap must not be
+# reached by honest rules: 1024 misses cost about 1 ms. Past it a segment is redacted (fail closed).
+_STAT_MAX = 1024
+_GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {},
+        "stats": 0, "stat_cache": {}}
 
 
 def set_project_root(root):
@@ -367,7 +372,8 @@ def set_project_root(root):
     work ends. Every secrets.scrub call in a hook or a command runs between the two. Any call
     outside them (a unit test, any other caller of the library) has no root set: every
     candidate is redacted, exactly as before this check existed."""
-    _GIT.update(root=root, calls=0, spent=0.0, stopped=False, partial=None, cache={})
+    _GIT.update(root=root, calls=0, spent=0.0, stopped=False, partial=None, cache={},
+                stats=0, stat_cache={})
 
 
 def _git(args):
@@ -443,15 +449,106 @@ def _redacted(seg):
     return _looks_entropic(seg) and not _is_commit(seg)
 
 
-def _entropic_run(run, before):
-    """Return the run with high-entropy parts replaced, and whether any were."""
+# The owner's decision of 2026-12-06: a path whose random-looking segment exists on disk is not
+# redacted for looking random. Only the entropy pass asks; the .env values and the token shapes
+# run before it and stay redacted. Only paths inside the project root are looked at (never "~" or
+# another absolute path: a stat on a hung mount cannot be timed out), and at most _STAT_MAX lstat
+# calls are made per hook; past that, the segment is redacted as before. No root known: redacted.
+_PATH_STOP = " \t\r\n\"'`<>()[]{},;|&"
+
+
+def _inside_root(path):
+    """The normalised path when it names something inside the project root, else None."""
+    root = _GIT["root"]
+    if not root or not path or any(c in path for c in "*?[~\0"):
+        return None
+    root = os.path.normpath(root)
+    full = os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
+    if full == root or not full.startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    return full
+
+
+def _lstat(path):
+    os.lstat(path)
+
+
+def _exists_in_root(path):
+    full = _inside_root(path)
+    if full is None:
+        return False
+    cache = _GIT["stat_cache"]
+    if full not in cache:
+        if _GIT["stats"] >= _STAT_MAX:
+            return False
+        _GIT["stats"] += 1
+        try:
+            _lstat(full)
+            # lstat follows a link in the middle of the path: keep only what resolves inside.
+            real, base = os.path.realpath(full), os.path.realpath(_GIT["root"])
+            cache[full] = real.startswith(base.rstrip(os.sep) + os.sep)
+        except (OSError, ValueError):
+            cache[full] = False
+    return cache[full]
+
+
+_TRUST = {"on": False}
+
+
+class trusting(object):
+    """Inside `with trusting():`, a path whose random-looking segment would be redacted is kept as
+    if it existed. The store uses it for one field it knows say-once itself wrote, byte for byte
+    (the owner's answer of 2026-12-07). It is only the random-name step: the .env values, the
+    token shapes, the password pass and every other pass run as always, and a segment equal to or
+    holding a .env value is still redacted (the `_env_collides` check in `_kept_path` runs first).
+    No project root known: still redacted."""
+
+    def __enter__(self):
+        self._was = _TRUST["on"]
+        _TRUST["on"] = True
+
+    def __exit__(self, *exc):
+        _TRUST["on"] = self._was
+
+
+def _kept_path(prefix, segments, i):
+    """Whether segment i of a run is the end of a path that exists in the project: the text before
+    the run in the same token, then the run's segments up to and including this one."""
+    root = _GIT["root"]
+    if not root:
+        return False
+    head = segments[:i + 1]
+    if "=" in head[0]:
+        head = [head[0].rsplit("=", 1)[1]] + head[1:]
+        prefix = ""
+        # Only the part after the "=" was asked about: what is joined to it is judged on its own.
+        left = [part for part in segments[0].rsplit("=", 1)[0].split("=") if part]
+        if any(_redacted(part) for part in left + [segments[0].rsplit("=", 1)[0]]):
+            return False
+    if _env_collides(head[-1], root):
+        return False
+    if _TRUST["on"]:
+        return True
+    return _exists_in_root(prefix + "/".join(head))
+
+
+def _entropic_run(run, before, prefix=""):
+    """Return the run with high-entropy parts replaced, and whether any were. `prefix` is the text
+    before the run in the same token (a path's start), used only to ask whether a path exists."""
     if "/" in run:
         segments = run.split("/")
         path_shape = (run.startswith("/") or before in (".", "~")
                       or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg))
         if path_shape:
-            out = [SECRET if _redacted(seg) else seg for seg in segments]
+            out = [SECRET if _redacted(seg) and not _kept_path(prefix, segments, i) else seg
+                   for i, seg in enumerate(segments)]
             return "/".join(out), out != segments
+        if _redacted(run):
+            last = max(i for i, seg in enumerate(segments) if seg) if any(segments) else 0
+            if _kept_path(prefix, segments, last):
+                return run, False
+            return SECRET, True
+        return run, False
     if _redacted(run):
         return SECRET, True
     return run, False
@@ -965,7 +1062,10 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     if use_entropy:
         def ent(m):
             before = text[m.start() - 1] if m.start() else ""
-            out, found = _entropic_run(m.group(0), before)
+            a = m.start()
+            while a and text[a - 1] not in _PATH_STOP:
+                a -= 1
+            out, found = _entropic_run(m.group(0), before, text[a:m.start()])
             if found:
                 hits.add("high-entropy string")
             return out
