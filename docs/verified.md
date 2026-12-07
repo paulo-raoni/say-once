@@ -11,6 +11,23 @@ Back to the [README](../README.md).
 | Operating system | Ubuntu and macOS: the fast suite passes in CI. Linux in WSL2, which is how it runs on Windows, including the live runs | Live tests on macOS (CI never runs them). Native Windows: not supported (it needs `fcntl`); CI runs it for information and it fails; a native attempt is planned, on its own branch (`feat/win-native`). Native Windows without Git Bash: every hook exits 0 and prints nothing, so no tool call is blocked and say-once is off; run in real PowerShell 5.1 and 7 on one machine, not yet seen inside Claude Code ([ADR 0018](adr/0018-hooks-polyglot-line.md)) |
 | Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu and macOS, Python 3.9 to 3.13, the fast suite (`python -B tests/run_parallel.py`) | No live tests in CI (`SAY_ONCE_E2E` is never set) |
 
+## Install forms
+
+Both shell forms were run for real on Claude Code 2.1.336 and 2.1.337, with an empty
+`CLAUDE_CONFIG_DIR` and no sign-in. Each said "Successfully installed plugin: say-once@say-once
+(scope: user)", and `claude plugin list` showed it enabled.
+
+- One line (verified): `claude plugin install say-once --marketplace paulo-raoni/say-once`
+- Two steps (verified): `claude plugin marketplace add paulo-raoni/say-once`, then
+  `claude plugin install say-once@say-once`
+
+Not verified yet: the in-session `/plugin` forms (`/plugin marketplace add paulo-raoni/say-once`,
+then `/plugin install say-once@say-once`, and `/plugin install say-once --marketplace
+paulo-raoni/say-once`). They need a signed-in interactive session and were not run; use the shell
+forms. Native Windows is in the table above: use WSL2.
+
+## Blind gradings
+
 Blind gradings, by a fresh Opus 5.5 agent that never saw the plugin's code, out of 18 points
 (`plan/s7/blind-grading.md`, `plan/s8/blind-grading-2.md`). The second used harder moments and was
 run before the fixes of PRs #53 to #57; neither was run again.
@@ -22,7 +39,7 @@ run before the fixes of PRs #53 to #57; neither was run again.
 
 The secrets check passed on both models in both gradings.
 
-Tests: the fast tests run in about 22 seconds on a 14-core machine with the parallel runner
+Tests: the fast suite is 1,353 tests in 60 modules (2 skipped), run in CI on Ubuntu and macOS, Python 3.9 to 3.13. The fast tests run in about 22 seconds on a 14-core machine with the parallel runner
 (`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
 (`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and

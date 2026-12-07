@@ -14,7 +14,7 @@ Back to the [README](../README.md).
 | `say-once block` | Print the CLAUDE.md block as it should be now |
 | `say-once check` | List each file and line that breaks a rule saved with `--forbid`; exit 1 when any does |
 | `say-once tidy` | Report duplicates, contradictions and repeated CLAUDE.md lines |
-| `say-once status` | Show the Python, project root, rules folder and rule counts; read-only |
+| `say-once status` | Show the Python, project root, rules folder and rule counts, with a "Hooks ran this session" line; read-only |
 | `/say-once:status` | Slash command: the same screen |
 | `/say-once:rules [--all]` | Slash command: list the rules, with who, when and why |
 | `/say-once:forget <id> [--why "..."]` | Slash command: retire a rule |

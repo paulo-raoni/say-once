@@ -234,6 +234,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
   `.say-once/`, or else the current folder (with git, the first folder that holds `.say-once/` or
   `.git`). Without git, `--until-branch` never ends, rules carry no git name, every commit hash stays redacted and written rules get no `git blame` date; the rest works.
-- **A refusal you did not expect:** the message names the rule and its why. If the change follows
-  the rule, retry; the retry goes through. To see every rule, run `/say-once:rules --all`.
-- **The in-session install forms:** not verified yet; see [Install](../README.md#install).
+- **A refusal you did not expect:** the message names the rule and its why. For a first-time
+  reminder, if the change follows the rule, retry; the retry goes through. A block stays until
+  `/say-once:unblock`. A refusal that names no rule (an edit inside `.say-once/`, a secret headed for
+  CLAUDE.md, or Claude trying to lift a block itself) is not lifted by retrying. To see every rule,
+  run `/say-once:rules --all`.
+- **The in-session install forms:** not verified yet; see [Install forms](verified.md#install-forms).
