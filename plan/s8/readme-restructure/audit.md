@@ -109,3 +109,119 @@ edit (docs only change).
 ## Conflicts with the contract
 
 The task asks for the Windows planning time; Revision 1 and critique 5 drop it; followed the revision.
+
+## Landing review
+
+Reviewer: Opus 5.5 (`claude-opus-5-5`), fresh context, did not write the lane. Reviewed 816e71f
+against origin/main d216744. I checked README.md and the changed sentences myself. Three Opus 5.5
+helper contexts each checked one group of pages against the code: how-it-works; storage, secrets,
+commands and permissions; limits, verified and design. Each ran the CLI and hooks in its own scratch
+project with its own `CLAUDE_PLUGIN_DATA`, using `python3 -B`. I re-ran every FALSE finding below,
+by code reading or by a run.
+
+### Gates and checks (all pass)
+- `./check`: all PASS (README 154 lines).
+- `git merge-tree --write-tree HEAD origin/main`: clean.
+- The diff touches only README.md, `docs/*.md` (new) and this audit. No secrets in the diff: the
+  matches are documented examples moved from main.
+- My own nothing-lost script (paragraphs, list items and table rows, normalized):
+  - 180 units, 9 unmatched. They are the same 9 the audit lists: Contents, the Windows sentence, the
+    GIF slot, the job 2 bullet, the Operating system row, the Tests paragraph, the first limit under
+    "Reminders and blocks", and "Seventeen" changed to "Eighteen".
+  - Dropping one line from a copy of `docs/secrets.md` raised the count to 10.
+- My own link check: 51 relative links, 0 bad. A planted `#a-rule-life` gave 1 bad.
+- All five badges are present. The README is 154 lines and reads well as a pitch, install and
+  try-it.
+- Behaviour I ran myself:
+  - The refuse-once on a `generated/**` write; the retry goes through.
+  - "Use `npm test`" passes as context.
+  - `CLAUDE_ENV_FILE` gets one `export SAY_ONCE_PROJECT=` line.
+  - The `--help` command list matches.
+  - `recommends` gives True for "not yet", "not locally", "use them with" and "Instead of yarn, use";
+    it gives False for "Please use" and an unbackticked "use npm test".
+- Verified true: the Windows facts (ADR 0018, the `fcntl` import at `state.py:11`, the
+  `feat/win-native` branch), 1,171 tests (one helper's run: 1171 OK, 2 skipped), 18 ADRs, and the
+  CI matrix (Ubuntu and macOS, Python 3.9 to 3.13, Windows informational).
+
+### Findings introduced by this lane (fix before landing)
+1. **docs/limits.md:25-26**: "Any other wording of a rule on `npm test` that says "use npm test"
+   still refuses it once."
+   - False. The sentence before it gives only "Use `npm test`" and "Use `npm test`, not
+     `yarn test`", so "any other wording" takes in shapes that do go through.
+   - These return True from `scope.recommends` (`scope.py:344-345` and `410-421`): "Always use
+     `npm test`.", "Run `npm test`", "Prefer `npm test`", "Use it with `npm test`", "Use `npm test`
+     rather than yarn" and "Instead of yarn, use `npm test`".
+   - A hook run on "Always use `npm test`." gave context, not a refusal.
+   - Fix: say "Any wording outside the plain shapes (listed in
+     [How it works](how-it-works.md#2-bring-it-back-where-it-belongs)) still refuses it once."
+2. **docs/limits.md:213**: "Nothing in this README describes the rest as working."
+   - False after the move: this page is not the README.
+   - Fix: "on this page" or "in these docs".
+
+### False sentences moved unchanged from main (true on neither branch)
+Each of these is word for word on main, so this lane did not cause them. They are listed so the
+"moved facts are still true" check is complete. Because the task says "text unchanged", I recommend
+fixing them in a follow-up docs slice rather than widening this one. That is the planner's call.
+
+3. **docs/how-it-works.md:111-113**: "...ends when you say "PR #42 was merged" in a message that is
+   not a question and does not say "not yet"..."
+   - The check runs per sentence: "PR #42 was merged. Can you check the build?" ends the rule.
+   - Many more words than "not yet" stop it: `_NOT_DONE` at `expire.py:1077` (may, will, should,
+     revert ...).
+4. **docs/how-it-works.md:98-99** (and the Mermaid edge at line 29): "A rule whose `anchors` path is
+   gone is marked `stale`."
+   - It is stale only when the path is absent from the default branch, not gitignored, and the rule
+     is not enforced (`expire.py:778-781`).
+   - An uncommitted `git rm` gives an ask line, and the rule stays active.
+5. **docs/how-it-works.md:122-123**: "A failing test run that is piped to `tail` ... its output is
+   read for the failure instead."
+   - Test-runner results are excluded on purpose (`failures.py` `_RUNNER_RESULT`, around line 383).
+     Only a cannot-run marker is read.
+   - A piped failing `npm test` gave no nudge; "Missing script" gave one.
+6. **docs/storage.md:100-101**: "without one every hook exits 0 and says "say-once is off"".
+   - Only the SessionStart hook says it, plus `say-once status`. The other hooks print nothing
+     (`bin/say-once:40-47`).
+7. **docs/storage.md:127**: "(PRs #50 to #57)".
+   - `solution/lib` was also changed after the measurement by #46, #47, #49, #64-#69, #73-#75 and
+     #87 (`git log --first-parent`).
+8. **docs/secrets.md:16**: "Without git, every hash stays redacted."
+   - A hash of up to 20 hex characters stays readable: `scrub('commit 6238bdc7fe6f9582af3c')` is
+     unchanged.
+   - 24 characters and up become `[secret]`.
+9. **docs/commands.md:10**: "`--all` adds retired, expired and superseded ones".
+   - It also adds stale ones (`remember.py:426`, `store.list(None)`), and `say-once status` itself
+     says "stale".
+   - The same gap is in `solution/commands/rules.md` and the `--help` text.
+10. **docs/limits.md:27**: "A longer command that the rule's text names runs at once."
+    - Only when the text recommends it: "Never run `npm test -- --ci`" on `npm test` is denied
+      (`scope.py:353-367`).
+11. **docs/limits.md:204**: "Without Python 3.9+, `say-once` exits 0 silently".
+    - `say-once status` prints the off line (`bin/say-once:44-46`). limits.md:221 and README:109-110
+      say so correctly.
+12. **docs/limits.md:133-135**: "A `Bearer` token of 8 to 19 letters in one case with no digit is
+    read as prose and kept".
+    - All capitals is scrubbed: `scrub('use Bearer ABCDEFGHIJK here')` gives `Bearer [secret]`.
+    - Only lower-case or Capitalized runs are kept.
+13. **docs/limits.md:179-180**: "not through a glob, a variable or after `cd`"
+    - A variable is caught: `f=notes.txt; cp $f CLAUDE.md` is denied by the `$`-expansion rule
+      (`guard.py:16-19`).
+
+### Not checkable from code (not marked true)
+- The install runs on 2.1.336 and 2.1.337.
+- The in-session `/plugin` forms ("the owner tests them on Monday", README:35-36, which goes stale).
+- Live runs on WSL2 and on Sonnet 5.5 and Opus 5.5, and the blind-grading claims.
+- `test_s3_failures` failing on Sonnet (already flagged in the audit).
+- Claude Code behaviour: the `say-once-inline` id, `say-once` on PATH, pre-approval lasting a turn,
+  auto mode, and forget or supersede from the skill asking in Manual mode (only unblock was checked
+  live).
+- Everything about what the model does (how-it-works lines 14, 41, 55-60, 135-136 and 152-153).
+
+### Minor (no fix needed to land)
+- The audit's line counts are a few lines low: how-it-works is 161, limits 232, permissions 19 and
+  verified 29.
+- docs/secrets.md and docs/commands.md repeat their title as an H2 (`# Secrets` then `## Secrets`).
+- README:19 and :44 both say "Start a new session after installing".
+
+### Verdict: fix
+Fix findings 1 and 2, two one-line changes in docs/limits.md, then land. Findings 3 to 13 were
+already false on main. They go to a follow-up docs slice unless the planner chooses to fold them in.
