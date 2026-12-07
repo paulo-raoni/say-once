@@ -103,3 +103,56 @@ python3`) and leave the same-tool shapes green; result matched, 5 failures. Reve
 against the working copy shows nothing left. Replaced my own round-one test
 `test_two_runners_stay_ambiguous` (it pinned the silence the decision removes); no existing test
 changed. Gates: see the commit.
+
+## Re-review
+
+Reviewer: Opus 5.5, a fresh context that wrote none of the slice or its fix, 2026-12-07. Read
+TASK.md (Revision 2), the landing review, the fix round and `git diff d1ec173..HEAD`. Compared
+main's and the branch's nudge through the real `on_PostToolUseFailure` and `main.build_output`
+(fresh project and session per payload; main from the frozen fixture), scratch only, now removed.
+No live Claude Code run.
+
+**Verdict: not yet.** Every shape the landing review and Revision 2 list now nudges as main does or
+better, but one common shape is still quieter than main: a fallback chain where both parts fail.
+
+1. **Regression, still open: two different named failures.** When the error names segments that run
+   different commands, `_failed_segment` returns None; main nudged its first segment, which did
+   fail. Silent on the branch, main right: `uv run pytest || python3 -m pytest` (uv not found, no
+   module pytest), `npm test || yarn test` (missing script, yarn not found), `python3 -m pytest ||
+   pytest`, `pnpm test || npm test`; the same holds for `;`. Under `||` and `;` the first named hit
+   always ran and failed. Wanted: with several named hits, take the first one that is not
+   read-only (or main's first-segment guess when it is among the hits), not None. Revision 2's
+   text speaks of the unnamed case only; its rule "never quieter than main" covers this one.
+2. **Quieter, defensible:** `python3 app.py | tee out.log` with a traceback and a "tee: out.log:
+   Permission denied" line is silent (a helper's line silences the runner that also failed);
+   `mkdir -p out && touch out/x` with a touch error is silent where main wrongly blamed `mkdir`.
+   The five `cd`/`source`/`.` shapes are silent as Revision 2 asks.
+3. **Review shapes (38 payloads):** all of findings 1 to 3 of the landing review match main or
+   beat it; the 17 parity shapes give the same signature as main.
+4. **Own shapes (47 payloads):** build tools, package managers, test runners, pipes, `&&`/`;`/`||`,
+   subshells, `cd` chains, env prefixes, `time`. 31 same as main; 6 quieter (findings 1 and 2); 9 differ, each naming the segment
+   the error proves failed (`npm ci && npm run build` → `npm run build`, `sleep 5 && ./run.sh` →
+   `./run.sh`, `date && python3 app.py`, `npm test && make deploy` → `make deploy`); 1 louder and
+   correct (`which node && node index.js`). The branch never named a segment that did not fail.
+   Pre-existing, same class as main: `(cd app && npm test)` gives the signature `npm test)` (main
+   gave `(cd app`); parentheses are not split.
+5. **Frozen reference:** `tests/fixtures/failures_main_484691c.py` is byte-identical to
+   `git show 484691c:solution/lib/say_once/failures.py` (`cmp`), and `failures.py` is unchanged
+   from 484691c to origin/main. Nothing under `solution/` names it; only the test loads it.
+6. **Secrets: clean.** 18 payloads with a GitHub-style and an `sk-` token built at runtime (command
+   word, argument, env assignment, `--token`, curl header, error text, through the new same-tool,
+   fallback and `cd` paths): no token or its prefix reached the output.
+7. **Replaced test:** `test_two_runners_stay_ambiguous` came from the round-one commit 98a6279;
+   `tests/test_s8_learn_compound.py` does not exist on origin/main. No existing test was changed.
+8. **Mutation (a different line from the executor's):** `_LINE_WORD.match(_SHELL_PREFIX.sub("",
+   line))` to `_LINE_WORD.match(line)`. Prediction written first: 5 subtests fail (the four in
+   `test_cd_and_source_lines_name_that_segment` and the `cd nope` one in
+   `test_a_failed_read_only_part_gives_no_nudge_for_the_rest`), all else green. Result: 3 failed.
+   With fresh state per payload all 5 shapes do nudge under the mutation, so two subtests were
+   masked: the loop in `ShellBuiltinFailed` keeps one session, so once a subtest nudges `npm test`
+   or `pytest`, the next one with the same signature is deduplicated and passes. Finding (too few
+   failures): call `self.setUp()` per subtest, as `test_a_read_only_probe_before_the_runner_is_skipped`
+   does. Reverted with `git checkout`; `git diff HEAD --quiet` true, the line present again.
+9. **Gates.** `python3 -B tests/run_parallel.py` on the clean branch: 59 modules, 1349 tests,
+   0 failures, 2 skipped. `./check` not run by the reviewer. The fix round says "Gates: see the
+   commit", but the commit message records no gate results.
