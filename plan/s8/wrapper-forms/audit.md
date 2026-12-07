@@ -84,3 +84,84 @@ leaves working. Finding: that case had no test on main; the new ones now cover i
 - Conflict between task and contract: none found.
 - Printf/echo text is read as a whole (`printf 'rm %s' CLAUDE.md` is read as `rm %s CLAUDE.md`, which
   is stricter, not exact).
+
+## Landing review
+
+Reviewer: Opus 5.5, fresh context, wrote none of this slice. 2026-12-07. Read TASK.md (Revision 1),
+`critique.md`, this audit and `git diff origin/main..HEAD`. Method: about 300 commands through the
+real PreToolUse hook (`solution/bin/say-once hook PreToolUse`, subprocess), once on a `git archive`
+of origin/main and once on this branch, in three projects: a blocked CLAUDE.md line (the `Lifting`
+setup, plus `sub/CLAUDE.md`, `sub_link -> project root`, `d/l -> d2`), and a plain project with a
+token in `notes.txt` (secret check) and `.say-once/rules/` (store guard). Each attack form was then
+run in real bash in a scratch git project, no hooks, with the fake token built at run time.
+
+### Verdict: fix round
+
+The line guard work is real and correct for the forms it names, and no new false positive was
+found. Two things keep it from landing: a command of under 1 KB now makes the hook run for many
+seconds (and 10 KB for minutes), on every Bash call in every project, and one store-guard form that
+main refuses is now allowed.
+
+### Findings
+
+1. **Worst-case time is unbounded (blocker).** `fed_texts` takes a heredoc with no closing
+   delimiter as running to the end of the command, does not skip lines it has already taken as a
+   body, and each body is read again up to depth 3. `"ls\n" + "bash <<E\n" * N` through the hook,
+   plain project (secret check, no gating): N=40 0.9 s, N=80 8.4 s; with a blocked line 1.5 s and
+   12.4 s; at 10 KB (N=1100) the hook did not answer within 150 s on either setup; main answers in
+   0.12 s. With a blocked line, `mv CLAUDE.md x\n` + the same ladder is refused by main at once and by
+   the branch only after the long wait, and a hook killed for time lets the call through. The
+   audit's timing used commands that do not hit this. Fix wanted: a heredoc body is the lines up to
+   its delimiter, and those lines are not read again as top-level lines; bound the total work
+   (each body read once, a cap on texts per call); add a test that the 10 KB ladder answers through
+   the hook in well under a second.
+2. **Store guard regression: `env -S rm -rf .say-once`.** Refused on main, allowed on the branch; in
+   real bash it deletes the store. Cause: `_PREFIX_VALUED["env"]` holds `-S`/`--split-string`, so the
+   reader skips `rm` as a value, then skips `-rf` as an option. `-S` takes the command itself. Fix
+   wanted: drop `-S`/`--split-string` from the valued set and read their value as the start of the
+   command (split on spaces); that also closes `env -S 'rm CLAUDE.md'` and `env -S 'rm -rf
+   .say-once'`, open on main and the branch and both real deletions. Test all three.
+3. **A NUL byte now fails open in more places.** `mv CLAUDE.md x; rsync a <NUL>`, `...; bash -c "rm
+   <NUL>"`, `git -C <NUL> rm foo; mv CLAUDE.md x`, `find <NUL> -name x -delete; mv CLAUDE.md x`: main
+   refuses, the branch allows, because `_real` raises on the NUL and `on_PreToolUse` returns None for
+   the whole call. Main already fails open the same way for `mv CLAUDE.md x; rm <NUL>`. Likely not
+   reachable (Python refuses a NUL in argv; how Claude Code spawns bash was not checked, it was not
+   started). Fix wanted: `_real` never raises (a path it cannot resolve is kept as a hit, so the
+   line guard fails closed), with a test for the `rm <NUL>` and `rsync` forms.
+4. **Seven malformed git forms main refused are now allowed:** `git --git-dir rm CLAUDE.md`,
+   `--work-tree`, `--namespace`, `--exec-path`, `--config-env`, `--super-prefix`, `git -c rm
+   CLAUDE.md`. Real git does not remove the file with any of them (checked: file kept), so no code
+   fix; say in this audit that "only stricter" holds in effect, not word for word.
+5. **`git -C` through a link and `..` is missed.** `git -C d/l/.. rm CLAUDE.md` (`d/l` a link to
+   `d2`) deletes the root CLAUDE.md in real git and is allowed on main and the branch: `_git_sub`
+   applies `normpath` before the link is resolved. Fix wanted: join without `normpath` and let
+   `_real` resolve it; test. `-C` to a link to the root itself is handled: `git -C sub_link rm`,
+   `-C ./sub_link/`, `-C sub_link -C .`, `git -C sub rm ../CLAUDE.md` are refused and do delete in
+   real git; `git -C sub rm CLAUDE.md` (another folder's file) stays allowed.
+6. **Forms the task names that stay open.** The secret check does not read xargs's fixed arguments
+   (`_Info` calls `_command_words` without `xargs=True`): `xargs cp notes.txt CLAUDE.md` copies the
+   token in real bash and is allowed on both. `exec -a NAME` takes a value the reader does not skip:
+   `exec -a foo rm CLAUDE.md` deletes and is allowed on both. Fix wanted: read xargs in the secret
+   check (mind `_Info`'s raw-word alignment) and add `-a` for `exec`, or name both in the limits line.
+7. **Audit nit.** `rsync /dev/null CLAUDE.md` does nothing in real rsync (it skips a non-regular
+   file); keep it refused, but show `rsync -a other.md CLAUDE.md` as the example.
+
+### Checked and fine
+- Every form in the audit's table that I ran in real bash did what is feared (file gone or token
+  copied), 41 line-guard forms, 13 secret forms, 9 store forms; `sudo` forms not run (no password).
+- False positives: about 110 ordinary commands (sudo apt-get, timeout/env/nice npm test, xargs,
+  find -delete/-exec, git rm/mv/-C/-c, rsync, curl|sh, echo|sh, heredocs to bash in CI-style
+  scripts, eval "$(ssh-agent -s)") with a blocked line and in a plain project: none newly refused.
+  Newly refused were only `find . -name '*.md' -delete -path './docs/*'` (really deletes CLAUDE.md)
+  and `timeout 5 cp other.txt CLAUDE.md` with a blocked line (overwrites it, like plain `cp`).
+- The unblock path is unchanged: `UNBLOCK_OK` is per rule id and read before any Bash parsing; the
+  new reader only adds paths. Fuzzing `_bash_paths`, `fed_texts`, `wrapped_texts` and
+  `bash_writes_store` with 60 000 random token strings raised nothing.
+- `scope.split_pipeline` is additive; `_tokens` and `split_segments` are untouched; its one caller is
+  `guard.fed_texts`.
+- Mutation (reviewer, a different line from the executor's): `enforce._find_removals`, `acts =
+  "-delete" in words or any(...)` to `acts = any(...)`. Predicted before: the 4 `-delete` subtests of
+  `test_find_forms` fail, the 3 `-exec` ones and everything else stay green. Result: exactly those 4
+  failures, 1357 tests otherwise green. Reverted with `git checkout`; `git status` empty and the line
+  is back.
+- `python3 -B tests/run_parallel.py`: 59 modules, 1357 tests, 0 failures, 24.4 s.
