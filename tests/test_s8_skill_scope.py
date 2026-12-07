@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -34,25 +35,26 @@ class ByHint(unittest.TestCase):
         r = run("supersede", "x", "--by")
         self.assertNotIn("--said-by", r.stderr)
 
-    def test_hint_in_cli_is_printed_and_own_text_is_main_snapshot(self):
-        # The hint is read from the real stderr, and own_text of the real modules is compared with
-        # a snapshot of main's (tests/fixtures/s8_skill_scope_own_text.json, one string per line).
+    def test_hint_is_not_an_own_text_entry(self):
+        # The hint is read from the real stderr; own_text (all real modules) must hold no entry
+        # with the hint or its tail. ("who decided it" is excluded: remember.py's help has it.)
         r = run("add", "--by", "x", "--text", "x")
-        self.assertIn("goes in --said-by", r.stderr)
+        m = re.search(r"; (--by is .*? goes in --said-by|--by is .*--said-by)", r.stderr)
+        self.assertTrue(m, r.stderr)
+        hint = m.group(0)[2:]
         code = (
             "import sys, glob, importlib, os, json\n"
             "sys.path.insert(0, %r)\n"
             "for f in sorted(glob.glob(os.path.join(%r, 'say_once', '*.py'))):\n"
             "    importlib.import_module('say_once.' + os.path.basename(f)[:-3])\n"
             "import say_once.secrets as s\n"
-            "print(json.dumps(sorted(set(s.own_text().split(chr(10))))))\n" % (LIB, LIB)
+            "print(json.dumps(s.own_text().split(chr(10))))\n" % (LIB, LIB)
         )
         out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
-        now = {x for x in json.loads(out.stdout) if not x.startswith('/')}  # __file__ paths
-        with open(os.path.join(os.path.dirname(__file__), "fixtures",
-                               "s8_skill_scope_own_text.json"), encoding="utf-8") as f:
-            main = set(json.load(f))
-        self.assertEqual(sorted(now - main), [])
+        entries = json.loads(out.stdout)
+        self.assertTrue(entries)
+        for needle in (hint.lower(), "goes in --said-by", "--by is person or claude"):
+            self.assertEqual([e for e in entries if needle in e], [], needle)
 
 
 if __name__ == "__main__":

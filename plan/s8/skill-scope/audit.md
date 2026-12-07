@@ -68,3 +68,4 @@ literal `a bad value for --by`; green now. Caveat: the snapshot is main's at 484
 change to any module's strings needs the snapshot regenerated.
 
 Gates: run_parallel and ./check, see the commit.
+Revision 3: the snapshot fixture is deleted; the test now builds `own_text` from the real modules and asserts no entry holds the hint (read from real stderr), "goes in --said-by" or "--by is person or claude"; it failed on the first commit's wording. "who decided it" is not asserted: remember.py's `--said-by` help already contains it on main.
