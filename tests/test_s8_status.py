@@ -100,7 +100,7 @@ class Screen(Fixture):
         lines = r.stdout.splitlines()
         self.assertEqual(lines[0], "say-once status")
         self.assertTrue(lines[1].startswith("Hooks ran this session: yes"))
-        self.assertRegex(lines[2], r"^Python: /\S+ 3\.\d+\.\d+$")
+        self.assertRegex(lines[2], "^Python: %s 3\\.\\d+\\.\\d+$" % (r"/\S+" if os.name != "nt" else r"[A-Za-z]:\\.+"))
         self.assertEqual(lines[3], scrubbed("Project root: " + self.proj))
         self.assertEqual(lines[4], scrubbed("Rules folder: " + os.path.join(self.proj, ".say-once")))
         self.assertIn("known only to the hooks", lines[5])

@@ -12,6 +12,7 @@ was redacted at the write), and a teammate's machine (it has no digest)."""
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -372,7 +373,7 @@ class Flow(Base):
         self.hook("SessionStart", {}, CLAUDE_ENV_FILE=env_file)
         with open(env_file) as f:
             text = f.read()
-        self.assertIn("export SAY_ONCE_DATA=%s\n" % self.dd, text)
+        self.assertIn("export SAY_ONCE_DATA=%s\n" % shlex.quote(self.dd), text)
 
     # ---- what is on disk
     def test_no_digest_and_no_path_bytes_in_the_rule_file_and_hashes_only_in_the_digest_file(self):

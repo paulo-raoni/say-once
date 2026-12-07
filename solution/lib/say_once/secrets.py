@@ -532,9 +532,20 @@ def _kept_path(prefix, segments, i):
     return _exists_in_root(prefix + "/".join(head))
 
 
-def _entropic_run(run, before, prefix=""):
+def _is_nt():
+    return os.name == "nt"
+
+
+def _entropic_run(run, before, prefix="", after=""):
     """Return the run with high-entropy parts replaced, and whether any were. `prefix` is the text
-    before the run in the same token (a path's start), used only to ask whether a path exists."""
+    before the run in the same token (a path's start), used only to ask whether a path exists.
+    `after` is the character after the run.
+
+    A run holds no backslash, so in a Windows path (`C:\\proj\\cache\\k8f3...`) each folder is a
+    run of its own, with a backslash before or after it. Only on Windows (os.name "nt") is such a
+    run asked about like the last segment of a `/` path: the same existence check, the same root
+    containment, the path as written (backslashes kept, no case folding: another drive letter or
+    case is redacted). Elsewhere a backslash is a file-name character and nothing here changes."""
     if "/" in run:
         segments = run.split("/")
         path_shape = (run.startswith("/") or before in (".", "~")
@@ -550,6 +561,8 @@ def _entropic_run(run, before, prefix=""):
             return SECRET, True
         return run, False
     if _redacted(run):
+        if _is_nt() and "\\" in (before, after) and _kept_path(prefix, [run], 0):
+            return run, False
         return SECRET, True
     return run, False
 
@@ -1065,7 +1078,8 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             a = m.start()
             while a and text[a - 1] not in _PATH_STOP:
                 a -= 1
-            out, found = _entropic_run(m.group(0), before, text[a:m.start()])
+            after = text[m.end()] if m.end() < len(text) else ""
+            out, found = _entropic_run(m.group(0), before, text[a:m.start()], after)
             if found:
                 hits.add("high-entropy string")
             return out

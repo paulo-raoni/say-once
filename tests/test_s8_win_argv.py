@@ -83,6 +83,16 @@ class FindGitBash(unittest.TestCase):
         self.assertIsNone(find_git_bash(ENV, which=lambda n: "C:\\Windows\\System32\\git.exe",
                                         isfile=files(wsl)))
 
+    def test_a_git_or_program_files_under_the_system_folder_is_never_chosen(self):
+        under = "C:\\Windows\\Git\\bin\\bash.exe"
+        # git on PATH, with its bash.exe inside %SystemRoot%
+        self.assertIsNone(find_git_bash(ENV, which=lambda n: "C:\\Windows\\Git\\cmd\\git.exe",
+                                        isfile=files(under)))
+        # %ProgramFiles% pointing inside %SystemRoot%
+        env = dict(ENV, ProgramFiles="C:\\Windows\\Program Files")
+        self.assertIsNone(find_git_bash(env, which=lambda n: None,
+                                        isfile=files("C:\\Windows\\Program Files\\Git\\bin\\bash.exe")))
+
     def test_nothing_found_gives_none(self):
         self.assertIsNone(find_git_bash(ENV, which=lambda n: None, isfile=files()))
 

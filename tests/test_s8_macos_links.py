@@ -146,7 +146,8 @@ class Shown(LinkCase):
         home = os.path.join(os.path.realpath(self.tmp), "home")
         os.makedirs(home)
         ctx = Ctx(self.proj, None, UUID, None)
-        with mock.patch.dict(os.environ, {"HOME": os.path.join(self.link, "home")}):
+        with mock.patch.dict(os.environ, {"HOME": os.path.join(self.link, "home"),
+                                          "USERPROFILE": os.path.join(self.link, "home")}):
             self.assertEqual(backstop._shown(home + "/CLAUDE.md", ctx, []), "~/CLAUDE.md")
             self.assertEqual(backstop._shown(self.link + "/home/CLAUDE.md", ctx, []),
                              "~/CLAUDE.md")

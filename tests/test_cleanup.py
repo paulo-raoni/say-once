@@ -308,7 +308,8 @@ class NoBaseline(ProjectCase):
         payload = dict(payload or {})
         if session:
             payload["session_id"] = session
-        return self.hook(event, payload, HOME=self.home, CLAUDE_CONFIG_DIR=self.home)
+        return self.hook(event, payload, HOME=self.home, USERPROFILE=self.home,
+                         CLAUDE_CONFIG_DIR=self.home)
 
     def check_one_report_then_none(self):
         r = self.sub("SessionStart", {"source": "startup"})

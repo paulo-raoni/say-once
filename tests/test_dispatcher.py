@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -116,7 +117,7 @@ class EventShapes(DispatchCase):
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": "/x"}):
             self.run_with({"remember": fake(on_SessionStart=grab)}, "SessionStart",
                           {"session_id": "not-a-uuid"})
-        self.assertRegex(seen["data"], r"^/x/[0-9a-f]{16}$")
+        self.assertRegex(seen["data"], "^%s[0-9a-f]{16}$" % re.escape(os.path.join("/x", "")))
         self.assertEqual(seen["sid"], "unknown")
 
 

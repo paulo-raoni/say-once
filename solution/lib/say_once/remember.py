@@ -13,7 +13,7 @@ import re
 import shlex
 import sys
 
-from say_once import common, expire, gitrun, secrets, state
+from say_once import common, expire, gitrun, paths, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
 
@@ -50,7 +50,7 @@ def auto_anchors(ctx, text, env_values=()):
         tok = expire.path_token(ctx, raw, quoted)
         if not tok:
             continue
-        rel = os.path.normpath(tok)
+        rel = paths.to_rule_form(os.path.normpath(tok))
         real = os.path.realpath(os.path.join(ctx.root, rel))
         if rel in found or not real.startswith(root + os.sep) or not os.path.isfile(real):
             continue

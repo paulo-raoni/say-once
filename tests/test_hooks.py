@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shlex
 import unittest
 
 from support import UUID, ProjectCase, gh_token
@@ -89,7 +90,9 @@ class SessionStart(ProjectCase):
             # named by the hash of the root, as build_ctx makes it), so the command can find it.
             digest = hashlib.sha256(self.proj.encode("utf-8")).hexdigest()[:16]
             self.assertEqual(f.read(), "export OTHER=1\nexport SAY_ONCE_PROJECT=%s\n"
-                             "export SAY_ONCE_DATA=%s\n" % (self.proj, os.path.join(self.data, digest)))
+                             "export SAY_ONCE_DATA=%s\n" % (
+                                 shlex.quote(self.proj),
+                                 shlex.quote(os.path.join(self.data, digest))))
 
     def test_attack9_hand_edited_rule_file(self):
         self.write(".env", "API_TOKEN=hand-edit-env-42\n")

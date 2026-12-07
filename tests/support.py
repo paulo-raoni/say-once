@@ -14,6 +14,12 @@ import unittest
 
 sys.dont_write_bytecode = True
 
+# Git Bash is started by Python, not by another Git Bash, so its own start-up expands a `*` in an
+# argument against the current folder (`--path web/**` arrives as `web/page.html`). Claude Code
+# gives a hook one command string, which this does not touch; the tests give an argument list.
+if os.name == "nt":
+    os.environ.setdefault("MSYS", "noglob")
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOLUTION = os.path.join(REPO, "solution")
 LIB = os.path.join(SOLUTION, "lib")
@@ -178,6 +184,11 @@ class ProjectCase(unittest.TestCase):
     git = False
 
     def setUp(self):
+        # An outer CLAUDE_PROJECT_DIR is read before SAY_ONCE_PROJECT: a test run inside a Claude
+        # Code session would write its rules into that folder. Cleared for the test, on any system.
+        outer = os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        if outer is not None:
+            self.addCleanup(os.environ.__setitem__, "CLAUDE_PROJECT_DIR", outer)
         self.tmp = tempfile.mkdtemp(prefix="say-once-test-")
         # Bound now, so a setUp entered again in one test still cleans every folder it made.
         self.addCleanup(shutil.rmtree, self.tmp, True)
