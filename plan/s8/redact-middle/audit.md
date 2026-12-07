@@ -135,3 +135,40 @@ test). Predictions in writing first, then mutations undoing each fix: M1 (no `=`
 3 `=` tests; M2 (cap back to 16) failed only the 40-rule test; M3 (no containment) failed only the
 symlink test; all as predicted, all reverted. Gates: suite 1176 OK 54.9 s; NO_GIT OK 52.1 s;
 `./check` good; py39 and merge-tree: see the report.
+
+## Re-review
+
+Reviewer: Opus 5.5, the landing reviewer, on f760e9b. Attacks in a fresh scratch folder, the branch
+side by side with origin/main 44b7ea4 (after #86).
+
+1. **Finding 1 fixed (one narrow residue, low).** Redacted now, through scrub and through the guard:
+   `<secret>=src/x`, `==`, `S=a=src`, `a=S=src`, `S:src`, `S@src`, `S+src`, `S-src`, `S_src`,
+   `src=S/x`, `src/S=docs/x`, `--key=S/src`. Residue: a random string of 17 to 23 characters
+   glued by `=` to an existing folder (`q7Xm2Kp9Lw4Rz8Tn3Vb6=src/x`) is kept, where main redacted
+   it only because the glued run reached 24 characters. The same string on its own is not
+   redacted on main either (the entropy floor is 24), so this is main's floor, not a new hole.
+   Not blocking; a stricter rule (keep only when the part before `=` is a plain word or flag
+   name) would close it.
+2. **Finding 2 fixed for realistic projects.** Cap 1024, stats only for runs with a `/`. Measured:
+   ordinary text 0 stats; 1100 missing paths in one scrub 25 ms in all; a lockfile-like text of
+   3000 `sha512-.../...` hashes spends the whole budget in 81 ms. A rescan can still store a
+   redacted path only when more than 1024 path-shaped random strings are scrubbed in one hook
+   before it; the rule rescan (remember) runs before backstop's instruction-file scan, and no
+   instruction file of a real project comes near that. Fail closed past the cap: the owner may
+   accept that, as the audit says.
+3. **Finding 4 fixed.** A link out of the root and a chain (link to link to outside) are redacted;
+   a link inside the root is kept; a symlinked root works (the path under the link is kept). A
+   path given through the resolved root while the root is the link is redacted (safe side).
+4. **New, low: the symlinked root is not tested.** My mutation: stop resolving the root before the
+   containment test. Predicted in writing first: the suite stays green and my symlinked-root
+   cases flip to redacted. Got exactly that: 1176 OK, every kept case in a linked root redacted.
+   `project_root` only uses `abspath`, so a linked root reaches the scrubber in use (macOS
+   `/tmp` is a link). Worth one test; not blocking. Reverted, tree clean.
+5. **Finding 3** is recorded as the owner's accepted residual; no code, as the task says.
+6. **Earlier leak texts re-run:** `.env` value as a folder (whole, part, with and without env
+   values), `ghp_` folder, `existing/<secret>`, `<secret>/existing`, `..` out, `~`: all redacted.
+7. **Gates.** Suite back to back: branch 1176 OK 53.9 s, main 1150 OK 56.5 s. `./check`: all
+   good. `git merge-tree` against origin/main 44b7ea4: clean. Secrets search of the diff: only
+   synthetic strings and AWS's published example key.
+
+**Verdict: land.** Findings 1 (residue) and 4 are low and can follow in a later slice.
