@@ -88,8 +88,8 @@ Each job links to its full section in [How it works](docs/how-it-works.md).
 3. A call that breaks it is a strike; the second strike makes the rule a block.
 4. A block refuses every matching call until you type `/say-once:unblock`.
 5. The rule ends when its condition is met, or when you forget or supersede it. A rule that names a
-   file is set aside when that file is removed or renamed on the default branch, and comes back when
-   the file does.
+   file can be set aside when that file is removed or renamed on the default branch, and comes
+   back when the file does.
 
 The diagram is in [How it works](docs/how-it-works.md#a-rules-life).
 Lines you already wrote in CLAUDE.md that forbid a backticked command or path are enforced too,
@@ -99,9 +99,9 @@ without saving them again.
 
 Rule files go to `.say-once/rules/<id>.json` in the project, one per file, meant to be committed.
 The hooks keep their state in the plugin data folder; the `say-once` command adds only
-`rulepaths.json` there. A struck line from CLAUDE.md leaves only its id and strike count
-in `.say-once/written/`, never the line's text. The hooks write two lines to `CLAUDE_ENV_FILE` at SessionStart. The plugin
-never writes `CLAUDE.md`: it prints a block and Claude applies it with Edit (or Write, if there is no
+`rulepaths.json` there. A struck line from CLAUDE.md leaves only its id, mode and strike count
+in `.say-once/written/`, never the line's text. The hooks write two lines to `CLAUDE_ENV_FILE` at
+SessionStart. The plugin never writes `CLAUDE.md`: it prints a block and Claude applies it with Edit (or Write, if there is no
 CLAUDE.md yet). Nothing else is written. Everything, with the rule file fields, is in
 [What it writes](docs/storage.md#what-it-writes-and-where).
 
@@ -130,8 +130,8 @@ All cases are in [Known limits and troubleshooting](docs/limits.md#troubleshooti
 
 Verified: the shell install forms on Claude Code 2.1.336 and 2.1.337; live end-to-end tests on
 Sonnet 5.5 and Opus 5.5 (one known failure on Sonnet, see [Verified](docs/verified.md)); the fast suite (1,339 tests) in CI
-on Ubuntu and macOS, Python 3.9 to 3.13; Linux in WSL2. Not verified: the in-session `/plugin` install forms, an interactive session, live
-tests on macOS, native Windows. The full table is in [Verified and not verified](docs/verified.md).
+on Ubuntu and macOS, Python 3.9 to 3.13; Linux in WSL2. Not verified: the in-session `/plugin`
+install forms, an interactive session, live tests on macOS, native Windows. The full table is in [Verified and not verified](docs/verified.md).
 
 ## Limits you will likely hit
 

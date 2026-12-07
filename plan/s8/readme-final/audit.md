@@ -202,3 +202,5 @@ Findings 2 to 6 of the landing review: fixed. Finding 1 (D3): fixed.
    mode and strike count".
 
 Not verified here: anything inside a live Claude Code session (none was started).
+
+Revision 2: README wrapped at three places; "is set aside" is now "can be set aside"; strike file line names id, mode and strike count. `./check` All good; link check 38 links, 0 bad.
