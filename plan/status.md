@@ -1,4 +1,4 @@
-# Status: Monday 7 December, about 05:45 UTC (06:45 CET; 02:45 BRT)
+# Status: Monday 7 December, about 07:30 UTC (08:30 CET; 04:30 BRT)
 
 ## Dates (owner, 2026-12-06 about 21:00 UTC; the owner is in BRT, UTC-3)
 
@@ -21,12 +21,22 @@ end of each working block.
    in the data folder): done, PR #92.
 5. Native Windows on `feat/win-native` (no PR; nothing reaches main before the Windows CI column is
    green and the owner's live check passes). Done on the branch, each reviewed: W1 locking, W2 the
-   wrapper under Git Bash, W3 tests start the wrapper through Git Bash, W4 Windows paths. Windows CI:
-   about 34 failing tests of 1343, from 281 before W2. W5 (what is left) is being built; W6 (README,
-   look steps) next. Two Windows questions wait for the owner (`plan/waiting-for-paulo.md`).
+   wrapper under Git Bash, W3 tests start the wrapper through Git Bash, W4 Windows paths, W5 and W5b
+   the rest. Windows CI: 1389 tests, 11 failing, every one of them waiting on the owner's three
+   Windows questions (`plan/waiting-for-paulo.md`); with a yes to the recommendation on all three the
+   column goes green. Then W6 (README and docs; task written and critiqued, on hold until those
+   answers and a green run) and the owner's live check.
 6. Done: the README restructure, PR #89. The vhs recordings wait for ffmpeg and ttyd (apt needs
    sudo) and for a headless browser; see `plan/waiting-for-paulo.md`.
-Also done: the skill quotes the glob it passes to `--path` (PR #94, from the W4 review).
+Also done: the skill quotes the glob it passes to `--path` (PR #94, from the W4 review); the secret
+check before a Bash command reads quoted words the way the shell does (PR #96). Being built: the
+older Bash holes the guard reviews found (`plan/s8/guard-holes/`).
+Known Bash forms the check before a command still lets through (on main before and after; the
+backstop still reports the secret right after the write): `cat <glob> >> CLAUDE.md` (a backstop test
+relies on it), a glob or `{a,b}` in the destination, `| sh`, `bash <<<`, a heredoc fed to bash,
+`find -exec`, `timeout 5 bash -c`, `bash -e -c` and other options before `-c`, nesting four deep, a `#`
+comment holding a quote, `$'\u...'` under a non-UTF-8 locale. For a follow-up
+slice after the freeze only if the owner treats them as fixes.
 Added by the owner on 2026-12-07 (about 02:30 UTC): done, the parallel test runner (PR #90; the
 suite in about 22 s here, CI and the 3.9 run use it) and one Python launch per call (PR #91; about
 7 % faster per hook call).
@@ -35,6 +45,16 @@ The owner's look (`plan/look.md`) is on Monday during the day.
 After the feature freeze (Tuesday): a third blind grading on both models, the full live suite, the
 Python 3.9 run and CI, a final README pass against the final code, `./check`, and fixes for what
 those find. Only fixes after the freeze, no features.
+
+## Owner's answers, 2026-12-07 about 08:30 UTC
+- vhs may download its Chromium into `~/.cache/rod`; it goes on the installed list. The owner
+  installs ffmpeg and ttyd and says when; the recordings start then.
+- Native Windows: redaction (b) off, no mode 0600, and the three Windows-only failures: skip those
+  tests on Windows, with lines in docs/limits.md (task `plan/s8/win-w7/`). The carriage-return case
+  was checked first: not a bypass (see `plan/s8/win-w7/TASK.md`). Then the Windows README step (W6).
+- The timing test: 1.0 s locally, 2.0 s when `CI` is set (task `plan/s8/timing-ci/`).
+- Started now, in parallel: the third blind grading on both models against current main
+  (`plan/s8/blind-grading-3/`), and a final README pass (`plan/s8/readme-final/`).
 
 ## Decided while Paulo was away
 
@@ -64,13 +84,24 @@ undo.
   kept, also applies to Windows `\` paths, on Windows only, with the same checks. Why: on Windows
   those are the paths Claude Code sends; it is your rule (a) on a new separator, not a new exception.
   Undo: remove the Windows split in `secrets.py`.
+- The secret check before a command reads a quoted word the way the shell does (a backslash inside
+  single quotes stays). Why: today a quoted path holding a backslash names a different file to
+  say-once than to the shell, so a secret copied into CLAUDE.md can be missed; the change only makes
+  the check stricter. Undo: revert `guard.unquote`.
+- The older Bash holes the guard reviews found (`cp -t .`, backslash-newline, `$'...'`, a quoted
+  `;` in a file name, `bash -c`/`eval`, globs, and checks mixed across command segments) are closed in
+  one slice before the feature freeze. Why: each lets a secret reach CLAUDE.md before the backstop
+  notices; the change only makes the check stricter. Undo: revert that slice's PR.
 
 ## Installed on this machine for the hackathon (remove afterwards)
 
 - `~/.local/bin/vhs`, v0.12.1, from github.com/charmbracelet/vhs releases, the
   `vhs_0.12.1_Linux_x86_64.tar.gz` asset, sha256 checked against that release's `checksums.txt`.
   Remove: `rm ~/.local/bin/vhs`.
-- Not yet: ffmpeg and ttyd from Ubuntu's apt (needs sudo, see `plan/waiting-for-paulo.md`).
+- ffmpeg and ttyd from Ubuntu's apt: being installed by the owner (2026-12-07). Remove:
+  `sudo apt-get remove ffmpeg ttyd` (then `sudo apt-get autoremove` for what they pulled in).
+- vhs's headless Chromium, downloaded by vhs (go-rod) into `~/.cache/rod` on its first run, allowed
+  by the owner 2026-12-07. Remove: `rm -rf ~/.cache/rod`.
 
 ## Earlier status
 
