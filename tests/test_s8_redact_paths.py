@@ -51,8 +51,11 @@ class Unit(unittest.TestCase):
         self.assertEqual(self.scrub(RND[::-1] + "/**"), "[secret]**")
 
     def test_a_path_under_the_root_given_as_absolute_is_kept(self):
+        # The temp folder above the root may itself look random (macOS) and is redacted then;
+        # what must stay whole is the random folder inside the root.
         text = "%s/cache/%s/notes.txt" % (self.root, RND)
-        self.assertEqual(self.scrub(text), text)
+        want = support.scrubbed(self.root) + "/cache/%s/notes.txt" % RND
+        self.assertEqual(self.scrub(text), want)
 
     def test_no_root_known_no_exception(self):
         secrets.set_project_root(None)
