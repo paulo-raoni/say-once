@@ -351,7 +351,8 @@ class AtomicWrite(ProjectCase):
         state.atomic_write(path, "{}\n")
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{}\n")
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        if sys.platform != "win32":  # docs/limits.md, Native Windows: access lists, not mode 0600
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.assertEqual(os.listdir(self.data), ["out.json"])
 
     def test_a_failed_rename_removes_the_temp_file_and_keeps_the_old_one(self):

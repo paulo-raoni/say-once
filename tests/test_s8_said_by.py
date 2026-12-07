@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -76,8 +77,19 @@ class SaidBy(ProjectCase):
             with self.subTest(name):
                 r = self.add_by("--said-by", bad)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn("--said-by", r.stderr)
+                if not (sys.platform == "win32" and name == "cr"):
+                    # On Windows Git Bash splits the argument at the carriage return, so the
+                    # command is refused for an unknown option, not for --said-by.
+                    self.assertIn("--said-by", r.stderr)
         self.assertEqual(self.rule_files(), [])
+
+    def test_a_trailing_carriage_return_is_refused_or_stored_without_it(self):
+        r = self.add_by("--said-by", "Marta\r")
+        if r.returncode == 0:
+            self.assertNotIn("\r", self.saved(r)["said_by_name"])
+            self.assertEqual(len(self.rule_files()), 1)
+        else:
+            self.assertEqual(self.rule_files(), [])
 
     def test_env_value_is_scrubbed(self):
         value = "Plum" + "Harbor" + "93q"

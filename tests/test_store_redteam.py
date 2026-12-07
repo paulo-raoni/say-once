@@ -7,6 +7,7 @@ import datetime
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -459,6 +460,8 @@ class FixRound(Base):
         finally:
             store.Store._rescan_file = real
 
+    @unittest.skipIf(sys.platform == "win32",
+                     "docs/limits.md, Native Windows: no change time, a same-size edit with its mtime put back is not noticed")
     def test_same_size_edit_with_mtime_put_back_is_rescanned(self):
         token = support.gh_token()
         rule = self.add_rule(why="aaaa " + "b" * len(token))

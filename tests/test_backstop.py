@@ -7,6 +7,7 @@ after the guard (PreToolUse) was asked and allowed the command.
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 
@@ -267,7 +268,8 @@ class Rules(Base):
         for dirpath, _, names in os.walk(self.data):
             if "backstop.key" in names:
                 mode = stat.S_IMODE(os.stat(os.path.join(dirpath, "backstop.key")).st_mode)
-                self.assertEqual(mode, 0o600)
+                if sys.platform != "win32":  # docs/limits.md, Native Windows: access lists, not mode 0600
+                    self.assertEqual(mode, 0o600)
                 return
         self.fail("no key file")
 
