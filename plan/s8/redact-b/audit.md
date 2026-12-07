@@ -94,3 +94,79 @@ so the stale/come-back test needs a repository (`GitFlow`, skipped under NO_GIT)
 That keeping `SAY_ONCE_DATA` in the env file is acceptable (a model-controlled Bash can set it, but
 reading it trusts nothing: only a value the command is handed to write is recorded, and a hook
 rescan of a hand edit never records).
+
+## Landing review
+
+Reviewer: an independent context that did not write the slice, model Opus 5.5 (claude-opus-5-5),
+2026-12-07. Read TASK.md (Revision 1 wins), critique.md, this audit, and `git diff a255879..HEAD`.
+
+### Mutations: predictions, written before each mutation was made
+R1. `Store._digest` hashes `rule_id \0 field \0 value` without the project root (drop `self.root`).
+    Predicted to fail: `test_a_digest_file_from_another_project_trusts_nothing` only. Predicted
+    green: every other test in `tests/test_s8_redact_b.py` (they plant and compare with the same
+    `_digest`, and `test_a_digest_of_another_field_or_rule_or_value_does_not_match` never varies
+    the root).
+R2. `Store.update`'s `given` drops `(field, value) not in before` (a carried-over path value under
+    a changed top key counts as given). Predicted to fail: nothing, because no test (and, as far as
+    the callers read, no product caller) passes a path value read from the file back under a
+    changed top key; if so, the clause is unguarded by any test.
+
+### Mutation results (each reverted; `git diff --stat -- solution` empty and `git status --short`
+showing only this audit afterwards)
+R1. As predicted: `test_s8_redact_b.py` 27 tests, 1 failure, exactly
+    `test_a_digest_file_from_another_project_trusts_nothing`.
+R2. As predicted, nothing failed: the redact test files (56 tests) and the whole suite (1227 OK)
+    stayed green. The guard is unguarded by tests (finding 2).
+
+### Gates re-run by the reviewer
+- Suite: 1227 OK, 2 skipped, 72.8 s serial. `SAY_ONCE_TEST_NO_GIT=1`: 1227 OK, 97 skipped, 69.0 s.
+  Not re-run: `tests/run-py39`, `./check`, merge-tree (the executor's claims, not checked here).
+- Secret search of the diff: no credential. The test tokens are built at run time (`gh_token()`,
+  `"AKIA" + ...`).
+- The one changed existing assertion (`tests/test_hooks.py`, `test_env_file_appended`) is still a
+  whole-file `assertEqual`, now with the second line added. That is stricter than before, not looser.
+
+### Visible result (C-33), seen by the reviewer in a scratch project, then removed
+Scratch git project, real `bin/say-once`, the hooks run with a plugin data folder of their own.
+SessionStart wrote both `SAY_ONCE_PROJECT` and `SAY_ONCE_DATA` to the env file. `say-once add
+--path cache/<random>/** --anchor cache/<random>/notes.txt`, run with that pair, stored the paths
+and the derived `check.glob` as written. `rulepaths.json` held three 64-hex hashes and no path text,
+mode 0600 in a 0700 folder. After `mv cache/<random> cache/moved` and a real SessionStart, the rule
+file still held all three paths. The stale notice printed `cache/[secret]/notes.txt` because output
+scrubbing did not change (item 4): the stored path is kept, but the path shown in that message is
+redacted.
+
+### Verdict: fix round
+
+### Findings
+1. **A forged `SAY_ONCE_DATA` makes the command trust a hand edit (security, small blast radius).**
+   Steps: hand-edit a rule's anchor to `cache/<random>/x`, with no such folder. Plant
+   `rulepaths.json` holding sha256(root \0 id \0 "anchors" \0 value) in `/any/where/<hash of
+   root>/`, mode 0644. Run `say-once why <id> r` with `SAY_ONCE_DATA` set to that folder. The
+   random anchor stays in the rule file. The same command with no `SAY_ONCE_DATA` redacts it to
+   `cache/[secret]/x`. The next hook rescan (the PostToolUse watcher) redacted it, because the real
+   data folder has no such digest. So the value survives only until that rescan, but Revision 1's
+   "reading SAY_ONCE_DATA never makes anything trusted on its own" does not hold: a folder that
+   only has the right name is enough. The command also runs `os.makedirs` on that folder, so it
+   creates folders wherever it is pointed.
+   Fix wanted: in `_cli_data_dir`, or where the store reads digests for the command, use the folder
+   only if it already exists and is a real directory, not a link, owned by the current user, with
+   no group or other permission bits. Read `rulepaths.json` only if it is a regular file owned by
+   the user, with no group or other bits. Never create the folder from the command. Add a test with
+   a planted digest in a lookalike folder (same final name, wrong mode or owner): the hand edit is
+   redacted by the command itself. Record in the audit the limit that is left: a process running as
+   the same user can still forge.
+2. **`Store.update`'s carried-over guard has no test.** Mutation R2 removed
+   `(field, value) not in before` and all 1227 tests stayed green. No product caller passes a
+   carried-over path value under a changed top key today, so the clause is defensive, but it is the
+   laundering guard of critique finding 2. Fix wanted: a Store-level test. Hand-edit `scope.paths`
+   to a random path whose folder exists, call `update(rid, {"scope": <same scope, keywords
+   changed>})`, remove the folder and rescan. The path must be redacted. Confirm that this test
+   fails under R2.
+3. **One failure in the owner's pasted-token test cascades into the next subtest.** In
+   `test_a_hand_pasted_token_in_a_path_field_is_redacted_on_rescan`, the folder is renamed back only
+   when the assertions pass. The audit's unexplained error under mutation 1 is most likely this: the
+   second subtest's `move_away` finds no folder. Fix wanted: restore the folder with `addCleanup`
+   or a `try/finally`, or give each subtest its own folder, so each subtest fails on its own claim.
+4. **Nit: `common.py:84` has trailing whitespace and a misaligned continuation line.**
+   `git diff --check` flags it. Fix wanted: remove the trailing space and align the continuation.
