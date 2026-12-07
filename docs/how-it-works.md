@@ -97,7 +97,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
   gone from the default branch is marked `stale`, unless the path is ignored by git or the rule is
-  enforced; otherwise Claude is asked whether to update or retire it. A rule saved without `--anchor` anchors up to 3 existing files its text
+  enforced. Either way, Claude is asked once whether to update or retire it. A rule saved without `--anchor` anchors up to 3 existing files its text
   names (see "Anchors" under [the limits](limits.md#known-limits)). SessionStart also reads your hand-written CLAUDE.md and tells Claude to
   propose edits for paths in it that no longer exist (up to 5). A condition only you can judge
   (`--until-text`) is raised once per session until you retire the rule. Text like "until the
@@ -110,7 +110,7 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   released", "is shipped" or "ships". The end shows at the next session start or commit, as "tag
   v2.3.0 exists".
 - **A pull request:** a rule held until "PR #42 is merged" ends when you say "PR #42 was merged" in a
-  message that is not a question and, in the sentence that says it, has no word such as "not",
+  sentence that is not a question and has no word such as "not",
   "never", "yet", "will", "should", "may" or "revert" and no merge put behind "when", "if", "once",
   "until" or "before".
 - **You see:** one line saying which rule ended and why, and a block change for CLAUDE.md.

@@ -11,7 +11,7 @@ Back to the [README](../README.md).
   `$STAGING_API_KEY` is kept: it names where the value lives (but `{ token: ${TOKEN}}` loses its closing brace and the reference). Rule text is
   scrubbed before it is stored, and again before most output.
 - **Commit hashes.** A hash stays readable only when git confirms it is a commit in this project's
-  repository; every other hash-like string stays redacted. Without git, a hash of up to 20 hex characters stays readable and a longer one (24 or more) is redacted.
+  repository; every other hash-like string stays redacted. Without git, a hash of up to 23 hex characters stays readable and a longer one (24 or more) is redacted.
 - **The guard** (PreToolUse) refuses the common ways to change `.say-once/`: file tools, Bash
   writes, `cd`, `chmod`, `touch`, and python, node, perl or ruby one-liners that name it. A `find`
   with `-exec` may read it through a plain reader (`cat`, `head`, `grep`, ...) and nothing else. A
