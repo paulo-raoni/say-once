@@ -5,6 +5,15 @@ One line each. Lanes are parked only where they truly need you; the rest keeps g
 The nine items open on 2026-12-05 were answered by the owner that night; the answers are in
 `plan/slices.md`, "Owner decisions (2026-12-05)".
 
+## Recording tools (vhs), parked 2026-12-07 about 02:50 UTC
+
+1. ffmpeg and ttyd come from Ubuntu's apt, which needs your password. Please run:
+   `! sudo apt-get install -y ffmpeg ttyd`
+2. vhs drives a headless Chromium, and none is installed. On first run vhs downloads a Chromium build
+   from Google's storage into `~/.cache/rod`, which is neither apt nor a release page. Ubuntu's own
+   `chromium` package is a snap. Which do you want: let vhs download it (my recommendation, removable
+   with `rm -rf ~/.cache/rod`), the snap (`sudo snap install chromium`), or no recordings?
+
 Still waiting: your own look at the plugin through `./try-plugin <folder>`.
 
 ## A plain word from `.env` under a key that does not look secret

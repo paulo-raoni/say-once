@@ -6,7 +6,10 @@ framework, no coverage targets, no test for something that cannot break.
 
 ## Level 1: fast, on every change (whole set under 60 seconds, owner 2026-12-05)
 
-`python3 -B -m unittest discover -s tests`
+`python3 -B tests/run_parallel.py` (since 2026-12-07; owner's answer that day). It runs each test
+module in its own process, one per core, then the modules with wall-clock limits on their own, and
+takes about 22 s on the 14-core dev machine. CI and `tests/run-py39` use it. The serial command
+`python3 -B -m unittest discover -s tests` still works and runs the same tests (about 60 s).
 
 - **Unit tests:** pure functions in-process (scrubber, glob matcher, cue detection, rule
   validation, block rendering).
