@@ -1,6 +1,80 @@
-# Status: Sunday 6 December, about 20:55 UTC (21:55 CET), the freeze
+# Status: Monday 7 December, about 05:45 UTC (06:45 CET; 02:45 BRT)
 
-The feature freeze is Sunday 22:00 UTC (23:00 CET).
+## Dates (owner, 2026-12-06 about 21:00 UTC; the owner is in BRT, UTC-3)
+
+| What | BRT | CET | UTC |
+|---|---|---|---|
+| Feature freeze | Monday to Tuesday midnight | Tuesday 04:00 | Tuesday 03:00 |
+| Full freeze: everything landed, pushed and submitted | Tuesday 22:00 | Wednesday 02:00 | Wednesday 01:00 |
+| Deadline | Wednesday 05:00 | Wednesday 09:00 | Wednesday 08:00 |
+
+Every time in this file is given in CET and BRT from now on.
+
+## The order to the feature freeze (owner, 2026-12-06)
+
+Three lanes at most, file-disjoint, one fix round each. The work log PR (#85, draft) is pushed at the
+end of each working block.
+1. Done: the work log pushed as draft PR #85.
+2. Done: the Windows fail-open hook line, PR #86.
+3. Done: 8b second round, PR #87.
+4. The redaction middle option. Part (a): done, PR #88. Part (b), with the owner's guard (a digest
+   in the data folder): done, PR #92.
+5. Native Windows on `feat/win-native` (no PR; nothing reaches main before the Windows CI column is
+   green and the owner's live check passes). Done on the branch, each reviewed: W1 locking, W2 the
+   wrapper under Git Bash, W3 tests start the wrapper through Git Bash, W4 Windows paths. Windows CI:
+   about 34 failing tests of 1343, from 281 before W2. W5 (what is left) is being built; W6 (README,
+   look steps) next. Two Windows questions wait for the owner (`plan/waiting-for-paulo.md`).
+6. Done: the README restructure, PR #89. The vhs recordings wait for ffmpeg and ttyd (apt needs
+   sudo) and for a headless browser; see `plan/waiting-for-paulo.md`.
+Also done: the skill quotes the glob it passes to `--path` (PR #94, from the W4 review).
+Added by the owner on 2026-12-07 (about 02:30 UTC): done, the parallel test runner (PR #90; the
+suite in about 22 s here, CI and the 3.9 run use it) and one Python launch per call (PR #91; about
+7 % faster per hook call).
+The owner's look (`plan/look.md`) is on Monday during the day.
+
+After the feature freeze (Tuesday): a third blind grading on both models, the full live suite, the
+Python 3.9 run and CI, a final README pass against the final code, `./check`, and fixes for what
+those find. Only fixes after the freeze, no features.
+
+## Decided while Paulo was away
+
+Owner's standing rule of 2026-12-07 (`plan/workflow.md`, section 7). One line each: what, why, how to
+undo.
+
+- vhs v0.12.1 installed, not v2.0.0: v2.0.0 is a new major released two days ago, v0.12.1 has been
+  out since September. Undo: install v2.0.0 the same way.
+- `./check` does not run the suite: it is the challenge's own hand-in checker and has never run it;
+  the parallel runner becomes how CI and `tests/run-py39` run it. Undo: add one step to `./check`.
+- Faster wrapper: a python3 that is present but crashes on start now shows its error instead of
+  "say-once is off", and on a Mac is no longer skipped for the next Python. A too-old Python behaves as
+  today, and hooks still exit 0. Why: no one-launch design can tell a crash at start from say-once's
+  own exit, and the case is rare. Undo: keep the old version-check launch (`good()`) in
+  `bin/say-once`.
+- Redaction (b): the `say-once add` run from Claude's Bash learns the data folder through the
+  existing SessionStart env file (a new `SAY_ONCE_DATA` line beside `SAY_ONCE_PROJECT`), and uses it
+  only when both match its own project. Why: the CLI that writes rules had no data folder, so no
+  digest could be recorded. Undo: drop the line, which turns (b) off.
+- The parallel runner runs the three test modules with wall-clock limits on their own, after the
+  rest. Why: on 3-4 core CI machines the other modules slowed one past its limit, and limits are never
+  raised. Undo: remove the module names from the runner's list (a few seconds faster, flakier on CI).
+- Windows W2: on Windows only, the wrapper runs Python as a child instead of replacing itself, so a
+  too-old Python is skipped as on Linux and macOS (native Windows Python cannot hand back the
+  POSIX way). Undo: a too-old Python on Windows takes the off path instead.
+- Windows W4: the path rule of redaction (a), a random-looking folder that exists inside the project is
+  kept, also applies to Windows `\` paths, on Windows only, with the same checks. Why: on Windows
+  those are the paths Claude Code sends; it is your rule (a) on a new separator, not a new exception.
+  Undo: remove the Windows split in `secrets.py`.
+
+## Installed on this machine for the hackathon (remove afterwards)
+
+- `~/.local/bin/vhs`, v0.12.1, from github.com/charmbracelet/vhs releases, the
+  `vhs_0.12.1_Linux_x86_64.tar.gz` asset, sha256 checked against that release's `checksums.txt`.
+  Remove: `rm ~/.local/bin/vhs`.
+- Not yet: ffmpeg and ttyd from Ubuntu's apt (needs sudo, see `plan/waiting-for-paulo.md`).
+
+## Earlier status
+
+The first freeze, Sunday 22:00 UTC (23:00 CET), was moved by the owner; see Dates above.
 
 ## Landed on main in S8, each through its own PR merged with a merge commit
 
@@ -54,7 +128,7 @@ sign-in. Both installed and showed the plugin enabled:
 The in-session `/plugin` forms are the owner's to test on Monday (`plan/look.md`, step 1). The repo
 is public.
 
-## Monday 7 December: the order (owner, 2026-12-06 about 20:40 UTC)
+## Monday 7 December: the order (owner, 2026-12-06 about 20:40 UTC; superseded by "The order to the feature freeze" above)
 
 The owner's look and the video are the owner's. For the sessions, in this order:
 1. (a) The Windows fail-open hook line: the sh/PowerShell polyglot on every hook, with a comment or
@@ -107,6 +181,8 @@ are unchanged. The README's known limits say contradictions come from a word heu
 
 ## Waiting for you (`plan/waiting-for-paulo.md`)
 
+- The recording tools: run `sudo apt-get install -y ffmpeg ttyd`, and say how vhs may get a
+  headless Chromium.
 - `say-once add --supersedes` retires a rule without a prompt. Keep it (recommended), or move
   retiring out of `add`?
 - Auto mode: Claude Code may not ask before an unblock, and say-once's own hook is then what stops
