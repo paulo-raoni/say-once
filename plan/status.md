@@ -80,6 +80,17 @@ those find. Only fixes after the freeze, no features.
   refuse a scoped rule in the same session that just saved it (the triage called that borderline;
   decided: Claude was just told the rule, so the refusal is noise). C says in `add --help` what a
   keyword scope does. Undo: revert the slice's commit; B's "same session" part is separable.
+- Grading 4 slices landed (2026-12-07, about 21:30 UTC): #113 the refusal says it is a reminder,
+  not a block; #114 a rule saved twice under another scope spelling is flagged, and no first-use
+  refusal in the session that saved the rule (ADR 0009 updated); #112 `add --help` says what a
+  keyword scope does. Each reviewed with a mutation. Main: 1,413 tests, `./check` green.
+- Left for after the freeze (from the #114 review): `tidy.contradicts` misses a swapped pair such as
+  "named exports, no default" against "default exports, no named"; a same-session echo can re-mark
+  that session's own rule as shown.
+- The demo video (#115): tapes and scripts on main; the 2:47 render is outside the repo
+  (`~/say-once-demo/`). The owner's addendum: that render is a placeholder; the final video is cut
+  by the owner from raw material (1080p render, per-job clips, stills, a timed narration script
+  in `plan/s8/video/narration.md`), being prepared next.
 - Windows CI on feat/win-native after main was merged in (run 47906068210; two earlier runs ended
   in a GitHub "startup_failure" with no jobs): 1,486 tests; 3.9, 3.11, 3.12 and 3.13 pass; 3.10 has one
   timing failure (`test_blind_b`, a 0.5 s budget measured at 0.515 s on the shared runner), passed on

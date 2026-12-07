@@ -43,3 +43,22 @@ Apply every "seen-and-dupes" finding in the critique:
   instead of a refusal.
 - Files: `remember.py`, `store.py`, `tidy.py`, `docs/how-it-works.md` (one line where it describes
   the first-use refusal), a new test file. The ADR 0009 line is the author's.
+
+---
+
+## Revision 2 (author, after the independent review: fix first; this section wins)
+
+1. The cross-scope branch in `tidy.new_rule_hits` tells Claude to merge two rules that contradict
+   each other: `add --text "Use pnpm, not npm" --keyword install` then `add --text "Use npm, not pnpm"
+   --path src/` prints "may say the same ... merge them". Skip the cross-scope line when
+   `contradicts(t1, t2)` is true and the texts are not exact. Add exactly that pair as a test
+   (fails before, passes after).
+2. `secrets.own_text` must never grow, and the new hook message adds "another" and "scope:". Build
+   that message from a tuple of words joined at run time (as `_ADD_BY_HINT` does), or reword it with
+   words already in own_text. Add a test that compares the sorted word set of `own_text()` with and
+   without the new message (or pins that "another" and "scope:" are not in it).
+3. Rewrap the new line in `docs/how-it-works.md` to the paragraph's width (about 100 characters).
+Not in scope: the review's low-severity echo case (same session, own active rule only).
+Gates: the suite with `python3 -B`, `./check`. One commit `fix: no merge advice for contradicting
+rules; keep the plugin's own wording` on top (part 1's area). Update the audit. Clean tree; no push.
+Remove any `__pycache__` you created in the worktree.
