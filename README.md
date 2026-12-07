@@ -101,8 +101,8 @@ Rule files go to `.say-once/rules/<id>.json` in the project, one per file, meant
 The hooks keep their state in the plugin data folder; the `say-once` command adds only
 `rulepaths.json` there. A struck line from CLAUDE.md leaves only its id, mode and strike count
 in `.say-once/written/`, never the line's text. The hooks write two lines to `CLAUDE_ENV_FILE` at
-SessionStart. The plugin never writes `CLAUDE.md`: it prints a block and Claude applies it with Edit (or Write, if there is no
-CLAUDE.md yet). Nothing else is written. Everything, with the rule file fields, is in
+SessionStart. The plugin never writes `CLAUDE.md`: it prints a block and Claude applies it with
+Edit (or Write, if there is no CLAUDE.md yet). Nothing else is written. Everything, with the rule file fields, is in
 [What it writes](docs/storage.md#what-it-writes-and-where).
 
 say-once makes no network calls and no model calls
