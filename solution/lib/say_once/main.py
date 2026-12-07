@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 
 from say_once import cli, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
@@ -65,13 +66,33 @@ def _cli_data_dir(root, digest):
     (through CLAUDE_ENV_FILE), or None. Used only when SAY_ONCE_PROJECT is exactly this project's
     root and the folder's last part is the hook's digest of that root; anything else (a stale file,
     another project, a made-up value) gives no folder, so nothing is recorded. The command only
-    ever writes digests of values it was given; reading this variable trusts nothing by itself."""
+    ever writes digests of values it was given; reading this variable trusts nothing by itself.
+    The folder must already exist, be a real directory (not a link), be owned by the current user
+    and have no group or other permission bits; the digest file in it, if any, must be a regular
+    file with the same owner and mode rule. The command never creates the folder. Where owner and
+    mode cannot be checked (Windows) there is no folder. A process running as the same user can
+    still forge a folder that passes; this guards against a lookalike made by anyone else."""
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return None
     data = os.environ.get("SAY_ONCE_DATA")
     if not data or not os.path.isabs(data) or os.environ.get("SAY_ONCE_PROJECT") != root:
         return None
     if os.path.basename(os.path.normpath(data)) != digest:
         return None
-    return os.path.normpath(data)
+    data = os.path.normpath(data)
+    try:
+        st = os.lstat(data)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            return None
+        try:
+            fst = os.lstat(os.path.join(data, "rulepaths.json"))
+        except FileNotFoundError:
+            return data
+        if not stat.S_ISREG(fst.st_mode) or fst.st_uid != os.getuid() or fst.st_mode & 0o077:
+            return None
+    except OSError:
+        return None
+    return data
 
 
 def build_ctx(hook, payload=None):

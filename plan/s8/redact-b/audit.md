@@ -170,3 +170,25 @@ redacted.
    or a `try/finally`, or give each subtest its own folder, so each subtest fails on its own claim.
 4. **Nit: `common.py:84` has trailing whitespace and a misaligned continuation line.**
    `git diff --check` flags it. Fix wanted: remove the trailing space and align the continuation.
+
+## Fix round
+
+Changes (findings 1 to 4):
+1. `_cli_data_dir` (main.py) now trusts `SAY_ONCE_DATA` only if the folder exists, is a real directory
+   (not a link), is owned by the current user and has no group/other bits; `rulepaths.json`, if
+   present, must be a regular file with the same owner and mode rule. On Windows it returns no
+   folder. The command never creates the folder (a missing one gives no trust and nothing is
+   written). Limit left: a process running as the same user can still forge a folder that passes.
+   New tests: wrong folder mode, wrong digest-file mode, symlinked folder, missing folder (not created).
+   Test setUp now creates the data folder 0700, as the hook does.
+2. New Flow test for a Store-level update with a changed `scope` and a carried-over hand-edited path.
+3. `addCleanup(self.move_back)` in the owner's pasted-token test.
+4. Trailing whitespace and continuation alignment at common.py:84.
+The `open question` header line of #88: not in this lane's files; left as it is.
+
+Mutation (prediction first: exactly the named test fails, all else green):
+- Replace `(field, value) not in before` with `True` in Store.update: the new Store-level test failed,
+  1 failure of 32. Reverted.
+- Drop the folder mode check in `_cli_data_dir`: only the wrong-mode forged-folder test failed. Reverted.
+Gates: redact-b tests 32 OK; full suite 1232 OK, 2 skipped; ./check All good; git diff --check clean.
+Not run: tests/run-py39.

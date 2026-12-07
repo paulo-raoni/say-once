@@ -41,6 +41,9 @@ class Base(ProjectCase):
         self.write(self.dir + "/notes.txt", "x\n")
         self.write("cache/other/a.txt", "x\n")
         self.dd = data_folder(self.data, self.proj)
+        # The hook's folder exists (0700) before the command runs; the command never creates it.
+        os.makedirs(self.dd, mode=0o700, exist_ok=True)
+        os.chmod(self.dd, 0o700)
 
     def save(self, *extra, paired=True, **env):
         """say-once add, with SAY_ONCE_PROJECT and SAY_ONCE_DATA as the SessionStart hook sets them
@@ -78,6 +81,12 @@ class Base(ProjectCase):
     def move_away(self, folder=None):
         os.rename(os.path.join(self.proj, folder or self.dir),
                   os.path.join(self.proj, "cache", "moved-" + RND2[:4]))
+
+    def move_back(self):
+        """Undo move_away; harmless when the folder is already back."""
+        moved = os.path.join(self.proj, "cache", "moved-" + RND2[:4])
+        if os.path.isdir(moved) and not os.path.exists(os.path.join(self.proj, self.dir)):
+            os.rename(moved, os.path.join(self.proj, self.dir))
 
     def digest_file(self):
         return os.path.join(self.dd, PATHS_FILE)
@@ -143,12 +152,12 @@ class Flow(Base):
                 rid = self.save("--path", self.dir + "/**")
                 self.edit(rid, lambda r: r["scope"].update(paths=[value]))
                 self.move_away()
+                self.addCleanup(self.move_back)
                 self.start()
                 self.assertEqual(self.read_rule(rid)["scope"]["paths"], ["cache/[secret]/**"])
                 self.assertNotIn(RND2, self.stored_text())
                 self.assertNotIn(gh_token(), self.stored_text())
-                os.rename(os.path.join(self.proj, "cache", "moved-" + RND2[:4]),
-                          os.path.join(self.proj, self.dir))
+                self.move_back()
 
     def test_a_hand_pasted_token_in_every_path_field_is_redacted(self):
         rid = self.save("--path", self.dir + "/**", "--forbid", "TODO",
@@ -199,6 +208,24 @@ class Flow(Base):
         r = self.cli("why", rid, "a better reason", SAY_ONCE_DATA=self.dd)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read_rule(rid)["scope"]["paths"], ["cache/%s/**" % RND2])
+        shutil.rmtree(os.path.join(self.proj, "cache", RND2))
+        self.start()
+        self.assertEqual(self.read_rule(rid)["scope"]["paths"], ["cache/[secret]/**"])
+
+    def test_store_update_with_a_changed_top_key_does_not_launder_a_carried_over_path(self):
+        # The same laundering through the Store, with a top key (scope) changed by the call while
+        # the hand-edited path inside it is carried over unchanged from the file.
+        self.write("cache/%s/a.txt" % RND2, "x\n")
+        rid = self.save("--path", self.dir + "/**")
+        hand = "cache/%s/**" % RND2
+        self.edit(rid, lambda r: r["scope"].update(paths=[hand]))
+        self.addCleanup(secrets.set_project_root, None)
+        self.addCleanup(secrets.clear_env_cache)
+        secrets.set_project_root(self.proj)
+        st = store.Store(self.proj, data_dir=self.dd)
+        scope = dict(st.get(rid)["scope"], keywords=["changed"])
+        st.update(rid, {"scope": scope})
+        self.assertEqual(self.read_rule(rid)["scope"]["paths"], [hand])
         shutil.rmtree(os.path.join(self.proj, "cache", RND2))
         self.start()
         self.assertEqual(self.read_rule(rid)["scope"]["paths"], ["cache/[secret]/**"])
@@ -289,6 +316,56 @@ class Flow(Base):
                          SAY_ONCE_PROJECT=os.path.join(self.proj, "cache"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.digest_file()))
+
+    def _forged_data_cannot_trust(self, prepare):
+        """A hand edit to a random anchor, a digest planted for it in a lookalike folder, and the
+        command run with SAY_ONCE_DATA pointing there: the command itself redacts the anchor."""
+        rid = self._rid = self.save("--path", self.dir + "/**")
+        forged = os.path.join(self.tmp, "forged", os.path.basename(self.dd))
+        value = "cache/%s/x" % RND2
+        self.edit(rid, lambda r: r.update(anchors=[value]))
+        digest = hashlib.sha256(("\0".join([self.proj, rid, "anchors", value])).encode("utf-8")
+                                ).hexdigest()
+        prepare(forged, digest)
+        r = self.cli("why", rid, "a reason", SAY_ONCE_DATA=forged)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn(RND2, self.stored_text())
+
+    def test_a_forged_data_folder_with_the_wrong_mode_gives_no_trust(self):
+        def prepare(folder, digest):
+            os.makedirs(folder)
+            os.chmod(folder, 0o755)
+            self._write_digest(folder, digest)
+        self._forged_data_cannot_trust(prepare)
+
+    def test_a_forged_data_folder_whose_digest_file_has_the_wrong_mode_gives_no_trust(self):
+        def prepare(folder, digest):
+            os.makedirs(folder, mode=0o700)
+            self._write_digest(folder, digest)
+            os.chmod(os.path.join(folder, PATHS_FILE), 0o644)
+        self._forged_data_cannot_trust(prepare)
+
+    def test_a_forged_data_folder_that_is_a_symlink_gives_no_trust(self):
+        def prepare(folder, digest):
+            real = folder + "-real"
+            os.makedirs(real, mode=0o700)
+            self._write_digest(real, digest)
+            os.symlink(real, folder)
+        self._forged_data_cannot_trust(prepare)
+
+    def test_a_missing_data_folder_gives_no_trust_and_is_not_created(self):
+        missing = os.path.join(self.tmp, "nowhere", os.path.basename(self.dd))
+        self._forged_data_cannot_trust(lambda folder, digest: None)
+        shutil.rmtree(self.dd)
+        rid = self.save("--path", self.dir + "/**")
+        self.assertFalse(os.path.exists(self.dd))
+        self.assertFalse(os.path.exists(missing))
+        self.assertTrue(rid)
+
+    def _write_digest(self, folder, digest):
+        with open(os.path.join(folder, PATHS_FILE), "w") as f:
+            json.dump({"rules": {self._rid: [digest]}}, f)
+        os.chmod(os.path.join(folder, PATHS_FILE), 0o600)
 
     def test_the_session_start_hook_names_the_data_folder_in_the_env_file(self):
         env_file = os.path.join(self.tmp, "env.sh")
