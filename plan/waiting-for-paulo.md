@@ -7,6 +7,8 @@ The nine items open on 2026-12-05 were answered by the owner that night; the ans
 
 ## Recording tools (vhs), parked 2026-12-07 about 02:50 UTC
 
+Answered 2026-12-07 by the owner: yes to the recommendation (see `plan/status.md`).
+
 1. ffmpeg and ttyd come from Ubuntu's apt, which needs your password. Please run:
    `! sudo apt-get install -y ffmpeg ttyd`
 2. vhs drives a headless Chromium, and none is installed. On first run vhs downloads a Chromium build
@@ -16,6 +18,8 @@ The nine items open on 2026-12-05 were answered by the owner that night; the ans
 
 ## Redaction (b) on native Windows, parked 2026-12-07 about 04:40 UTC
 
+Answered 2026-12-07 by the owner: yes to the recommendation (see `plan/status.md`).
+
 Redaction (b) trusts a rule path only through the per-person data folder, and the command checks
 that folder's owner and permissions first. On native Windows that check cannot be made the same way,
 so (b) is off there: a moved folder's path is still redacted, as before (b). Its tests fail on
@@ -24,12 +28,16 @@ docs/limits.md (my recommendation), or make (b) work on Windows with a weaker fo
 
 ## File permissions on native Windows, parked 2026-12-07 about 05:30 UTC
 
+Answered 2026-12-07 by the owner: yes to the recommendation (see `plan/status.md`).
+
 say-once writes its private files with owner-only permissions (0600), and tests check that. Windows
 has no such mode bits (a file in your user profile is already private to you through Windows' own
 access lists), so those tests can never pass on Windows. Run those checks on macOS and Linux only,
 with a line in docs/limits.md (my recommendation), or keep them failing on Windows?
 
 ## Three more Windows-only test failures, parked 2026-12-07 about 06:30 UTC
+
+Answered 2026-12-07 by the owner: yes to the recommendation (see `plan/status.md`).
 
 Each fails on Windows because Windows lacks something the test needs; none is a say-once bug a user
 would see:
@@ -39,6 +47,16 @@ would see:
 Same choice as the two questions above: run these on Linux and macOS only, with a line in
 docs/limits.md (my recommendation), or keep them failing on Windows? With your yes on all of these,
 the Windows CI column can go green.
+
+## A timing test that flakes on slow CI machines, parked 2026-12-07 about 07:00 UTC
+
+Answered 2026-12-07 by the owner: yes to the recommendation (see `plan/status.md`).
+
+`test_hardening_3 ... test_the_scan_costs_nothing_on_other_commands` limits one hook call to 1.0 s
+(0.5 s for one form). On this machine it takes about 0.15 s per call, unchanged by today's work; on
+GitHub's macOS Python 3.9 machine it has landed at 1.01, 1.06, 1.11 and 1.45 s, and a rerun passes.
+Keep the limit and rerun when it flakes (as now), or raise it for CI only (my recommendation: keep
+1.0 s locally, 2.0 s when `CI` is set), which loosens a test and is yours to decide?
 
 Still waiting: your own look at the plugin through `./try-plugin <folder>`.
 
@@ -71,7 +89,8 @@ recommendation: no, keep it as built. An obeyed refusal is not a break, and the 
 The fast suite leaves `say-once-test-*` folders in /tmp: about 3,600, 2,616 of them older than two
 hours. My attempt to delete the old ones was refused by the permission check, so they are still
 there. They are safe to delete (`find /tmp -maxdepth 1 -name 'say-once-test-*' -mmin +120 -exec rm
--rf {} +`); say if you want me to, or run it yourself. The leak itself goes to the code-quality lane.
+-rf {} +`); say if you want me to, or run it yourself. Update 2026-12-07: the leak is gone; all 885 left are dated 6 December, and
+today's many suite runs left none.
 
 ## Can a plugin approve its own command? (2026-12-06; the owner asked to hear first)
 
