@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 sys.dont_write_bytecode = True
 
@@ -125,6 +126,11 @@ def main(argv=None):
         print("run_parallel: no test*.py module found in %s" % folder, file=sys.stderr)
         return 1
 
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     start = time.time()
     queue = list(modules)
     lock = threading.Lock()
@@ -136,7 +142,11 @@ def main(argv=None):
                 if not queue:
                     return
                 name = queue.pop(0)
-            r = run_module(folder, name, rest, args.timeout)
+            try:
+                r = run_module(folder, name, rest, args.timeout)
+            except Exception:
+                r = {"name": name, "out": traceback.format_exc(), "counts": (0, 0, 0, 0, False),
+                     "reasons": ["runner error while running the module"], "secs": 0.0}
             with lock:
                 results.append(r)
 
@@ -146,6 +156,11 @@ def main(argv=None):
     for t in threads:
         t.join()
 
+    reported = set(r["name"] for r in results)
+    for name in modules:
+        if name not in reported:
+            results.append({"name": name, "out": "", "counts": (0, 0, 0, 0, False),
+                            "reasons": ["found but never reported"], "secs": 0.0})
     failed = sorted((r for r in results if r["reasons"]), key=lambda r: r["name"])
     passed = sorted((r for r in results if not r["reasons"]), key=lambda r: r["name"])
     for r in failed + passed:

@@ -118,3 +118,23 @@ command, and both still work.
 
 Not confirmed here: the runner on real macOS and Windows CI (taskkill, CREATE_NEW_PROCESS_GROUP, the
 cp1252 path in finding 3). CI will show it.
+
+## Fix round
+
+Changes: (1) each worker catches every `Exception` per module and records a failed result with the
+traceback; after the join, any found module without a result is added as a failed result "found but never
+reported", so the run exits 1 and names it. (2) New fixture `os._exit(0)` in `Failing`. (3) `main` calls
+`reconfigure(errors="replace")` on stdout and stderr. (4) Docs say "about 13 s on a 14-core machine".
+New tests: 3 (15 in the file; real suite 1186 tests).
+
+Mutations (predictions written before each run, line restored from a saved copy after each):
+- Line 86 neutered: predicted only the new exit-0 test fails. Result: only that one failed. Matched.
+- `except Exception` neutered: predicted the per-module exception test fails and the count test stays
+  green. Result: only the exception test failed. Matched.
+- Count guard (`if name not in reported`) neutered: predicted only the never-reported test fails.
+  Result: only that one failed. Matched.
+- Reverted: `git diff --stat tests/run_parallel.py` shows only the intended fix.
+Not tested: the `reconfigure` call (needs a cp1252 stdout, a Windows case); CI will show it.
+
+Gates: runner 3 runs, exit 0 each, 52 modules, 1186 tests, 2 skipped, 12.9 / 12.8 / 13.7 s; serial
+`unittest discover -s tests` OK (skipped=2); no `tests/__pycache__` left.

@@ -22,7 +22,7 @@ run before the fixes of PRs #53 to #57; neither was run again.
 
 The secrets check passed on both models in both gradings.
 
-Tests: the fast tests run in about 13 seconds with the parallel runner
+Tests: the fast tests run in about 13 seconds on a 14-core machine with the parallel runner
 (`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
 (`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and
