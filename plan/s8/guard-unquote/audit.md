@@ -119,3 +119,53 @@ commands from the finding, fake secret built at run time. Watched allowed with t
 the follow-up slice, as the task says.
 Gates: see the commit; `tests/run_parallel.py`, `SAY_ONCE_TEST_NO_GIT=1`, `tests/run-py39` and
 `./check` run green after the fix.
+
+## Re-review
+
+Reviewer: Opus 5.5, fresh context (C-04). Read TASK.md (Revision 2), the landing review, the fix
+round and `git diff dc79c05..HEAD`. Attacked through the real PreToolUse hook, main (da51259,
+exported with `git archive`) against this branch, one fresh project per case, fake secret built at
+run time, 41 commands.
+
+### Verdict: land
+
+Both commands of finding 1 are refused. No command was found that main refuses and this branch
+allows. Every difference seen is the branch refusing more.
+
+### Findings
+
+1. **Finding 1 fixed.** `CL"AUDE".md;cp secret.txt CLAUDE.md` and
+   `C''L''A''U''D''E.md; cp secret.txt CLAUDE.md` are refused on main and on the branch.
+2. **The new forms: no weakening found.** Tried overlapping and adjacent edits (`CL"AUDE".md;`
+   repeated, `|`, `&`, newline, `env`/`command` before the name, `c\p` and `t\ee` with a quoted
+   instruction file name), several quoted names, an instruction file reached through a symlink
+   whose plain name sorts before `CLAUDE.md` (`"A.md"`, so the command-name edit wins the first
+   form and the instruction edit only reaches the second), and two such symlinks. Same or stricter
+   everywhere. Only the command-name edit and the instruction edit of the same word can overlap,
+   so there are at most two forms: 700 quoted names in an 8 KB command give 2 forms, `aliases()`
+   under 15 ms.
+3. **Cost: none noticeable.** Hook end to end, median of 5, 8-10 KB commands full of quoted
+   instruction file names: 0.120 s main vs 0.125 s branch (700 quoted command names), 0.120 s vs
+   0.128 s (800 quoted destinations), 0.122 s vs 0.122 s (mixed escapes).
+4. **The second form has no test (not a blocker; for the follow-up slice).** Both commands of
+   finding 1 give two identical edits, so the first form alone already refuses them. With the
+   checks cut to the first form only, the whole suite stays green, while
+   `"A.md" > out; echo <token> > out2` (`A.md` a symlink to CLAUDE.md), refused on main, would be
+   allowed. A hook test with such a symlink as the quoted command name would hold the second form.
+5. **Holes on main and the branch alike (not regressions).** Besides those in the landing review:
+   `bash -c 'cp secret.txt CLAUDE.md'` and `sh -c "..."` are allowed by the guard on both, plain
+   or quoted; and backslash-newline before a quoted or symlinked destination
+   (`cp secret.txt \<newline>"A.md"`) is allowed on both. For the follow-up slice.
+
+### Mutation (a line the executor did not mutate)
+
+Prediction, written before the change: in `_bash_verdict`, `for form in bash.aliases():` to
+`for form in bash.aliases()[:1]:`; `test_s8_guard_unquote`, `test_guard` and `test_backstop` all
+stay green (nothing tests the second form); the hook case `"A.md" > out; echo <token> > out2` with
+`A.md` a symlink to CLAUDE.md goes from refused to allowed. Result: exactly that, 82 tests OK, that
+one case allowed, the finding-1 command still refused. Reverted with `git checkout`; `git status`
+and `git diff` empty afterwards. This is finding 4.
+
+### Gate
+
+`python3 -B tests/run_parallel.py`: 57 modules, 1299 tests, 0 failures, 0 errors, 2 skipped.
