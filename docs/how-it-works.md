@@ -81,8 +81,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   its context. If Claude's first move in that scope is a write or command, the call is refused
   once with the rule and its why, and the retry goes through. A read that only throws its errors
   away (`2>/dev/null`) still counts as a read. The session that saved a rule counts as already
-  told, so its first write is not refused; another session is refused once. A prompt that holds a rule's keyword also brings the
-  rule up. Each rule appears once per session.
+  told, so its first write is not refused; another session is refused once. A prompt that holds a
+  rule's keyword also brings the rule up. Each rule appears once per session.
 - **A rule's own command:** when a rule scoped to a command says to use a longer form (a rule on
   `npm run lint` that says to use `npm run lint -- --fix=false`), that longer command runs on its
   first use, with the rule shown as context. A command that a rule plainly recommends also goes

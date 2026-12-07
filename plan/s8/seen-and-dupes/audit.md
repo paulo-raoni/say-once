@@ -26,3 +26,10 @@ strike (1, remind) instead of a refusal; pinned by a test.
 
 Gates: tests/run_parallel.py 1409 tests, 0 failures; ./check all PASS. Nothing blocked. The
 ADR 0009 line is the author's.
+
+## Revision 2
+
+`tidy.new_rule_hits` skips the cross-scope merge line for a near pair that contradicts ("Use pnpm,
+not npm" vs "Use npm, not pnpm"); the message tail is a tuple of words joined at run time, so
+`secrets.own_text` gains nothing; the docs line is rewrapped. Fail first (tidy.py at HEAD): the
+contradiction test and the own_text test both failed; both pass now. Suite with `python3 -B`, `./check`: see commit.

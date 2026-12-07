@@ -3,6 +3,8 @@ that saved a scoped rule is not refused on its first in-scope write."""
 
 import json
 import os
+import subprocess
+import sys
 import unittest
 
 from support import UUID, ProjectCase
@@ -76,6 +78,35 @@ class Dupes(ProjectCase):
         self.save(OLD, "--keyword", "export")
         self.save(OLD, "--path", "src/")
         self.assertNotIn("Duplicate rules", self.cli("tidy").stdout)
+
+
+class Contradiction(ProjectCase):
+    def test_contradicting_rules_in_two_scopes_get_no_merge_advice(self):
+        r = self.cli("add", "--text", "Use pnpm, not npm", "--why", "a", "--quote", "q",
+                     "--by", "person", "--keyword", "install")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.cli("add", "--text", "Use npm, not pnpm", "--why", "a", "--quote", "q",
+                     "--by", "person", "--path", "src/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(tidy.same(tidy.Text("Use pnpm, not npm"), tidy.Text("Use npm, not pnpm")),
+                         "near")
+        out = Dupes.post_add(self, r.stdout)
+        self.assertNotIn("merge", out)
+        self.assertNotIn("say the same", out)
+
+
+class OwnText(unittest.TestCase):
+    def test_the_other_scope_message_adds_nothing_to_own_text(self):
+        lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "solution", "lib")
+        code = ("import sys, glob, importlib, os\n"
+                "sys.path.insert(0, %r)\n"
+                "for f in sorted(glob.glob(os.path.join(%r, 'say_once', '*.py'))):\n"
+                "    importlib.import_module('say_once.' + os.path.basename(f)[:-3])\n"
+                "import say_once.secrets as s\n"
+                "print('another scope:' in s.own_text() or 'saved with another' in s.own_text())\n"
+                % (lib, lib))
+        out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "False", out.stderr)
 
 
 class SavedHere(ProjectCase):
