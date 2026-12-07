@@ -1,6 +1,7 @@
 #!/bin/sh
 # run-py39: runs the fast test set under Python 3.9, in the official python:3.9-slim image.
 # Without docker it says so and exits non-zero: it never reports a pass it did not run.
+# It runs the parallel runner (tests/run_parallel.py), which takes only -j, --folder, --timeout, -v, -q, -f, -b, -c.
 # The image has no git and no make, so the few tests that need them are skipped there.
 set -eu
 repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -10,4 +11,4 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   exit 2
 fi
 exec docker run --rm -v "$repo:/w:ro" -w /w -e PYTHONDONTWRITEBYTECODE=1 \
-  python:3.9-slim python -B -m unittest discover -s tests "$@"
+  python:3.9-slim python -B tests/run_parallel.py "$@"
