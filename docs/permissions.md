@@ -1,0 +1,19 @@
+# Permission prompts
+
+Back to the [README](../README.md).
+
+**About permission prompts, before you save the first rule.**
+- When Claude saves, lists or checks rules through the skill, Claude Code does not ask. The skill
+  pre-approves `say-once add`, `list`, `why`, `strike`, `check`, `tidy` and `block`, and nothing
+  else.
+- When Claude itself tries to forget, supersede or unblock a rule, those calls are not
+  pre-approved, so Claude Code asks you first in Manual permission mode.
+- Typing `/say-once:forget <id>` or `/say-once:unblock <id>` is your own request, so it runs without
+  asking. `/say-once:rules` and `/say-once:status` run without asking too (`/say-once:status` was
+  seen once in `claude -p` on Sonnet with no permission denial; its permission mode was not recorded).
+- Three limits are in [Known limits](limits.md#known-limits): the pre-approval lasts one turn, `add
+  --supersedes` retires a rule without asking, and auto mode decides for itself.
+- This was checked live in `claude -p` in Manual mode on Claude Code 2.1.337, on both models, for
+  saving, a chained command, unblock from the skill and the two typed commands
+  (`plan/s8/permission-check.md`). An interactive session was not checked, including whether it asks
+  before the skill itself loads.
