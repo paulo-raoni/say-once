@@ -7,6 +7,7 @@ touches disk. Error messages name fields, never values.
 
 import copy
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -216,10 +217,45 @@ def validate(rec):
 
 # ---------------------------------------------------------------- scrubbing
 
-def _scrub_free_text(rec, env_values, hits):
-    """Scrub every free-text field in place, with the entropy step."""
-    def s(value, max_len=None):
-        clean, found = secrets.scrub(value, env_values, max_len=max_len)
+# The path fields: the only ones a digest can vouch for. Commands, fails and check.prefix are
+# not paths, and neither are the free-text fields. Each is (name, how to reach its strings).
+PATH_FIELDS = ("scope.paths", "anchors", "until.path_exists", "until.path_absent", "check.glob")
+
+
+def path_values(rec):
+    """The (field, where, value) of every path string in a record (validated or only parsed).
+    `where` is the key path to the string, so a caller can tell two equal strings apart. A shape
+    that is not what the schema says yields nothing."""
+    out = []
+    if not isinstance(rec, dict):
+        return out
+    scope = rec.get("scope")
+    for name, holder, key in (("scope.paths", scope, "paths"), ("anchors", rec, "anchors")):
+        items = holder.get(key) if isinstance(holder, dict) else None
+        if isinstance(items, list):
+            top = ("scope", "paths") if name == "scope.paths" else ("anchors",)
+            out.extend((name, top + (i,), v) for i, v in enumerate(items) if isinstance(v, str))
+    until = rec.get("until")
+    if isinstance(until, dict):
+        for kind in ("path_exists", "path_absent"):
+            if isinstance(until.get(kind), str):
+                out.append(("until." + kind, ("until", kind), until[kind]))
+    check = rec.get("check")
+    if isinstance(check, dict) and isinstance(check.get("glob"), str):
+        out.append(("check.glob", ("check", "glob"), check["glob"]))
+    return out
+
+
+def _scrub_free_text(rec, env_values, hits, trusted=None):
+    """Scrub every free-text field in place, with the entropy step. `trusted(field, value)`, when
+    given, says a path value is byte for byte what say-once wrote: then only the random-name step
+    is skipped for that value (secrets.trusting)."""
+    def s(value, max_len=None, field=None):
+        if field and trusted and trusted(field, value):
+            with secrets.trusting():
+                clean, found = secrets.scrub(value, env_values, max_len=max_len)
+        else:
+            clean, found = secrets.scrub(value, env_values, max_len=max_len)
         hits.update(found)
         return clean
 
@@ -228,20 +264,21 @@ def _scrub_free_text(rec, env_values, hits):
     rec["said_by_name"] = s(rec["said_by_name"])
     rec["source"]["quote"] = s(rec["source"]["quote"], QUOTE_MAX)
     for k in ("paths", "commands", "keywords"):
-        rec["scope"][k] = [s(v) for v in rec["scope"][k]]
+        rec["scope"][k] = [s(v, field="scope.paths" if k == "paths" else None)
+                           for v in rec["scope"][k]]
     rec["fails"] = [s(v) for v in rec["fails"]]
-    rec["anchors"] = [s(v) for v in rec["anchors"]]
+    rec["anchors"] = [s(v, field="anchors") for v in rec["anchors"]]
     until = rec.get("until")
     if until:
         for kind in ("path_exists", "path_absent", "text"):
             if kind in until:
-                until[kind] = s(until[kind])
+                until[kind] = s(until[kind], field="until." + kind if kind != "text" else None)
         if "branch" in until:
             until["branch"]["name"] = s(until["branch"]["name"])
     if rec.get("check"):
         for k in ("tool", "prefix", "glob", "forbid"):
             if k in rec["check"]:
-                rec["check"][k] = s(rec["check"][k])
+                rec["check"][k] = s(rec["check"][k], field="check.glob" if k == "glob" else None)
     rec["status_reason"] = s(rec["status_reason"])
 
 
@@ -290,11 +327,12 @@ def _put_system(rec, system):
         rec["until"]["branch"]["tip"] = system["tip"]
 
 
-def scrub_record(rec, env_values):
-    """Full scrub of a validated record. Returns (clean_record, hits)."""
+def scrub_record(rec, env_values, trusted=None):
+    """Full scrub of a validated record. Returns (clean_record, hits). `trusted` is as in
+    _scrub_free_text."""
     hits = set()
     rec = copy.deepcopy(rec)
-    _scrub_free_text(rec, env_values, hits)
+    _scrub_free_text(rec, env_values, hits, trusted)
     system = _pop_system(rec, env_values, hits)
     text = json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False)
     clean, found = secrets.scrub(text, env_values, use_entropy=False)
@@ -394,9 +432,25 @@ def in_block_on_disk(root, rule):
 
 # ---------------------------------------------------------------- the store
 
+# One count of every change to the rules folder, from any Store or from the watcher. The per-dispatch
+# rule list (common.rules) is valid only while it matches, so a read after a write sees the write.
+_WRITES = 0
+
+
+def writes():
+    return _WRITES
+
+
+def _changed():
+    global _WRITES
+    _WRITES += 1
+
+
 class Store(object):
-    def __init__(self, root, now=None, env_values=None):
+    def __init__(self, root, now=None, env_values=None, data_dir=None):
         self.root = root
+        self.data_dir = data_dir
+        self._digests_cache = None
         self.dir = os.path.join(root, ".say-once", "rules")
         self.now = now or datetime.datetime.now(datetime.timezone.utc)
         self._env = env_values
@@ -412,11 +466,86 @@ class Store(object):
             raise RuleError("rule id is not in the format r<YYYYMMDD>-<6 hex>")
         return os.path.join(self.dir, rule_id + ".json")
 
-    def _write(self, rec):
-        rec, hits = scrub_record(validate(rec), self.env_values)
+    # ------------------------------------------------ the path digests (owner's answer, 2026-12-07)
+    # A path field may skip the random-name check on a rescan only if it is byte-identical to what
+    # say-once last wrote. The proof is a sha256 kept in the per-person data folder, never in the
+    # rule file. Without a data folder (or with a file that does not read), nothing is trusted and
+    # every field is scrubbed in full, as before.
+
+    def _digest(self, rule_id, field, value):
+        text = "\0".join((self.root, rule_id, field, value))
+        return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+    def _load_digests(self):
+        path = os.path.join(self.data_dir, PATHS_FILE) if self.data_dir else None
+        if not path:
+            return {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                rules = json.load(f)["rules"]
+            if not isinstance(rules, dict):
+                return {}
+            return {i: frozenset(v) for i, v in rules.items()
+                    if isinstance(v, list) and all(isinstance(d, str) and _DIGEST_RE.match(d)
+                                                   for d in v)}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    def _digests(self):
+        if self._digests_cache is None:
+            self._digests_cache = self._load_digests()
+        return self._digests_cache
+
+    def _is_trusted(self, rule_id, field, value):
+        if not self.data_dir or not isinstance(rule_id, str) or not isinstance(value, str):
+            return False
+        return self._digest(rule_id, field, value) in self._digests().get(rule_id, ())
+
+    def _trust_for(self, rule_id):
+        if not self.data_dir:
+            return None
+        return lambda field, value: self._is_trusted(rule_id, field, value)
+
+    def _record_digests(self, rule, given):
+        """Keep the digests of `rule`'s path values that were just given to say-once to write
+        (`given(field, value)`), and those that already matched; drop the rest, and drop every
+        entry of a rule that no longer has a file. Never from bytes only read off the disk."""
+        if not self.data_dir:
+            return
+        try:
+            current = self._load_digests()
+            self._digests_cache = current
+            rule_id = rule["id"]
+            mine = set()
+            for field, _, value in path_values(rule):
+                if (given is not None and given(field, value)) or \
+                        self._digest(rule_id, field, value) in current.get(rule_id, ()):
+                    mine.add(self._digest(rule_id, field, value))
+            live = {n[:-5] for n in self.files()} | {rule_id}
+            new = {i: sorted(v) for i, v in current.items() if i in live and i != rule_id}
+            if mine:
+                new[rule_id] = sorted(mine)
+            if new == {i: sorted(v) for i, v in current.items()}:
+                return
+            os.makedirs(self.data_dir, mode=0o700, exist_ok=True)
+            state.atomic_write(os.path.join(self.data_dir, PATHS_FILE),
+                               json.dumps({"rules": new}, sort_keys=True))
+            self._digests_cache = {i: frozenset(v) for i, v in new.items()}
+        except OSError:
+            pass  # no digest is kept: the next scrub is a full one
+
+    def _write(self, rec, given=None):
+        """Scrub and write a record. `given(field, value)` names the path values say-once was
+        handed to write (add, update); a rescan passes none, so it records nothing new."""
+        valid = validate(rec)
+        rec, hits = scrub_record(valid, self.env_values, self._trust_for(valid["id"]))
         os.makedirs(self.dir, exist_ok=True)
-        state.atomic_write(self._file(rec["id"]),
-                           json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        try:
+            state.atomic_write(self._file(rec["id"]),
+                               json.dumps(rec, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+        finally:
+            _changed()
+        self._record_digests(rec, given)
         return rec, hits
 
     def add(self, fields):
@@ -442,7 +571,7 @@ class Store(object):
             rec["source"]["quote"], _ = secrets.scrub(quote, self.env_values, max_len=QUOTE_MAX)
         while os.path.exists(self._file(rec["id"])):
             rec["id"] = new_id(self.now)
-        rule, self.last_hits = self._write(rec)
+        rule, self.last_hits = self._write(rec, given=lambda field, value: True)
         return rule
 
     def update(self, rule_id, changes):
@@ -454,8 +583,14 @@ class Store(object):
         unknown = [k for k in changes if k not in FIELDS]
         if unknown:
             raise RuleError("rule has %d unknown key(s)" % len(unknown))
+        before = {(f, v) for f, _, v in path_values(rec)}
+        top = {k for k in changes if k in ("scope", "anchors", "until", "check")}
         rec.update(copy.deepcopy(changes))
-        rule, self.last_hits = self._write(rec)
+        # Only a value this call brought in is given to say-once to write; one carried over from
+        # the file, which a hand edit may have changed, keeps a digest only if it already had one.
+        rule, self.last_hits = self._write(
+            rec, given=lambda field, value: field.split(".")[0] in top and
+            (field, value) not in before)
         return rule
 
     def get(self, rule_id):
@@ -507,7 +642,10 @@ class Store(object):
 
     def _write_raw(self, path, text):
         """Atomically replace a file the re-scan skipped with its scrubbed text."""
-        state.atomic_write(path, text)
+        try:
+            state.atomic_write(path, text)
+        finally:
+            _changed()
 
     @staticmethod
     def _take_system(rec, env_values=(), hits=None):
@@ -567,16 +705,22 @@ class Store(object):
         if system["tip"] is not _MISSING and until and isinstance(until.get("branch"), dict):
             until["branch"]["tip"] = system["tip"]
 
-    def _scrub_strings(self, value, hits):
-        """Scrub every string in a parsed record, keys included, so the JSON always survives."""
+    def _scrub_strings(self, value, hits, trusted=(), where=()):
+        """Scrub every string in a parsed record, keys included, so the JSON always survives.
+        A string at a position in `trusted` skips only the random-name step."""
         if isinstance(value, str):
-            clean, found = secrets.scrub(value, self.env_values, use_entropy=True)
+            if where in trusted:
+                with secrets.trusting():
+                    clean, found = secrets.scrub(value, self.env_values, use_entropy=True)
+            else:
+                clean, found = secrets.scrub(value, self.env_values, use_entropy=True)
             hits.update(found)
             return clean
         if isinstance(value, list):
-            return [self._scrub_strings(v, hits) for v in value]
+            return [self._scrub_strings(v, hits, trusted, where + (i,))
+                    for i, v in enumerate(value)]
         if isinstance(value, dict):
-            return {self._scrub_strings(k, hits): self._scrub_strings(v, hits)
+            return {self._scrub_strings(k, hits): self._scrub_strings(v, hits, trusted, where + (k,))
                     for k, v in value.items()}
         return value
 
@@ -628,14 +772,18 @@ class Store(object):
         # is scrubbed one by one, so the record always stays valid JSON.
         hits = set()
         system = self._take_system(parsed, self.env_values, hits)
-        rec = self._scrub_strings(parsed, hits)
+        rule_id = system["plain"].get("id")
+        trusted = {where for field, where, value in path_values(parsed)
+                   if rule_id == name[:-5] and self._is_trusted(rule_id, field, value)}
+        rec = self._scrub_strings(parsed, hits, trusted)
         self._put_back_system(rec, system)
         kinds = set(hits)
 
         extra = [k for k in rec if k not in FIELDS]
         known = {k: v for k, v in rec.items() if k in FIELDS}
         try:
-            rule, more = scrub_record(validate(known), self.env_values)
+            rule, more = scrub_record(validate(known), self.env_values,
+                                      self._trust_for(known.get("id")))
             ok = name == rule["id"] + ".json"
         except RuleError:
             ok = False
@@ -680,6 +828,9 @@ TMP_GRACE = 60            # seconds: a younger temp file may belong to a paralle
 WATCH_MAX_ENTRIES = 500   # rule files re-scanned per pass
 WATCH_MAX_BYTES = 2 * 1024 * 1024
 _FINGERPRINT = "storewatch.json"
+# The digests of the path fields say-once wrote, in the data folder only (see Store._is_trusted).
+PATHS_FILE = "rulepaths.json"
+_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 _REPARSE_POINT = 0x400    # Windows: a folder link or junction
 
 
@@ -707,9 +858,12 @@ def _is_link(path):
 def _remove_link(path):
     """Remove the link, never its target. A folder link on Windows needs rmdir."""
     try:
-        os.unlink(path)
-    except OSError:
-        os.rmdir(path)
+        try:
+            os.unlink(path)
+        except OSError:
+            os.rmdir(path)
+    finally:
+        _changed()
 
 
 def _count_files(path):
@@ -721,15 +875,18 @@ def _count_files(path):
 
 def _remove_entry(path):
     """Remove one entry and return how many files that was. Never follows a link."""
-    if _is_link(path):
-        _remove_link(path)
+    try:
+        if _is_link(path):
+            _remove_link(path)
+            return 1
+        if os.path.isdir(path):
+            n = _count_files(path)
+            shutil.rmtree(path)
+            return n
+        os.unlink(path)
         return 1
-    if os.path.isdir(path):
-        n = _count_files(path)
-        shutil.rmtree(path)
-        return n
-    os.unlink(path)
-    return 1
+    finally:
+        _changed()
 
 
 def _temp_is_clean(path, st, root, env_values):
@@ -777,10 +934,40 @@ def _stamp_of(st):
     return [st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns]
 
 
+_WRITTEN_RE = re.compile(r"^w-[0-9a-f]{8}\.json$")
+WRITTEN_MAX_BYTES = 256
+
+
+def _keep_written(path, name, now):
+    """True for a file written/ may hold: a regular file w-<8 hex>.json of at most 256 bytes whose
+    JSON is exactly {"id": <the name>, "mode": "remind"|"block", "strikes": 0..2}, or a temp file
+    younger than 60 s. It holds no text, so no scrub pass is needed."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_size > WRITTEN_MAX_BYTES:
+        return False
+    if TMP_RE.match(name):
+        return now.timestamp() - st.st_mtime < TMP_GRACE
+    if not _WRITTEN_RE.match(name):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return (isinstance(data, dict) and set(data) == {"id", "mode", "strikes"}
+            and data["id"] == name[:-5] and data["mode"] in ("remind", "block")
+            and isinstance(data["strikes"], int) and not isinstance(data["strikes"], bool)
+            and 0 <= data["strikes"] <= 2)
+
+
 def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
     """Make .say-once/ hold nothing but scrubbed rule files. Returns a Watch.
 
-    Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay.
+    Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay, and a
+    real written/ folder holding only w-<8 hex>.json files (see _keep_written).
     Everything else is deleted without being read: files, folders, and links (the link, never
     its target). If .say-once or rules is itself a link, the link is removed and the walk stops
     there. Rule files go through the store's re-scan, but only those whose size, mtime, ctime or inode
@@ -819,6 +1006,11 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
         path = os.path.join(top, name)
         if name == "rules" and not _is_link(path) and os.path.isdir(path):
             continue
+        if name == "written" and not _is_link(path) and os.path.isdir(path):
+            for entry in sorted(os.listdir(path)):
+                if not _keep_written(os.path.join(path, entry), entry, now):
+                    drop(os.path.join(path, entry), ".say-once/written/" + entry)
+            continue
         drop(path, ".say-once/" + name)
 
     candidates = []
@@ -846,7 +1038,7 @@ def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
         return res
     old = _load_fingerprint(data_dir)
     new = {}
-    st_obj = Store(root, now=now, env_values=env_values)
+    st_obj = Store(root, now=now, env_values=env_values, data_dir=data_dir)
     seen, read = 0, 0
     for name, path, st in candidates:
         stamp_now = _stamp_of(st)

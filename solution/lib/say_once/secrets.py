@@ -11,9 +11,20 @@ import math
 import os
 import re
 import sys
+import time
 from urllib.parse import quote, quote_plus
 
+from say_once import common, gitrun
+
 SECRET = "[secret]"
+
+
+def _bearer_word(value):
+    """True when the text after "Bearer" reads as plain words ("authentication", "token-based"):
+    no digit, and every run of letters is lower case or Capitalized. Known limit: a random token
+    of 8 to 19 letters in one case and no digit is read as a word and kept."""
+    return not re.search(r"\d", value) and all(
+        re.match(r"^(?:[a-z]+|[A-Z][a-z]+)$", run) for run in re.split(r"[^A-Za-z]+", value) if run)
 
 # Token shapes, the ./check family. Each entry: (kind, compiled pattern, replacement).
 _TOKENS = [
@@ -28,6 +39,8 @@ _TOKENS = [
     ("url credentials", re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@\"']+:[^/\s@\"']+@"),
      r"\1" + SECRET + "@"),
     ("bearer token", re.compile(r"\b([Bb]earer\s+)[A-Za-z0-9._~+/-]{20,}=*"), r"\1" + SECRET),
+    ("bearer token", re.compile(r"\b([Bb]earer\s+)([A-Za-z0-9._~+/-]{8,19})(?![A-Za-z0-9._~+/-])=*"),
+     lambda m: m.group(0) if _bearer_word(m.group(2)) else m.group(1) + SECRET),
 ]
 
 # A name that marks its value as secret, in .env files and in NAME=value assignments. A name is
@@ -142,7 +155,79 @@ _SHORT_VALUE = 4
 # The name is judged by is_secret_name.
 _ASSIGN = re.compile(
     r"(?<![A-Za-z0-9_])((?:export\s+)?([\"']?)([A-Za-z_][A-Za-z0-9_.-]*)\2[ \t]*[:=][ \t]*)"
-    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'<>`,}\\]+)")
+    r"(\"[^\"\n]*\"|'[^'\n]*'|\$\{[A-Z_][A-Z0-9_]*\}[^\s;&|\"'<>`,\\]*|"
+    r"[^\s;&|\"'<>`,}\\]+)")
+
+# The tail of a value that a shell separator cut: one or more of ; & | < > ` , } \\ glued to the
+# value with no space, then a letter or digit and the run up to the next space, quote or separator,
+# repeated. It is eaten only when the value itself is scrubbed. It stops before a separator that
+# opens a new NAME= or NAME: (a second assignment, a URL query), before a JSON escape (\\n, \\t,
+# \\r), and when the character after the separators is not a letter or digit.
+_SEPS = r";&|<>`,}\\"
+_TAIL_UNIT = re.compile(
+    r"(?![" + _SEPS + r"]+[A-Za-z_][A-Za-z0-9_.-]*[:=])(?![" + _SEPS + r"]*\\[ntr])"
+    r"[" + _SEPS + r"]+[A-Za-z0-9][^\s\"'" + _SEPS + r"]*")
+
+
+def _tail_end(text, pos):
+    """The end of the glued tail that starts at `pos`, or `pos` when there is none."""
+    while True:
+        m = _TAIL_UNIT.match(text, pos)
+        if not m:
+            return pos
+        pos = m.end()
+
+
+def _mark_for(text):
+    """A private-use character that `text` does not hold: it marks, between passes, a scrubbed
+    value whose glued tail is eaten last."""
+    code = 0xE000
+    while chr(code) in text:
+        code += 1
+    return chr(code)
+
+
+def _eat_tails(text, mark):
+    """Last step: after every `[secret]` followed by `mark`, eat the glued tail, up to a later
+    `[secret]` (a secret the other passes found stays found). Then drop every mark."""
+    out, pos = [], 0
+    while True:
+        i = text.find(mark, pos)
+        if i < 0:
+            break
+        out.append(text[pos:i])
+        end = i + 1
+        while True:
+            m = _TAIL_UNIT.match(text, end)
+            if not m:
+                break
+            hit = text.find(SECRET, m.start(), m.end())
+            if hit >= 0:
+                end = hit
+                break
+            end = m.end()
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# A reference to an environment variable, not a value: $NAME or ${NAME} (capitals, digits and
+# underscore; braces both or neither), with one closing mark of the sentence after it. Anything
+# else that starts with "$" is a value: "$Tr0ub4dor", "${X:-default}", "$(cat t)". Known limit: an
+# all-capitals value such as $PA55W0RD is kept.
+_VAR_REF = re.compile(r"^\$(?:[A-Z_][A-Z0-9_]*|\{[A-Z_][A-Z0-9_]*\})[.,;:)]?$")
+
+
+# What may follow the word Bearer in a header for the word itself to stay: an already scrubbed
+# token or a reference to a variable.
+_BEARER_TAIL = re.compile(r"\s+(?:\[secret\]|\$(?:[A-Z_][A-Z0-9_]*|\{[A-Z_][A-Z0-9_]*\}))")
+
+
+def _is_var_ref(value):
+    """True when `value`, quotes aside, is a reference to an environment variable."""
+    if value[:1] in "\"'" and len(value) >= 2:
+        value = value[1:-1]
+    return bool(_VAR_REF.match(value))
 
 # Prose: "password is X", "the password for staging is X", "api key: X", "pw=X",
 # "password was X", "the token is now X", "password is set to X", 'password is "X"'.
@@ -221,8 +306,10 @@ _EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[A-Za-z]{2,}$")
 _TOKEN_MIN_LEN = 12
 _TOKEN_MIN_ENTROPY = 3.3
 
-_ENV_SKIP_DIRS = {".git", "node_modules", ".say-once", "vendor", "vendored", "third_party",
-                  "site-packages", "venv", ".venv", "bower_components", "__pycache__"}
+# The folders both project walks skip (the .env walk here, the instruction-file walk in
+# backstop) and the most folders either one enters, so the two see the same tree.
+SKIP_DIRS = common.SKIP_DIRS
+MAX_FOLDERS = 5000
 _ENV_MAX_FILES = 200
 _ENV_SKIP_FILES = {".env.example", ".env.sample", ".env.template"}
 _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$")
@@ -250,16 +337,219 @@ def _looks_entropic(s):
             and not _is_wordy(s) and entropy(s) >= 3.5)
 
 
-def _entropic_run(run, before):
-    """Return the run with high-entropy parts replaced, and whether any were."""
+# ---------------------------------------------------------------- commit hashes
+#
+# The owner's decision of 2026-12-05: a long hex string is still redacted, except a hash that git
+# confirms is a commit of this project's repository. Only the entropy pass asks (see _scrub_once):
+# the .env values, token shapes, assignments, prose, flags and the password-token pass run first
+# and are not changed, so a hash inside "the token is <hash>" or "--token <hash>" is gone before
+# it is ever looked at.
+
+_HEX_RUN = re.compile(r"[0-9a-f]{7,64}\Z")
+_HEX_FULL = re.compile(r"[0-9a-f]{40}\Z")
+_GIT_CALLS_MAX = 8        # git calls one hook or command may make
+_GIT_SECONDS_MAX = 1.5    # and the time all of them together may take
+_GIT_TIMEOUT = 1.0        # for one call
+_ENV_SUBSTRING_MIN = 7    # a shorter .env value is not matched inside a hash
+_PARTIAL_KEYS = r"^(extensions\.partialclone|remote\..*\.promisor)$"
+_now = time.monotonic
+# lstat calls one hook or command may make for the path exception. A rescan writes its result back
+# to the rule file, and the scrubber cannot tell that from display text, so the cap must not be
+# reached by honest rules: 1024 misses cost about 1 ms. Past it a segment is redacted (fail closed).
+_STAT_MAX = 1024
+_GIT = {"root": None, "calls": 0, "spent": 0.0, "stopped": False, "partial": None, "cache": {},
+        "stats": 0, "stat_cache": {}}
+
+
+def set_project_root(root):
+    """Set the project folder where a commit hash is checked, and reset the per-hook cache, the
+    git call count and the time spent. None means unknown: then every candidate is redacted.
+
+    Where the root comes from: main.dispatch (hooks) and main.run_cli (commands) call this with
+    the process's project root, found by main.project_root() (CLAUDE_PROJECT_DIR, else
+    SAY_ONCE_PROJECT, else the working folder, walking up to the first folder that holds
+    .say-once/ or .git), right after they build their context, and call it with None when the
+    work ends. Every secrets.scrub call in a hook or a command runs between the two. Any call
+    outside them (a unit test, any other caller of the library) has no root set: every
+    candidate is redacted, exactly as before this check existed."""
+    _GIT.update(root=root, calls=0, spent=0.0, stopped=False, partial=None, cache={},
+                stats=0, stat_cache={})
+
+
+def _git(args):
+    """One confined git call in the project root, counted and timed; None once the cap, the time
+    budget or a missing answer (git missing, a timeout) has stopped them."""
+    if _GIT["stopped"] or _GIT["calls"] >= _GIT_CALLS_MAX or _GIT["spent"] >= _GIT_SECONDS_MAX:
+        return None
+    _GIT["calls"] += 1
+    started = _now()
+    result = gitrun.run(_GIT["root"], args, _GIT_TIMEOUT, confined=True)
+    _GIT["spent"] += max(0.0, _now() - started)
+    if result is None:
+        _GIT["stopped"] = True
+    return result
+
+
+def _env_collides(candidate, root):
+    for value in load_env_values(root):
+        if candidate == value:
+            return True
+        if len(value) >= _ENV_SUBSTRING_MIN and (value in candidate or candidate in value):
+            return True
+    return False
+
+
+def _commit_check(candidate):
+    """Whether `candidate` (pure lowercase hex, checked again here) names a commit of the project.
+    Only this string is ever passed to git, and it cannot start with "-". A full 40-hex hash is
+    never resolved as a ref name by git, so `cat-file -e <hash>^{commit}` is exact. Any other
+    length could be read as a branch or tag name, so it is looked up as an object prefix
+    (`rev-parse --disambiguate`) that must list exactly one object, which must be a commit."""
+    if not _HEX_RUN.match(candidate):
+        return False
+    if _GIT["partial"] is None:
+        # A partial clone fetches missing objects from its remote (git before 2.45 ignores
+        # GIT_NO_LAZY_FETCH): never ask one.
+        # Current git marks one with remote.<name>.promisor too. Any answer but "no such key"
+        # (exit 1) counts as partial.
+        probe = _git(["config", "--get-regexp", _PARTIAL_KEYS])
+        _GIT["partial"] = probe is None or probe[0] != 1
+        if _GIT["partial"]:
+            _GIT["stopped"] = True
+    if _GIT["partial"]:
+        return False
+    if _HEX_FULL.match(candidate):
+        result = _git(["cat-file", "-e", candidate + "^{commit}"])
+        return result is not None and result[0] == 0
+    listed = _git(["rev-parse", "--disambiguate=" + candidate])
+    if listed is None or listed[0] != 0:
+        return False
+    names = listed[1].split()
+    if len(names) != 1 or not re.match(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z", names[0]):
+        return False
+    kind = _git(["cat-file", "-t", names[0]])
+    return kind is not None and kind[0] == 0 and kind[1].strip() == "commit"
+
+
+def _is_commit(candidate):
+    """True only for a full-match lowercase hex string that git confirms is a commit here."""
+    root = _GIT["root"]
+    if not root or not _HEX_RUN.match(candidate):
+        return False
+    cache = _GIT["cache"]
+    if candidate not in cache:
+        try:
+            cache[candidate] = (not _env_collides(candidate, root)) and _commit_check(candidate)
+        except Exception:  # never let a check break the scrubber: redact
+            cache[candidate] = False
+    return cache[candidate]
+
+
+def _redacted(seg):
+    return _looks_entropic(seg) and not _is_commit(seg)
+
+
+# The owner's decision of 2026-12-06: a path whose random-looking segment exists on disk is not
+# redacted for looking random. Only the entropy pass asks; the .env values and the token shapes
+# run before it and stay redacted. Only paths inside the project root are looked at (never "~" or
+# another absolute path: a stat on a hung mount cannot be timed out), and at most _STAT_MAX lstat
+# calls are made per hook; past that, the segment is redacted as before. No root known: redacted.
+_PATH_STOP = " \t\r\n\"'`<>()[]{},;|&"
+
+
+def _inside_root(path):
+    """The normalised path when it names something inside the project root, else None."""
+    root = _GIT["root"]
+    if not root or not path or any(c in path for c in "*?[~\0"):
+        return None
+    root = os.path.normpath(root)
+    full = os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
+    if full == root or not full.startswith(root.rstrip(os.sep) + os.sep):
+        return None
+    return full
+
+
+def _lstat(path):
+    os.lstat(path)
+
+
+def _exists_in_root(path):
+    full = _inside_root(path)
+    if full is None:
+        return False
+    cache = _GIT["stat_cache"]
+    if full not in cache:
+        if _GIT["stats"] >= _STAT_MAX:
+            return False
+        _GIT["stats"] += 1
+        try:
+            _lstat(full)
+            # lstat follows a link in the middle of the path: keep only what resolves inside.
+            real, base = os.path.realpath(full), os.path.realpath(_GIT["root"])
+            cache[full] = real.startswith(base.rstrip(os.sep) + os.sep)
+        except (OSError, ValueError):
+            cache[full] = False
+    return cache[full]
+
+
+_TRUST = {"on": False}
+
+
+class trusting(object):
+    """Inside `with trusting():`, a path whose random-looking segment would be redacted is kept as
+    if it existed. The store uses it for one field it knows say-once itself wrote, byte for byte
+    (the owner's answer of 2026-12-07). It is only the random-name step: the .env values, the
+    token shapes, the password pass and every other pass run as always, and a segment equal to or
+    holding a .env value is still redacted (the `_env_collides` check in `_kept_path` runs first).
+    No project root known: still redacted."""
+
+    def __enter__(self):
+        self._was = _TRUST["on"]
+        _TRUST["on"] = True
+
+    def __exit__(self, *exc):
+        _TRUST["on"] = self._was
+
+
+def _kept_path(prefix, segments, i):
+    """Whether segment i of a run is the end of a path that exists in the project: the text before
+    the run in the same token, then the run's segments up to and including this one."""
+    root = _GIT["root"]
+    if not root:
+        return False
+    head = segments[:i + 1]
+    if "=" in head[0]:
+        head = [head[0].rsplit("=", 1)[1]] + head[1:]
+        prefix = ""
+        # Only the part after the "=" was asked about: what is joined to it is judged on its own.
+        left = [part for part in segments[0].rsplit("=", 1)[0].split("=") if part]
+        if any(_redacted(part) for part in left + [segments[0].rsplit("=", 1)[0]]):
+            return False
+    if _env_collides(head[-1], root):
+        return False
+    if _TRUST["on"]:
+        return True
+    return _exists_in_root(prefix + "/".join(head))
+
+
+def _entropic_run(run, before, prefix=""):
+    """Return the run with high-entropy parts replaced, and whether any were. `prefix` is the text
+    before the run in the same token (a path's start), used only to ask whether a path exists."""
     if "/" in run:
         segments = run.split("/")
         path_shape = (run.startswith("/") or before in (".", "~")
                       or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg))
         if path_shape:
-            out = [SECRET if _looks_entropic(seg) else seg for seg in segments]
+            out = [SECRET if _redacted(seg) and not _kept_path(prefix, segments, i) else seg
+                   for i, seg in enumerate(segments)]
             return "/".join(out), out != segments
-    if _looks_entropic(run):
+        if _redacted(run):
+            last = max(i for i, seg in enumerate(segments) if seg) if any(segments) else 0
+            if _kept_path(prefix, segments, last):
+                return run, False
+            return SECRET, True
+        return run, False
+    if _redacted(run):
         return SECRET, True
     return run, False
 
@@ -329,12 +619,26 @@ def _scrub_password_tokens(text):
     return _TOKEN.sub(tok, text), bool(found)
 
 
-def _is_env_file(name):
-    if name in _ENV_SKIP_FILES:
+_ENV_NAMED = {".env", ".envrc", ".flaskenv", ".dev.vars"}
+_ENV_STAGE = re.compile(r"^env\.(?:local|dev|development|test|testing|stage|staging|prod|production"
+                        r"|qa|uat|preview|ci)(?:\.local)?$")
+_ENV_CODE_EXT = {"ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt",
+                 "php", "md"}
+
+
+def is_env_file(name):
+    """True for .env, .envrc, .flaskenv and .dev.vars; a name that starts with .env and then
+    `.`, `-` or `_`; one that ends in .env; one that holds `.env.` (not when it ends in a code or
+    text extension); and env.<stage> or env.<stage>.local. Not the example, sample and template
+    files."""
+    low = name.lower()
+    if name in _ENV_SKIP_FILES or re.split(r"[._-]", low)[-1] in ("example", "sample", "template"):
         return False
-    if name.endswith((".example", ".sample", ".template")):
-        return False
-    return name == ".envrc" or name == ".env" or name.startswith(".env.") or name.endswith(".env")
+    if low in _ENV_NAMED or low.endswith(".env") or _ENV_STAGE.match(low):
+        return True
+    if low.startswith(".env") and low[4:5] in (".", "-", "_"):
+        return True
+    return ".env." in low and low.rsplit(".", 1)[-1] not in _ENV_CODE_EXT
 
 
 def _parse_env_value(raw):
@@ -448,17 +752,22 @@ def _read_env_values(root):
     Under a secret-looking key (or when the value is a URL with a user in it) every value is
     taken, at any length; under any other key only values that are not clearly harmless.
 
-    Reads .env, .env.*, *.env and .envrc at any depth, at most 200 files, skipping .git,
-    node_modules, vendored folders and the example/sample/template files.
+    Reads the env-file family at any depth (see is_env_file: .env, .env.*, .env-*, .env_*,
+    *.env, *.env.*, env.<stage>, .envrc, .flaskenv, .dev.vars), at most 200 files, skipping .git,
+    the folders in SKIP_DIRS (at most MAX_FOLDERS folders) and the example/sample/template
+    files.
     """
     values = set()
     if not root or not os.path.isdir(root):
         return []
-    seen = 0
+    seen = folders = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in _ENV_SKIP_DIRS)
+        folders += 1
+        if folders > MAX_FOLDERS:
+            break  # a .env past the cap is not read; backstop's walk tells the person (_cap_note)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for name in sorted(filenames):
-            if not _is_env_file(name):
+            if not is_env_file(name):
                 continue
             seen += 1
             if seen > _ENV_MAX_FILES:
@@ -574,7 +883,117 @@ def _weak_value_ok(word, value):
     return False
 
 
+# A separator, to find an assignment nested in a value that the outer match kept.
+_SEP = re.compile(r"[:=]")
+_NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
+_NAME_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
+
+
+def _next_name(text, scan, end):
+    """The next assignment name in text[scan:end]: (start, name, end of the name part), where the
+    name part is _ASSIGN's group 1, or None. It walks back from each `:` or `=`, so a long run of
+    name characters is read once (a search with _ASSIGN's own name pattern is quadratic on
+    "a.a.a.a. ..." with no separator). The same names are found as by that pattern."""
+    pos = scan
+    while True:
+        m = _SEP.search(text, pos, end)
+        if not m:
+            return None
+        pos = m.end()
+        j = m.start()
+        while j > scan and text[j - 1] in " \t":
+            j -= 1
+        quote = ""
+        if j > scan and text[j - 1] in "\"'":
+            quote = text[j - 1]
+            j -= 1
+        stop = j
+        while j > scan and text[j - 1] in _NAME_CHARS:
+            j -= 1
+        k = j
+        if quote:
+            if k - 1 < scan or text[k - 1] != quote:
+                continue
+            k = j if text[j:j + 1] in _NAME_START else stop
+        else:
+            while k < stop and not (text[k] in _NAME_START and (k == 0 or text[k - 1] not in _WORD_CHARS)):
+                k += 1
+        if k >= stop or text[k] not in _NAME_START:
+            continue
+        start = k - len(quote)
+        if start < scan or (start and text[start - 1] in _WORD_CHARS):
+            continue
+        tail = m.end()
+        while tail < end and text[tail] in " \t":
+            tail += 1
+        return start, text[k:stop], tail
+
+
+_NESTED_CAP = 256
+# Work the nested scan may spend on matches it keeps, per outer value: a constant plus a multiple of
+# the value's length. Past it the rest of that value is left to the passes that already ran, as on
+# main, so no input makes the scan quadratic.
+_NESTED_BASE, _NESTED_PER_CHAR = 2000, 8
+
+
+def _sub_assign(text, assign, nested=False):
+    """Like _ASSIGN.sub, with `assign` returning None to keep a match or the replacement. With
+    `nested`, a kept match (its name is not secret) is looked into: its value is scanned once, left
+    to right, for an assignment, which is judged on its own name ("config: DB_PASSWORD=x",
+    "https://h/p?access_token=x"). It reads the whole text, so a glued tail past the outer value is
+    seen. The scan never goes back. A nested name that is not secret costs its own name. A nested
+    match is first read through a window of _NESTED_CAP characters; one that scrubs is read whole
+    once and the scan continues after it (it makes progress). Reading that does not make progress
+    (a kept match, a weak name or a quoted value read whole) is charged to a budget of
+    _NESTED_BASE + _NESTED_PER_CHAR per character of the outer value; when it is spent, the scan of
+    that value stops."""
+    out, cur, pos = [], 0, 0
+    while True:
+        m = _ASSIGN.search(text, pos)
+        if not m:
+            break
+        r = assign(m)
+        if r is not None:
+            out.append(text[cur:m.start()])
+            out.append(r)
+            cur = pos = m.end()
+            continue
+        span_end, scan = m.end(), m.end(1)
+        budget = _NESTED_BASE + _NESTED_PER_CHAR * (span_end - scan)
+        while nested and budget > 0:
+            nm = _next_name(text, scan, span_end)
+            if not nm:
+                break
+            start, name, scan = nm
+            if text.startswith(SECRET, scan) or not is_secret_name(name):
+                continue
+            cap = scan + _NESTED_CAP
+            inner = _ASSIGN.match(text, start, cap)
+            r = assign(inner) if inner else None
+            long_value = (inner is None or inner.end() >= cap) and cap < len(text)
+            if r is None and long_value and (inner is None or _only_weak_name(name)):
+                inner = _ASSIGN.match(text, start)  # a value longer than the window
+                r = assign(inner) if inner else None
+                budget -= max(span_end, inner.end() if inner else 0) - start
+            elif r is not None and long_value:
+                inner = _ASSIGN.match(text, start)
+                r = assign(inner)
+            elif r is None:
+                budget -= (inner.end() if inner else cap) - start
+            if r is None:
+                continue
+            out.append(text[cur:start])
+            out.append(r)
+            cur = scan = inner.end()
+            span_end = max(span_end, cur)
+        pos = span_end
+    out.append(text[cur:])
+    return "".join(out)
+
+
 def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
+    mark = _mark_for(text)
     text = _scrub_env(text, env_values, hits)
 
     for kind, pattern, repl in _TOKENS:
@@ -585,22 +1004,28 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
     def assign(m):
         name, value = m.group(3), m.group(4)
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
-        if not is_secret_name(name) or len(bare) < 4 or bare.startswith(SECRET):
-            return m.group(0)
-        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
-            return m.group(0)
-        if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
-            return m.group(0)
-        hits.add("secret assignment")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(1) + quote + SECRET + quote
-    text = _ASSIGN.sub(assign, text)
+        end = m.end() if quote else _tail_end(m.string, m.end())
+        if bare and not bare.strip("$[](){}"):
+            end = m.end()  # a head of structural marks only ("[[", "$") takes no tail
+        if (not is_secret_name(name) or len(bare) + end - m.end() < 4 or bare.startswith(SECRET)
+                or _is_var_ref(value)):
+            return None
+        if bare.lower() == "bearer" and _BEARER_TAIL.match(m.string, m.end()):
+            return None  # "Authorization: Bearer <token>": the word stays, the token is judged
+        if _only_weak_name(name) and _weak_value_ok(_last_word(name), bare):
+            return None
+        if ":" in m.group(1) and _LOCATION.match(m.string[m.end(1):]):
+            return None
+        hits.add("secret assignment")
+        return m.group(1) + quote + SECRET + (mark if end > m.end() else "") + quote
+    text = _sub_assign(text, assign)  # nested assignments wait until the passes below have run
 
     def prose(m):
         value = m.group("value")
         bare = value[1:-1] if value[:1] in "\"'" and len(value) >= 2 else value
         after_separator = m.string[m.end("sep"):]
-        if bare.startswith(SECRET) or _LOCATION.match(after_separator):
+        if bare.startswith(SECRET) or _LOCATION.match(after_separator) or _is_var_ref(value):
             return m.group(0)
         if m.group("sep").strip().lower() in ("is", "was") and value[:1] not in "\"'" and \
                 value.rstrip(".,;:!?").lower() in _STATE_WORDS:
@@ -610,7 +1035,8 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
             return m.group(0)
         hits.add("secret in prose")
         quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+        tail = mark if not quote and _tail_end(m.string, m.end()) > m.end() else ""
+        return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + tail + quote
     if use_prose:
         text = _PROSE.sub(prose, text)
 
@@ -627,14 +1053,19 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
                 return m.group(0)
             hits.add("secret in a flag")
             quote = value[0] if value[:1] in "\"'" and len(value) >= 2 else ""
-            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + quote
+            end = m.end() if quote else _tail_end(m.string, m.end())
+            tail = mark if end > m.end() else ""
+            return m.group(0)[:m.start("value") - m.start(0)] + quote + SECRET + tail + quote
         text = _FLAG_SECRET.sub(flag, text)
         text = _MYSQL_P.sub(flag, text)
 
     if use_entropy:
         def ent(m):
             before = text[m.start() - 1] if m.start() else ""
-            out, found = _entropic_run(m.group(0), before)
+            a = m.start()
+            while a and text[a - 1] not in _PATH_STOP:
+                a -= 1
+            out, found = _entropic_run(m.group(0), before, text[a:m.start()])
             if found:
                 hits.add("high-entropy string")
             return out
@@ -642,7 +1073,11 @@ def _scrub_once(text, env_values, use_entropy, hits, use_prose=True):
         text, found = _scrub_password_tokens(text)
         if found:
             hits.add("password-like string")
-    return text
+    # A value hidden behind another name, after every pass main has: the prose, flag and entropy
+    # passes see the text as main gives it them, so a keyword value keeps the extent they gave it
+    # and nothing they replaced is split by a nested [secret]. This pass only adds.
+    text = _sub_assign(text, assign, nested=True)
+    return _eat_tails(text, mark)
 
 
 def scrub(text, env_values=(), max_len=None, use_entropy=True, use_prose=True):

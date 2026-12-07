@@ -8,15 +8,13 @@ Only rule ids go into the session state; nothing from a tool's input or a prompt
 Every outgoing string is scrubbed again, so a rule file edited by hand is never echoed raw.
 """
 
-import importlib
 import os
 import re
 import shlex
 
-from say_once import secrets, state, usage
+from say_once import common, expire, secrets, state, usage
 from say_once import store as store_mod
 
-READ_TOOLS = ("Read", "Glob", "Grep")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
                  "awk", "nl", "diff", "stat", "file"}
@@ -158,16 +156,21 @@ def relpath_of(path, root, cwd=None):
     path = _clean(os.path.expanduser(path))
     if not path.startswith("/"):
         path = _clean(cwd or root).rstrip("/") + "/" + path
-    path = os.path.normpath(path).replace("\\", "/")
-    for base in _bases(root):
-        if path == base:
-            return ""
-        if path.startswith(base.rstrip("/") + "/"):
-            return path[len(base.rstrip("/")) + 1:]
+    bases = _bases(root)
+    # The direct compare comes first, so a link inside the project keeps its own name. Then the
+    # same file through a symlinked folder (macOS: /var is /private/var) counts as inside: the
+    # joined absolute path is resolved, never a raw relative one.
+    for form in (os.path.normpath(path), os.path.realpath(path)):
+        form = form.replace("\\", "/")
+        for base in bases:
+            if form == base:
+                return ""
+            if form.startswith(base.rstrip("/") + "/"):
+                return form[len(base.rstrip("/")) + 1:]
     return None
 
 
-def _fixed_folders(pattern):
+def fixed_folders(pattern):
     """The leading folders of a glob pattern, up to its first wildcard."""
     parts = _clean(pattern).split("/")
     fixed = []
@@ -206,7 +209,7 @@ def split_segments(command):
     """Token lists, one per segment, split on `&&`, `||`, `;`, `|`, `&`, `|&`, `;;` and
     parentheses, outside quotes. Heredoc bodies and `#` comments are dropped first.
 
-    Shell splitter 4 of 5. It feeds the scope check and enforce's write check, so
+    This shell splitter feeds the scope check and enforce's write check, so
     it follows the shell's own quoting. It differs from failures.segments, which also drops
     redirects and stops at a heredoc, and the two should not be merged without a test for each
     of their callers."""
@@ -291,6 +294,7 @@ def bash_touches(command, root, cwd=None):
         words, targets = _split_redirects(strip_assignments(tokens))
         if not words and not targets:
             continue
+        targets = [t for t in targets if t != "/dev/null"]  # the exact device writes nothing
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
                 new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
@@ -309,7 +313,112 @@ def prefix_matches(prefix, words):
         want = shlex.split(prefix)
     except ValueError:
         want = prefix.split()
-    return bool(want) and words[:len(want)] == want
+    if not want:
+        return False
+    if words[:len(want)] == want:
+        return True
+    # A flag in the prefix matches anywhere later in the command: `git commit --no-verify` also
+    # stops `git commit -m x --no-verify`. Only a prefix of leading plain words and then flags
+    # only; a flag with its value (`-n prod`) keeps the literal match.
+    i = 0
+    while i < len(want) and not want[i].startswith("-"):
+        i += 1
+    if i == 0 or i == len(want) or not all(w.startswith("-") for w in want[i:]) \
+            or words[:i] != want[:i]:
+        return False
+    rest = words[i:]
+    return all(w in rest for w in want[i:])
+
+
+_POSITIVE = frozenset(("use", "run", "with", "via", "always", "prefer"))
+_BEFORE_BAN = frozenset((
+    "never", "not", "no", "don't", "dont", "doesn't", "avoid", "without", "instead", "than",
+    "stop", "except", "nor", "before", "after", "until", "unless", "only", "if", "ask", "confirm",
+    "approval", "requires", "permission"))
+_AFTER_BAN = frozenset((
+    "forbidden", "banned", "prohibited", "disallowed", "deprecated", "wrong", "broken", "fails",
+    "never", "requires", "approval", "only", "before", "after", "until", "unless", "if"))
+# At equal length (the command is the rule's whole `--command`) the rule goes through on first use
+# only when its whole text is one of a few plain shapes (an allow-list): anything else refuses once,
+# as it did before the owner's ruling of 2026-12-06. A deny-list of condition words cannot be closed.
+_VERB = r"(?:use|run|prefer|always use|always run)"
+_ALT = r"(?:`[^`]+`|[a-z0-9._-]+)"
+_OPENERS = " `'\"("
+_WORD = re.compile(r"[a-z']+")
+_NEAREST = re.compile(r"([A-Za-z]+)$")
+
+
+def _words_of(text):
+    return _WORD.findall(text.lower().replace("\u2019", "'"))
+
+
+def _recommended_at(text, start, end):
+    """Whether the occurrence text[start:end] reads as a recommendation (A4 to A6)."""
+    before = text[:start]
+    nearest = _NEAREST.search(before.rstrip(_OPENERS))
+    if not nearest or nearest.group(1).lower() not in _POSITIVE:
+        return False
+    cut = max([before.rfind(ch) for ch in ";:!?"] + [before.rfind(". ") + 1 or -1])
+    if any(w in _BEFORE_BAN for w in _words_of(before[cut + 1:])):
+        return False
+    after = text[end:]
+    stops = [i for i, ch in enumerate(after) if ch in ",;:!?"]
+    stops.append(after.find(". ") if ". " in after else len(after))
+    return not any(w in _AFTER_BAN for w in _words_of(after[:min(stops)]))
+
+
+def recommends(text, prefix, words):
+    """Whether the rule `text` recommends exactly this command: the segment `words` is the rule's
+    own "use X" for the restricted `prefix` ("use X, not Y" allows X).
+
+    The owner's decision of 2026-12-05: a rule that names a command to use lets that command
+    through on its first use, shown as context; "npm publish requires approval" and every other
+    restricted command still refuse once. True only when all hold. The segment is at least as long
+    as `prefix` (the owner's ruling of 2026-12-06: a recommended command equal to the rule's own
+    `--command` goes through on first use). The text holds it whole, after a space, a backtick, a quote or "(", ending at
+    the text's end, before a backtick or a quote, before one of `,;:!?)`, or before ". ". The
+    nearest word before it is a positive one (use, run, with, via, always, prefer). No word
+    earlier in its sentence negates or conditions it (never, not, only, before, ask ...), and no
+    word after it in its clause bans it (wrong, banned, requires ...). Every such occurrence
+    passes. Words are lower-cased, a curly apostrophe read as a straight one."""
+    try:
+        want = shlex.split(prefix)
+    except ValueError:
+        want = prefix.split()
+    segment = " ".join(words)
+    if not segment or len(words) < len(want):
+        return False
+    text = " ".join(text.split())
+    if len(words) == len(want):
+        return _plain_shape(text, segment)
+    found = False
+    start = text.find(segment)
+    while start >= 0:
+        end = start + len(segment)
+        rest = text[end:end + 2]
+        opens = start == 0 or text[start - 1] in _OPENERS
+        closes = (not rest or rest[0] in "`'\",;:!?)"
+                  or (rest[0] == "." and (len(rest) == 1 or rest[1] == " ")))
+        if opens and closes:
+            if not _recommended_at(text, start, end):
+                return False
+            found = True
+        start = text.find(segment, start + 1)
+    return found
+
+
+def _plain_shape(text, segment):
+    """The equal-length rule: the whole text is "<verb> [them|it with] <cmd>", optionally with one
+    rejected alternative after it, or "instead of <alt>, <verb> <cmd>". `<cmd>` is the backticked
+    segment; `<alt>` is one backticked command or one bare word. Nothing else goes through."""
+    cmd = "`(?-i:%s)`" % re.escape(segment)
+    core = r"%s (?:(?:them|it) with )?%s" % (_VERB, cmd)
+    shape = r"(?:%s(?:%s %s)?|instead of %s, %s)\.?" % (
+        core, r"(?:, not| not| instead of| rather than)", _ALT, _ALT, core)
+    m = re.fullmatch(shape, text, re.I)
+    if not m:
+        return False
+    return ("`%s`" % segment) not in re.sub(core, "", text, count=1, flags=re.I)
 
 
 def keyword_in(keyword, text):
@@ -320,20 +429,15 @@ def keyword_in(keyword, text):
 
 # ---------------------------------------------------------------- rules
 
-def _applies(rule, ctx):
-    """`expire.applies(rule, ctx)`, loaded at call time. Any failure, a missing module included,
-    means the rule applies: a broken expiry check must never hide a rule."""
-    try:
-        mod = importlib.import_module("say_once.expire")
-        fn = getattr(mod, "applies", None)
-        return fn is None or fn(rule, ctx) is not False
-    except Exception:
-        return True
+def applies(rule, ctx):
+    """`expire.applies(rule, ctx)`. Errors in a rule's own data are tolerated there (the rule
+    applies); a missing or broken expire module is an error, not a silent pass."""
+    return expire.applies(rule, ctx) is not False
 
 
 def _rules(ctx):
-    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
-    return [r for r in rules if not store_mod.is_global(r) and _applies(r, ctx)]
+    rules = common.rules(ctx, "active")
+    return [r for r in rules if not store_mod.is_global(r) and applies(r, ctx)]
 
 
 def was_shown(ctx, rule_id):
@@ -354,9 +458,9 @@ def _touches(tool, tool_input, root, cwd):
         base = tool_input.get("path") or cwd
         pattern = tool_input.get("pattern") or ""
         if pattern.startswith("/"):
-            target = _fixed_folders(pattern) or "/"
+            target = fixed_folders(pattern) or "/"
         else:
-            fixed = _fixed_folders(pattern)
+            fixed = fixed_folders(pattern)
             target = os.path.join(base, fixed) if fixed else base
         rel = relpath_of(target, root, cwd)
         return [("read", [rel] if rel is not None else [], [])]
@@ -433,39 +537,38 @@ def rules_for_call(payload, ctx):
                         hit = (pattern, kind)
             if words:
                 for prefix in rule["scope"].get("commands") or []:
-                    if prefix_matches(prefix, words) and (hit is None or hit[1] == "read"):
+                    if not prefix_matches(prefix, words):
+                        continue
+                    if recommends(rule["text"], prefix, words):
+                        hit = hit or (prefix, "read")
+                    elif hit is None or hit[1] == "read":
                         hit = (prefix, "write")
         if hit is not None:
             out.append((rule, hit[0], hit[1]))
     return out
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return "the person" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
-    return "Claude" + (" (%s)" % rule["said_by_name"] if rule["said_by_name"] else "")
-
-
-def _plain(text):
+def plain(text):
+    """The default scrubber: the text as it is."""
     return text
 
 
-def _body(rule, scrub=_plain):
+def body(rule, scrub=plain):
     """The rule as one line. `scrub` cleans each field apart (text, why, who): the scrubber reads
     "token (why: CI ..." as a secret phrase when it sees the joined line, so a caller that scrubs
     the fields first passes the line on without the prose pass."""
     return "%s (why: %s; %s, %s; id %s)" % (
         scrub(" ".join(rule["text"].split())), scrub(" ".join(rule["why"].split())),
-        scrub(_who(rule)), rule["said_at"][:10], rule["id"])
+        scrub(common.who_labeled(rule)), rule["said_at"][:10], rule["id"])
 
 
-def refusal_line(rule, scope, scrub=_plain):
+def refusal_line(rule, scope, scrub=plain):
     return ("say-once: before this, the rule for `%s`: %s. Retry if your change follows it."
-            % (scrub(scope), _body(rule, scrub)))
+            % (scrub(scope), body(rule, scrub)))
 
 
-def context_line(rule, scope, scrub=_plain):
-    return "say-once: the rule for `%s`: %s." % (scrub(scope), _body(rule, scrub))
+def context_line(rule, scope, scrub=plain):
+    return "say-once: the rule for `%s`: %s." % (scrub(scope), body(rule, scrub))
 
 
 def _mark_shown(ctx, rule_id):
@@ -484,27 +587,15 @@ def _mark_shown(ctx, rule_id):
 
 def field_scrubber(ctx):
     """A function that scrubs one value (a rule's text, why, scope or check) with the project's
-    .env values, prose pass on."""
-    env = secrets.load_env_values(ctx.root)
-    return lambda text: secrets.scrub(text, env)[0]
+    .env values, prose pass on. The values are read when it first scrubs something, so a
+    hook with nothing to show never walks the project for them."""
+    env = []
 
-
-def _scrubbed(ctx, text):
-    """A line whose fields were scrubbed one by one: the rest of the checks, without the prose
-    pass that would read "(why: ..." as part of the rule's text."""
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root), use_prose=False)
-    return clean
-
-
-def _answer(ctx, contexts, denies):
-    out = {}
-    if contexts:
-        out["context"] = _scrubbed(ctx, "\n".join(contexts))
-    if denies:
-        out["deny"] = _scrubbed(ctx, "\n".join(denies))
-    if out:
-        out["fields_scrubbed"] = True
-    return out or None
+    def scrub(text):
+        if not env:  # read the .env files on the first value to scrub, not when the hook starts
+            env.append(secrets.load_env_values(ctx.root))
+        return secrets.scrub(text, env[0])[0]
+    return scrub
 
 
 # ---------------------------------------------------------------- hooks
@@ -528,7 +619,7 @@ def on_PreToolUse(payload, ctx):
         if denies and contexts:
             # A denied call may not carry its context to Claude: put every rule in the reason.
             denies, contexts = denies + contexts, []
-        return _answer(ctx, contexts, denies)
+        return common.answer(ctx, contexts, denies, fields_scrubbed=True)
     except Exception:
         return None
 
@@ -547,6 +638,6 @@ def on_UserPromptSubmit(payload, ctx):
                         _mark_shown(ctx, rule["id"])
                         contexts.append(context_line(rule, kw, scrub))
                     break
-        return _answer(ctx, contexts, [])
+        return common.answer(ctx, contexts, [], fields_scrubbed=True)
     except Exception:
         return None

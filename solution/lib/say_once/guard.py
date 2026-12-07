@@ -1,5 +1,6 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
+import glob
 import os
 import re
 import shlex
@@ -20,8 +21,10 @@ _INSTRUCTION_SECRET_REFUSAL = (
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
-# Shell splitter 1 of 5 (the others: guard._quote_aware_segments, remember._split_segments,
-# scope.split_segments, failures.segments). This one splits on every `&`, `|`, `;` and newline,
+# Shell splitters in this module: _SEGMENT_SPLIT (this one), _quote_aware_segments and Parsed. They
+# stay separate because each answers a different question and must not over- or under-split for
+# another. The other modules have their own: remember._split_segments, scope.split_segments and
+# failures.segments. This one splits on every `&`, `|`, `;` and newline,
 # quotes or not, so a separator inside a quoted argument also splits. That is deliberate: it only
 # feeds the "could this write the store?" search, where a wrong split can only refuse more.
 # It should not be merged with the others: they must not over-split.
@@ -39,7 +42,6 @@ _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|
 # xxd (xxd -r writes) or file (file -C writes), and no shell, tee, cp, mv, rm or sed.
 _FIND_READERS = {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat",
                  "md5sum", "sha1sum", "sha256sum", "od", "hexdump"}
-_FIND_ACTION_WORD = re.compile(r"-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)")
 _FIND_ALWAYS_WRITES = re.compile(r"-(?:delete|execdir|okdir|fls|fprint\S*)")
 # sudo options that take a value: "sudo -u alice rm ...".
 _SUDO_ARG_OPTIONS = {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}
@@ -91,7 +93,7 @@ def _parts(path):
     return [p for p in re.split(r"[\\/]+", path or "") if p]
 
 
-def _resolved(path, root=None):
+def resolved(path, root=None):
     """The real path of `path` (symlinks followed), relative paths taken from the project."""
     try:
         if root and not os.path.isabs(path):
@@ -103,7 +105,7 @@ def _resolved(path, root=None):
 
 def _paths(path, root=None):
     """The path as written and, when it differs, where it really points."""
-    real = _resolved(path, root)
+    real = resolved(path, root)
     return (path, real) if real != path else (path,)
 
 
@@ -114,7 +116,10 @@ def _in_store(path, root=None):
 _INSTRUCTION_LOWER = tuple(n.lower() for n in INSTRUCTION_NAMES)
 
 
-def _is_instructions(path, root=None):
+def is_instructions(path, root=None, targets=None):
+    """True for CLAUDE.md, CLAUDE.local.md and .claude/rules by name. With `targets` (what
+    backstop.instruction_targets found) also for any path that really is one of them: the same
+    real path, the same file (a hard link), or a *.md under a rules folder."""
     for candidate in _paths(path, root):
         parts = [p.lower() for p in _parts(candidate)]
         if not parts:
@@ -124,7 +129,36 @@ def _is_instructions(path, root=None):
         for i in range(len(parts) - 1):
             if parts[i] == ".claude" and parts[i + 1] == "rules":
                 return True
-    return False
+    return bool(targets) and _is_target(path, root, targets)
+
+
+def _is_target(path, root, targets):
+    paths, rules_roots, ids = targets
+    real = resolved(path, root)
+    if real in paths:
+        return True
+    if real.lower().endswith(".md") and _under(real, rules_roots):
+        return True
+    try:
+        st = os.stat(real)
+    except (OSError, ValueError):
+        return False
+    return (st.st_dev, st.st_ino) in ids
+
+
+def _under(real, roots):
+    return any(real == r or real.startswith(r + os.sep) for r in roots)
+
+
+def instruction_targets(root):
+    """(real paths, rules roots, (dev, ino) pairs) of the instruction files the backstop walk finds
+    in `root`. One walk per call, nothing kept between calls."""
+    if not root:
+        return (), (), ()
+    # backstop imports guard, so the import is here and not at the top of the file. The cycle stays:
+    # a top-level import changes which modules load, and so what secrets.own_text returns.
+    from say_once import backstop
+    return backstop.instruction_targets(root)
 
 
 def _new_texts(tool_input):
@@ -184,7 +218,8 @@ def _normalise_ids(text):
     return "".join(out), segments
 
 
-def _to_original(segments, offset, is_end):
+def to_original(segments, offset, is_end):
+    """Map an offset in the normalised text back to the original text, through `segments`."""
     for nstart, ostart, nlen, olen in segments:
         if nstart <= offset < nstart + nlen or (is_end and offset == nstart + nlen):
             if nlen == olen:
@@ -225,7 +260,7 @@ def judge_text(text, env_values=()):
         if found is None:
             placed = False
         else:
-            spans.extend((_to_original(segments, a, False), _to_original(segments, b, True))
+            spans.extend((to_original(segments, a, False), to_original(segments, b, True))
                          for a, b in found)
     return sorted(kinds), (_merge(spans) if placed else [])
 
@@ -507,7 +542,7 @@ def _quote_aware_segments(command, with_pipes=False, ignore_quotes=False):
     """Split on `;`, `&`, `|` and newlines that stand outside quotes, so a separator inside a
     quoted argument stays in its command.
 
-    Shell splitter 2 of 5. Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
+    Unlike _SEGMENT_SPLIT it respects quotes, because it decides where a
     script one-liner's code ends; unlike scope.split_segments it keeps the text, not tokens.
 
     With `with_pipes` it returns (segment, piped) pairs: `piped` is True for a segment that
@@ -818,6 +853,546 @@ def bash_writes_secret_source(command):
                 or _SUBSTITUTION.search(command))
 
 
+_COPY_REFUSAL = (
+    "say-once: %s holds what looks like a secret (%s), and this command would put it into an "
+    "instruction file. Leave the value out and write where it lives instead (for example: \"the "
+    "token is in .env as API_TOKEN\").")
+_UNREAD_REFUSAL = (
+    "say-once: this command writes an instruction file from %s, and that word could not be read: "
+    "it holds a $'...' escape (\\c) that the guard does not decode, so "
+    "it cannot tell what the file holds. Write the file name plainly, or edit the instruction "
+    "file with the Edit tool.")
+# A word keeps a quoted run whole: an operator inside quotes never splits it.
+_TOKENS = re.compile(
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|[^\s|;&<>()`'"])+|['"]""")
+# The same, where a backslash before a space, a tab, a quote or a backslash keeps the word whole,
+# as the shell does. A backslash before an operator still ends the word, as in _TOKENS (stricter:
+# both readings are checked).
+_TOKENS_ESC = re.compile(
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[\\ \t'"]"""
+    r"""|[^\s|;&<>()`'"])+|['"]""")
+# The third reading: a backslash keeps whatever follows it in the word, an operator too (`a\;b.txt`),
+# as the shell does. A backslash-newline is joined before this reading (see _reading_verdict).
+_TOKENS_ALL = re.compile(
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]"""
+    r"""|[^\s|;&<>()`'"])+|['"]""")
+_HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_KEY_VALUE = re.compile(r"^(-{0,2}[A-Za-z][-\w]*)=(.*)$")
+_UNRESOLVED = re.compile(r"[$`*?\[]")
+_WRITERS = {"tee", "cp", "mv", "install", "rsync", "dd", "ln"}
+_COPIERS = {"cp", "mv", "install", "rsync", "ln"}
+_PRINTERS = {"echo", "printf"}
+_NO_TARGET_DIR = re.compile(r"^-[A-Za-z]*[Tn]|^--no-target-directory$")
+MAX_WORDS = 200
+
+
+_ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+                "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+_OCTAL = re.compile(r"[0-7]{1,3}")
+_HEX = {"x": re.compile(r"[0-9A-Fa-f]{1,2}"), "u": re.compile(r"[0-9A-Fa-f]{1,4}"),
+        "U": re.compile(r"[0-9A-Fa-f]{1,8}")}
+
+
+def _ansi_c(body):
+    """(text, readable) for the inside of $'...', as bash decodes it: \\a \\b \\e \\E \\f \\n \\r \\t \\v
+    \\\\ \\' \\" \\?, \\nnn and \\xHH as one byte, \\uHHHH and \\UHHHHHHHH as the character (UTF-8),
+    an unknown escape keeping its backslash, and a NUL ending the string. The bytes are turned into
+    text as a file name is (os.fsdecode). Not read, so readable is False: \\cX, and a \\U beyond the
+    last character."""
+    out, i, n, readable = bytearray(), 0, len(body), True
+
+    def put(text):
+        out.extend(text.encode("utf-8", "surrogateescape"))
+
+    while i < n:
+        c = body[i]
+        if c != "\\" or i + 1 >= n:
+            put(c)
+            i += 1
+            continue
+        e = body[i + 1]
+        if e in _ANSI_SIMPLE:
+            put(_ANSI_SIMPLE[e])
+            i += 2
+            continue
+        m = _OCTAL.match(body, i + 1) if e in "01234567" else (
+            _HEX[e].match(body, i + 2) if e in _HEX else None)
+        if m:
+            code = int(m.group(0), 8 if e in "01234567" else 16)
+            if e in "01234567":
+                code &= 0xFF
+            if code == 0:
+                break
+            if e in "uU":
+                try:
+                    out.extend(chr(code).encode("utf-8", "surrogatepass"))
+                except (ValueError, OverflowError):
+                    readable = False
+                    put(body[i:m.end()])
+            else:
+                out.append(code)
+            i = m.end()
+            continue
+        if e == "c":
+            readable = False
+        put(body[i:i + 2])
+        i += 2
+    return os.fsdecode(bytes(out)), readable
+
+
+def unquote(word):
+    """The word as the shell reads it. Inside single quotes everything is literal. Inside double
+    quotes a backslash escapes only $, a backquote, ", a backslash and a newline (the newline is
+    removed). Outside quotes a backslash escapes the next character (a newline is removed). $'...'
+    is decoded as bash does (_ansi_c) and $"..." is a double-quoted string. A word the shell would
+    not accept as one (an unclosed quote, or a lone backslash at the end) has every quote and
+    backslash removed instead, so nothing checked before stops being checked."""
+    return unquote_checked(word)[0]
+
+
+def unquote_checked(word):
+    """(text, readable): `unquote`, and False when a $'...' in it holds an escape that is not
+    decoded (see _ansi_c)."""
+    out, i, n, readable = [], 0, len(word), True
+    while i < n:
+        c = word[i]
+        if c == "$" and i + 1 < n and word[i + 1] == "'":
+            j = i + 2
+            while j < n and word[j] != "'":
+                j += 2 if word[j] == "\\" else 1
+            if j >= n:
+                return _strip_quotes(word), readable
+            text, ok = _ansi_c(word[i + 2:j])
+            out.append(text)
+            readable = readable and ok
+            i = j + 1
+        elif c == "'":
+            j = word.find("'", i + 1)
+            if j < 0:
+                return _strip_quotes(word), readable
+            out.append(word[i + 1:j])
+            i = j + 1
+        elif c == '"' or (c == "$" and i + 1 < n and word[i + 1] == '"'):
+            i += 2 if c == "$" else 1
+            while True:
+                if i >= n:
+                    return _strip_quotes(word), readable
+                c = word[i]
+                if c == '"':
+                    i += 1
+                    break
+                if c == "\\" and i + 1 < n and word[i + 1] in '$`"\\\n':
+                    if word[i + 1] != "\n":
+                        out.append(word[i + 1])
+                    i += 2
+                else:
+                    out.append(c)
+                    i += 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return _strip_quotes(word), readable
+            if word[i + 1] != "\n":
+                out.append(word[i + 1])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out), readable
+
+
+def _strip_quotes(word):
+    return re.sub(r"['\"\\]", "", word)
+
+
+def _masked_spans(command):
+    """The (start, end) offsets of every heredoc body: its words are text, not files."""
+    spans, pos = [], 0
+    while True:
+        m = _HEREDOC_OP.search(command, pos)
+        if not m:
+            return spans
+        eol = command.find("\n", m.end())
+        if eol < 0:
+            return spans
+        start, end, cur = eol + 1, len(command), eol + 1
+        while cur <= len(command):
+            nl = command.find("\n", cur)
+            line_end = len(command) if nl < 0 else nl
+            if command[cur:line_end].strip() == m.group(2):
+                end = line_end
+                break
+            if nl < 0:
+                break
+            cur = nl + 1
+        spans.append((start, end))
+        pos = end
+
+
+class _Segment(object):
+    def __init__(self):
+        self.words, self.out, self.inn = [], [], []
+        self.pipes = False  # its output goes into the next segment
+
+
+class Parsed(object):
+    """A command as words with their offsets, in segments: the words of each simple command, its
+    redirect targets, its input files. Heredoc bodies are left out."""
+
+    def __init__(self, command, escapes=False):
+        self.words, self.segments = [], []
+        masks = _masked_spans(command)
+        seg, pending = _Segment(), None
+        pattern = _TOKENS_ALL if escapes == "all" else _TOKENS_ESC if escapes else _TOKENS
+        for m in pattern.finditer(command):
+            if any(a <= m.start() < b for a, b in masks):
+                continue
+            tok = m.group(0)
+            if tok == "\n" or tok[0] in "|;&<>()`":
+                tok = tok.replace(">|", ">")
+                has_redirect = "<" in tok or ">" in tok
+                if re.search(r"[|;()`\n]", tok) or ("&" in tok and not has_redirect):
+                    seg.pipes = "|" in tok and "||" not in tok
+                    self.segments.append(seg)
+                    seg, pending = _Segment(), None
+                if has_redirect and not re.search(r"[|;()`\n]", tok):
+                    if "<<" in tok:
+                        pending = "skip"
+                    elif ">" in tok:
+                        pending = "ignore" if tok.endswith("&") else "out"
+                    else:
+                        pending = "in"
+                continue
+            word = (tok, m.start(), m.end())
+            if pending not in ("skip", "ignore"):
+                self.words.append(word)
+                {"out": seg.out, "in": seg.inn}.get(pending, seg.words).append(word)
+            pending = None
+        self.segments.append(seg)
+
+
+def _word_path(raw):
+    """(path, offset) for a word that names one path plainly, or None. The offset is where the path
+    starts inside the raw word: `of=AGENTS.md` gives AGENTS.md."""
+    offset = 0
+    m = _KEY_VALUE.match(raw)
+    if m:
+        offset = m.start(2)
+        raw = m.group(2)
+    word = unquote(raw)
+    if not word or word.startswith("-") or len(word) > 1024 or _UNRESOLVED.search(word):
+        return None
+    return os.path.expanduser(word), offset
+
+
+class _Info(object):
+    """What one command segment does with its words."""
+
+    def __init__(self, seg):
+        words = _command_words([unquote(w[0]) for w in seg.words])
+        raw = seg.words[len(seg.words) - len(words):] if words else []
+        self.prog_word = raw[0] if raw else None
+        self.prog = os.path.basename(words[0]) if words else ""
+        self.dests, self.sources, self.dest, self.no_dir = [], [], None, False
+        self.dests.extend(seg.out)
+        self.sources.extend(seg.inn)
+        args = list(zip(words[1:], raw[1:]))
+        operands, t_value = [], None
+        i = 0
+        while i < len(args):
+            text, word = args[i]
+            m = _KEY_VALUE.match(text)
+            if self.prog == "dd" and m and m.group(1) in ("of", "if"):
+                (self.dests if m.group(1) == "of" else self.sources).append(word)
+            elif text == "-t" and self.prog in _COPIERS and i + 1 < len(args):
+                t_value = args[i + 1][1]
+                i += 1
+            elif m and m.group(1) == "--target-directory":
+                t_value = word
+            elif text.startswith("-") and len(text) > 1:
+                self.no_dir = self.no_dir or bool(_NO_TARGET_DIR.match(text))
+            else:
+                operands.append(word)
+            i += 1
+        if self.prog in _PRINTERS or self.prog == "dd":
+            return
+        if self.prog in _COPIERS:
+            if t_value is not None:
+                self.dest, self.sources = t_value, self.sources + operands
+            elif operands:
+                self.dest, self.sources = operands[-1], self.sources + operands[:-1]
+            if self.dest:
+                self.dests.append(self.dest)
+        elif self.prog == "tee" or (self.prog == "sed" and _SED_INPLACE.search(
+                " ".join(w for w, _ in args))):
+            self.dests.extend(operands)
+        else:
+            self.sources.extend(operands)
+
+
+class Bash(object):
+    """One Bash command seen through where its words really point."""
+
+    def __init__(self, command, ctx, cwd, escapes=False):
+        self.command, self.root = command, ctx.root
+        self.base = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else ctx.root
+        self.parsed = Parsed(command, escapes)
+        self.infos = [_Info(seg) for seg in self.parsed.segments]
+        self._targets = None
+        self.unread = None
+        self._globs = {}
+
+    def targets(self):
+        if self._targets is None:
+            self._targets = instruction_targets(self.root)
+        return self._targets
+
+    def could_write(self):
+        for seg, info in zip(self.parsed.segments, self.infos):
+            if any(unquote(w[0]) != "/dev/null" for w in seg.out) or info.prog in _WRITERS:
+                return True
+            if info.prog == "sed" and _SED_INPLACE.search(
+                    " ".join(unquote(w[0]) for w in seg.words)):
+                return True
+        return bool(_ONE_LINER.search(self.command))
+
+    def is_instruction(self, path, base=None):
+        return is_instructions(path, base or self.base, self.targets())
+
+    def alias(self):
+        return self.aliases()[0]
+
+    def aliases(self):
+        """The command with every word that really is an instruction file written as CLAUDE.md,
+        so each rule that looks for that name sees it. Only a command that could write. Two edits
+        never cover the same text: the later one is left out of the first form, and a further form
+        holds the ones that were left out, so each edit is checked on its own."""
+        if not self.root or not self.could_write():
+            return [self.command]
+        edits = []
+        for raw, start, end in self.parsed.words[:MAX_WORDS]:
+            found = _word_path(raw)
+            if not found:
+                continue
+            path, offset = found
+            plain = _NAMES_INSTRUCTIONS.search(path) and _NAMES_INSTRUCTIONS.search(raw[offset:])
+            if not plain and self.is_instruction(path):
+                edits.append((start + offset, end, "CLAUDE.md"))
+        # A command name written with a quote or a backslash (c\p, 'cp') is written plainly, so
+        # the raw-text rules that look for cp, mv, tee... see it.
+        for info in self.infos:
+            if info.prog_word:
+                raw, start, end = info.prog_word
+                name = unquote(raw)
+                if name != raw and re.match(r"^[\w./+-]+$", name):
+                    edits.append((start, end, name))
+        forms = []
+        while edits:
+            kept, rest, last = [], [], -1
+            for edit in sorted(edits):
+                if edit[0] >= last:
+                    kept.append(edit)
+                    last = edit[1]
+                else:
+                    rest.append(edit)
+            form = self.command
+            for a, b, text in sorted(kept, reverse=True):
+                form = form[:a] + text + form[b:]
+            forms.append(form)
+            edits = rest
+        return forms or [self.command]
+
+    def instruction_folder(self, path):
+        for candidate in (path, resolved(path, self.base)):
+            low = [p.lower() for p in _parts(candidate)]
+            if low and low[-1] == ".claude":
+                return True
+            if any(low[i] == ".claude" and low[i + 1] == "rules" for i in range(len(low) - 1)):
+                return True
+        return _under(resolved(path, self.base), self.targets()[1])
+
+    def _bases(self, info):
+        bases = [self.base]
+        if info.prog == "ln" and info.dest:
+            dest = _word_path(info.dest[0])
+            if dest:
+                joined = os.path.join(self.base, dest[0])
+                bases.append(joined if os.path.isdir(joined) and not info.no_dir
+                             else os.path.dirname(joined))
+        return bases
+
+    def _candidates(self, path, info):
+        return [os.path.realpath(os.path.join(b, path)) for b in self._bases(info)]
+
+    def writes_instruction(self):
+        """True when a segment of the command writes an instruction file by a word of its own: a
+        redirect, tee, sed -i or copy destination that is one. It holds where the raw-text rule
+        cannot look, because an operator sits in a file name (`cp 'a;b.txt' CLAUDE.md`)."""
+        for info in self.infos:
+            for word in info.dests:
+                if not unquote_checked(word[0])[1]:
+                    return True  # a destination that cannot be read might be one
+                found = _word_path(word[0])
+                if found and (_NAMES_INSTRUCTIONS.search(found[0])
+                              or self.is_instruction(found[0])):
+                    return True
+        return False
+
+    def _glob(self, word, info):
+        """The files a glob word of a source (`secr*.txt`, `a?.md`, `[ab].md`) matches in the
+        project, as real paths, at most MAX_WORDS. Nothing for a word with a `$` or a backtick."""
+        text = unquote(word[0])
+        # Copiers only: tests/test_backstop.py test_b1_glob_forms pins that `cat .e* | ... >> CLAUDE.md`
+        # is left to the backstop, so a glob in a redirect or a pipe is not expanded here.
+        if info.prog not in _COPIERS or not text or text.startswith("-") or len(text) > 1024 or re.search(r"[$`]", text) \
+                or not re.search(r"[*?\[]", text):
+            return []
+        bases = tuple(self._bases(info))
+        if (text, bases) in self._globs:
+            return self._globs[(text, bases)]
+        found = []
+        for base in bases:
+            try:
+                hits = glob.glob(os.path.join(base, os.path.expanduser(text)))
+            except (OSError, ValueError):
+                continue
+            found.extend(os.path.realpath(h) for h in sorted(hits)[:MAX_WORDS])
+        self._globs[(text, bases)] = found[:MAX_WORDS]
+        return self._globs[(text, bases)]
+
+    def sources(self, form):
+        """[(word as written, real path)] of the files whose content this command would put into an
+        instruction file. Only the segments that write one (a copy, a link, a redirect, tee) or
+        feed one through a pipe are read: a file named elsewhere in a compound command is not. A
+        glob in a source is expanded against the project. self.unread is set to the first source
+        word that holds a $'...' escape the guard does not decode."""
+        files, seen = [], set()
+        made = set()  # real paths of links to an instruction file that an earlier segment makes
+        writes, seg_targets, seg_dirs = [], [], []
+        self.unread = None
+        for info in self.infos:
+            hit = False
+            targets, dest_dirs = set(), set()  # this segment's own, never another's
+            for word in info.dests:
+                if not unquote_checked(word[0])[1]:
+                    hit = True  # a destination that cannot be read might be an instruction file
+                found = _word_path(word[0])
+                if not found:
+                    continue
+                real = resolved(found[0], self.base)
+                targets.add(real)
+                if os.path.isdir(real):
+                    dest_dirs.add(real)
+                if (_NAMES_INSTRUCTIONS.search(found[0]) or real in made
+                        or self.is_instruction(found[0])):
+                    hit = True
+            to_folder = False
+            if info.prog in _COPIERS and info.dest:
+                found = _word_path(info.dest[0])
+                to_folder = bool(found and self.instruction_folder(found[0]))
+                hit = hit or to_folder
+            if info.prog == "ln" and info.dest and any(
+                    _word_path(w[0]) and (_NAMES_INSTRUCTIONS.search(_word_path(w[0])[0])
+                                          or self.is_instruction(_word_path(w[0])[0]))
+                    for w in info.sources):
+                made.add(resolved(_word_path(info.dest[0])[0], self.base)
+                         if _word_path(info.dest[0]) else "")
+            writes.append((hit, to_folder))
+            seg_targets.append(targets)
+            seg_dirs.append(dest_dirs)
+        feeds, flags = False, []
+        for (hit, _), seg in zip(reversed(writes), reversed(self.parsed.segments)):
+            feeds = hit or (seg.pipes and feeds)
+            flags.append(feeds)
+        flags.reverse()
+        for info, (_, to_folder), reads, targets, dest_dirs in zip(
+                self.infos, writes, flags, seg_targets, seg_dirs):
+            if info.prog in _PRINTERS or not reads:
+                continue
+            for word in info.sources[:MAX_WORDS]:
+                if self.unread is None and not unquote_checked(word[0])[1]:
+                    self.unread = word
+                found = _word_path(word[0])
+                if found:
+                    reals = self._candidates(found[0], info)
+                else:
+                    found, reals = (unquote(word[0]),), self._glob(word, info)
+                for real in reals:
+                    if os.path.isdir(real) and to_folder:
+                        paths = _folder_files(real, info.dest)
+                    elif os.path.isfile(real):
+                        paths = [real]
+                    else:
+                        continue
+                    for path in paths:
+                        if path in seen or path in targets or os.path.dirname(path) in dest_dirs:
+                            continue
+                        if _NAMES_INSTRUCTIONS.search(found[0]) or self.is_instruction(path):
+                            continue
+                        seen.add(path)
+                        files.append((unquote(word[0]), path))
+        return files
+
+
+def _folder_files(folder, dest):
+    """The files under `folder` that would become instruction files when it is linked or copied to
+    `dest`: *.md for a rules folder; for a .claude folder, CLAUDE.md, CLAUDE.local.md and rules."""
+    out = []
+    dest_name = _parts(unquote(dest[0]))[-1].lower() if _parts(unquote(dest[0])) else ""
+    tops = []
+    if dest_name == ".claude":
+        for name in sorted(os.listdir(folder)):
+            if name.lower() in _INSTRUCTION_LOWER and os.path.isfile(os.path.join(folder, name)):
+                out.append(os.path.realpath(os.path.join(folder, name)))
+            elif name.lower() == "rules" and os.path.isdir(os.path.join(folder, name)):
+                tops.append(os.path.join(folder, name))
+    else:
+        tops.append(folder)
+    for top in tops:
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = sorted(d for d in dirnames if d not in (".git", "node_modules"))
+            out.extend(os.path.realpath(os.path.join(dirpath, n)) for n in sorted(filenames)
+                       if n.lower().endswith(".md"))
+            if len(out) > 200:
+                return out
+    return out
+
+
+def _copied_secret(bash, form, ctx):
+    """The refusal for a command that puts the content of a file it names into an instruction file
+    (a copy, a link, a move, a redirect from it), judged as the backstop would judge the result.
+    None when it does not, or when nothing it names holds a secret."""
+    if not (bash_writes_instruction(form) or bash.writes_instruction() or any(
+            info.prog in _COPIERS and info.dest and (_word_path(info.dest[0]) or ("",))[0]
+            and bash.instruction_folder(_word_path(info.dest[0])[0]) for info in bash.infos)):
+        return None
+    # backstop imports guard, so the import is here and not at the top of the file. The cycle stays:
+    # a top-level import changes which modules load, and so what secrets.own_text returns.
+    from say_once import backstop
+    env_values = secrets.load_env_values(ctx.root) if ctx.root else []
+    read = count = 0
+    sources = bash.sources(form)
+    if bash.unread is not None:
+        return {"deny": _UNREAD_REFUSAL % unquote(bash.unread[0])}
+    for written, real in sources[:backstop.MAX_FILES]:
+        if secrets.is_env_file(os.path.basename(real)):
+            return {"deny": _COPY_REFUSAL % (written, "env file")}
+        try:
+            with open(real, "rb") as f:
+                data = f.read(min(backstop.MAX_FILE_BYTES, backstop.MAX_HOOK_BYTES - read))
+        except OSError:
+            continue
+        read += len(data)
+        if b"\0" in data[:8192]:
+            continue
+        kinds = sorted({hit[3] for hit in backstop.judge_file(
+            data.decode("utf-8", "replace"), env_values)})
+        if kinds:
+            return {"deny": _COPY_REFUSAL % (written, ", ".join(kinds))}
+        if read >= backstop.MAX_HOOK_BYTES:
+            break
+    return None
+
+
 def on_PreToolUse(payload, ctx):
     tool = payload.get("tool_name")
     tool_input = payload.get("tool_input")
@@ -829,7 +1404,8 @@ def on_PreToolUse(payload, ctx):
             return None
         if _in_store(path, ctx.root):
             return {"deny": STORE_REFUSAL}
-        if _is_instructions(path, ctx.root):
+        if is_instructions(path, ctx.root) or (
+                ctx.root and is_instructions(path, ctx.root, instruction_targets(ctx.root))):
             kinds = _secret_kinds(_new_texts(tool_input), ctx.root, use_entropy=True)
             if kinds:
                 return {"deny": _secret_refusal(kinds, os.path.basename(path))}
@@ -840,16 +1416,84 @@ def on_PreToolUse(payload, ctx):
             return None
         if bash_writes_store(command):
             return {"deny": STORE_REFUSAL}
-        if any(_NAMES_INSTRUCTIONS.search(c) and bash_writes_secret_source(c)
-               for c in inner_commands(command)):
+        return _reading_verdict(command, ctx, payload.get("cwd"), 0)
+    return None
+
+
+MAX_NESTING = 3
+
+
+def _reading_verdict(command, ctx, cwd, depth):
+    """The verdict on a command, read every way the shell could: as written, with each
+    backslash-newline joined, with an escaped space or quote keeping a word whole, and with any
+    backslash keeping a word whole, an operator too; and each command inside a `bash -c`, `sh -c`
+    or `eval` word, up to MAX_NESTING deep. A refusal of any reading stands."""
+    texts = [command]
+    if "\\\n" in command:
+        texts.append(command.replace("\\\n", ""))
+    for text in texts:
+        bashes = [Bash(text, ctx, cwd)]
+        if "\\" in text:
+            bashes.extend(Bash(text, ctx, cwd, escapes=e) for e in (True, "all"))
+        for bash in bashes:
+            verdict = _bash_verdict(bash, ctx)
+            if verdict:
+                return verdict
+        if depth < MAX_NESTING:
+            for inner in _nested_commands(bashes):
+                verdict = _reading_verdict(inner, ctx, cwd, depth + 1)
+                if verdict:
+                    return verdict
+    return None
+
+
+_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
+
+
+def _nested_commands(bashes):
+    """The command text inside each `sh -c TEXT` (any shell of _SHELLS, `-c` alone or among other
+    letters: -lc, -ec) and `eval ARGS` segment, as the shell reads the words."""
+    found = []
+    for bash in bashes:
+        for seg in bash.parsed.segments:
+            words = _command_words([unquote(w[0]) for w in seg.words])
+            if not words:
+                continue
+            prog = os.path.basename(words[0])
+            if prog == "eval" and len(words) > 1:
+                found.append(" ".join(words[1:]))
+            elif prog in _SHELLS | {"zsh"}:
+                for k, word in enumerate(words[1:-1], 1):
+                    if _SHELL_C.match(word):
+                        j = k + 1
+                        if words[j] == "--" and j + 1 < len(words):
+                            j += 1  # `bash -c -- 'cmd'`: the -- ends the options
+                        found.append(words[j])
+                        break
+    return list(dict.fromkeys(found))
+
+
+def _bash_verdict(bash, ctx):
+    for form in bash.aliases():
+        verdict = _form_verdict(bash, ctx, form)
+        if verdict:
+            return verdict
+    return None
+
+
+def _form_verdict(bash, ctx, form):
+    if any(_NAMES_INSTRUCTIONS.search(c) and bash_writes_secret_source(c)
+           for c in inner_commands(form)):
+        return {"deny": _INSTRUCTION_SECRET_REFUSAL}
+    if _NAMES_INSTRUCTIONS.search(form):
+        if bash_writes_secret_source(form):
             return {"deny": _INSTRUCTION_SECRET_REFUSAL}
-        if _NAMES_INSTRUCTIONS.search(command):
-            if bash_writes_secret_source(command):
-                return {"deny": _INSTRUCTION_SECRET_REFUSAL}
-            # The .env values are matched on the raw command first: a hex or UUID value would
-            # otherwise be turned into "ID" before it could match. Only the entropy step sees
-            # the id-normalised text.
-            kinds, _ = judge_text(command, secrets.load_env_values(ctx.root) if ctx.root else [])
-            if kinds:
-                return {"deny": _secret_refusal(kinds, "an instruction file")}
+        # The .env values are matched on the raw command first: a hex or UUID value would
+        # otherwise be turned into "ID" before it could match. Only the entropy step sees
+        # the id-normalised text.
+        kinds, _ = judge_text(form, secrets.load_env_values(ctx.root) if ctx.root else [])
+        if kinds:
+            return {"deny": _secret_refusal(kinds, "an instruction file")}
+    if ctx.root and bash.could_write():
+        return _copied_secret(bash, form, ctx)
     return None

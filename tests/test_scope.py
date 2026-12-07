@@ -252,16 +252,18 @@ class Hooks(ScopeCase):
 
     def test_expire_applies_hook(self):
         self.rule(paths=["api/**"])
-        fake = mock.Mock(applies=lambda rule, ctx: False)
-        with mock.patch.dict("sys.modules", {"say_once.expire": fake}):
+        with mock.patch.object(scope.expire, "applies", lambda rule, ctx: False):
             self.assertEqual(self.pre("Read", file_path=os.path.join(self.proj, "api", "a.py")),
                              {})
 
         def boom(rule, ctx):
             raise RuntimeError("bug")
-        with mock.patch.dict("sys.modules", {"say_once.expire": mock.Mock(applies=boom)}):
+        with mock.patch.object(scope.expire, "applies", boom):
+            with self.assertRaises(RuntimeError):
+                scope.applies({}, None)
             out = self.pre("Read", file_path=os.path.join(self.proj, "api", "a.py"))
-        self.assertIn("validate_payload", out.get("additionalContext", ""))
+        # The handler's own catch-all takes it, as for any other error in it: no rule is shown.
+        self.assertNotIn("validate_payload", out.get("additionalContext", ""))
 
     def test_no_data_dir_never_denies(self):
         self.rule(paths=["api/**"])
@@ -299,9 +301,13 @@ class Hooks(ScopeCase):
         os.symlink(self.proj, link)
         self.rule(paths=["api/**"])
         out = self.pre("Read", file_path=os.path.join(link, "api", "app.py"))
-        self.assertEqual(out, {})  # the link is not the root or its realpath
-        out = self.pre("Read", file_path=os.path.join(os.path.realpath(self.proj), "api", "x"))
+        # The owner's answer of 2026-12-06 reverses the S2 limit: a file path that reaches the
+        # project through a link counts as inside.
         self.assertIn("validate_payload", out.get("additionalContext", ""))
+        # The first rule was shown by the link read; a second rule is shown by the real path.
+        self.rule(text="Every handler logs with log_call", paths=["api/**"])
+        out = self.pre("Read", file_path=os.path.join(os.path.realpath(self.proj), "api", "x"))
+        self.assertIn("log_call", out.get("additionalContext", ""))
 
     def test_rules_for_call(self):
         rid = self.rule(paths=["api/**"])

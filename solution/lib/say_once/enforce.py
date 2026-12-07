@@ -22,9 +22,9 @@ import shlex
 import stat
 import time
 
-from say_once import gitrun, remember, scope, secrets, state
+from say_once import common, gitrun, remember, scope, secrets, state
 from say_once import store as store_mod
-from say_once.main import Parser
+from say_once.cli import Parser
 
 STRUCK = "struck"          # ids struck automatically this turn
 ANNOUNCED = "announced"    # ids whose block was announced this session
@@ -35,7 +35,7 @@ STRIKES_TO_BLOCK = 2
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 LIFT_VERBS = ("unblock", "forget", "supersede")
 _LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
-_ID_IN_TEXT = re.compile(r"\br\d{8}-[0-9a-f]{6}\b")
+_ID_IN_TEXT = re.compile(r"\b(?:r\d{8}-[0-9a-f]{6}|w-[0-9a-f]{8})\b")
 _CLI_NAMES = ("say-once", "say_once_run.py")
 _SHELL_TAIL = re.compile(r"[&;<>|)`].*\Z", re.S)
 
@@ -74,36 +74,8 @@ def _env(ctx):
     return secrets.load_env_values(ctx.root)
 
 
-def _scrubbed(ctx, text):
-    clean, _ = secrets.scrub(text, _env(ctx))
-    return clean
-
-
-def _answer(ctx, contexts, denies, fields_scrubbed=False):
-    """The hook answer. With `fields_scrubbed`, every rule field in the lines was scrubbed one by
-    one already, so the joined lines are scrubbed without the prose pass, and the answer says so."""
-    out = {}
-    if fields_scrubbed:
-        def clean(text):
-            return secrets.scrub(text, _env(ctx), use_prose=False)[0]
-    else:
-        def clean(text):
-            return _scrubbed(ctx, text)
-    if contexts:
-        out["context"] = clean("\n".join(contexts))
-    if denies:
-        out["deny"] = clean("\n".join(denies))
-    if out and fields_scrubbed:
-        out["fields_scrubbed"] = True
-    return out or None
-
-
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now)
-
-
 def _rules(ctx):
-    return [r for r in _store(ctx).list("active") if scope._applies(r, ctx)]
+    return [r for r in common.store(ctx).list("active") if scope.applies(r, ctx)]
 
 
 def _has_state(ctx):
@@ -112,10 +84,12 @@ def _has_state(ctx):
 
 def _check_text(rule):
     check = rule["check"] or {}
+    if check.get("prefix") and check.get("flag"):
+        return "%s %s" % (check["prefix"], check["flag"])
     return check.get("prefix") or check.get("glob") or ""
 
 
-def _blocks_what(rule, scrub=scope._plain):
+def _blocks_what(rule, scrub=scope.plain):
     """What a block on this rule refuses, in words: the folder, or the code added there."""
     check = rule["check"] or {}
     if check.get("forbid"):
@@ -126,6 +100,35 @@ def _blocks_what(rule, scrub=scope._plain):
 def _content_words(text):
     words = re.findall(r"[a-z][a-z0-9_'-]{2,}", (text or "").lower())
     return {w for w in words if w not in _STOP}
+
+
+def _written():
+    """The written-rules module, loaded when first needed (a hook that never reads a CLAUDE.md
+    line does not pay for it)."""
+    # Lazy; the cycle enforce <-> written stays: it also keeps written out of a hook that reads no
+    # CLAUDE.md line, and a top-level import would change what secrets.own_text returns.
+    from say_once import written
+    return written
+
+
+def _written_rules(ctx, saved, texts=False):
+    try:
+        return _written().load(ctx, texts=texts, saved=saved)
+    except Exception:
+        return []
+
+
+def _is_written_id(word):
+    return bool(_written().ID_RE.match(word))
+
+
+def _written_where(rule, scrub):
+    w = rule["written"]
+    return "written in %s line %d, %s" % (scrub(w["file"]), w["line"], w["date"] or "no date")
+
+
+def _written_body(rule, scrub):
+    return '"%s" (%s)' % (scrub(" ".join(rule["text"].split())), _written_where(rule, scrub))
 
 
 # ---------------------------------------------------------------- the say-once CLI in a command
@@ -173,9 +176,10 @@ def lift_targets(command):
             continue
         verb, rest = args[0], args[1:]
         if verb in LIFT_VERBS:
-            found = [w for w in rest if store_mod.ID_RE.match(w)]
+            found = [w for w in rest if store_mod.ID_RE.match(w) or _is_written_id(w)]
             operands = [w for w in rest if w and not w.startswith("-")]
-            if not operands or not store_mod.ID_RE.match(operands[0]):
+            if not operands or not (store_mod.ID_RE.match(operands[0])
+                                    or _is_written_id(operands[0])):
                 out.append((verb, None))
         elif verb == "add":
             found = []
@@ -195,10 +199,18 @@ def lift_targets(command):
 
 # ---------------------------------------------------------------- an automatic check
 
-# A rule that forbids changing a path itself ("never edit generated/", "leave x alone", "frozen")
-# gets its first path glob as `check`, so strikes are counted without Claude choosing to strike.
-# A rule about how to write code inside a path ("never use console.log") gets none, and no rule
-# gets a command check: `npm run lint` is a prefix of the correct `npm run lint -- --fix=false`.
+# Which rule gets which pattern, and when. A rule that forbids changing a path itself ("never edit
+# generated/", "leave x alone", "frozen") gets its first path glob as `check` at `add`
+# (derive_check). A rule about how to write code inside a path ("never use console.log") gets none.
+# A rule that forbids a command gets `{"tool": "Bash", "prefix": ...}` from derive_command_check,
+# not at `add` but when a call is first counted, so `add` stores nothing for it and the pattern is
+# stored with the first strike: the text must negate every mention of the command ("never run npm
+# publish by hand", "use pnpm, not npm") and hold no condition ("without approval", "unless Ana").
+# A rule with no scope gets one only from a backticked command the text negates or from "never
+# run/use <tool> <subcommand>". A line a person wrote in CLAUDE.md gets its check from
+# written.extract_line, which calls these same matchers, and is never saved or copied.
+# `npm run lint` is a prefix of the correct `npm run lint --
+# --fix=false`, so a rule that also recommends a command with the same prefix gets none.
 class _Lazy(object):
     """A regex compiled on first use: most hook processes never derive a check."""
 
@@ -283,13 +295,102 @@ def derive_check(rule):
     return {"tool": "Edit", "glob": paths[0]}
 
 
+NEGATIONS = frozenset(("never", "don't", "dont", "not", "no", "avoid", "stop", "cannot", "can't",
+                        "shouldn't", "mustn't"))
+_INSTEAD_OF = _Lazy(r"\binstead\s+of$", re.I)
+CMD_CONDITIONAL = _Lazy(
+    r"\b(?:without|unless|except|before|after|until|if|ask|asking|confirm|approval|approve|"
+    r"permission|requires?)\b", re.I)
+CLAUSE_END = _Lazy(r"[,;:!?]|\.(?:\s|$)")
+BANNED_AFTER = _Lazy(r"^\s*(?:is|are)\s+(?:forbidden|banned|not\s+allowed|deprecated)\b", re.I)
+BACKTICKED = _Lazy(r"`([^`\n]+)`")
+_NEGATED_RUN = _Lazy(
+    r"\b(?:never|don'?t|do\s+not|must\s+not|should\s+not|shouldn'?t|can'?t|cannot)\s+"
+    r"(?:ever\s+)?(?:run|use)\s+(?P<what>[^,;:!?\n]*?)(?=[,;:!?]|\.(?:\s|$)|$)", re.I)
+CMD_WORD = _Lazy(r"^[a-z0-9][a-z0-9._-]*$", re.I)
+CMD_TAIL = frozenset(("by", "hand", "directly", "manually", "yourself", "here", "now", "again",
+                       "anymore", "ever", "locally"))
+# The tools a rule without scope can name by their first word.
+TOOLS = frozenset((
+    "npm", "npx", "pnpm", "yarn", "bun", "deno", "node", "pip", "pip3", "python", "python3",
+    "poetry", "uv", "cargo", "go", "make", "git", "gh", "docker", "docker-compose", "kubectl",
+    "terraform", "helm", "brew", "apt", "apt-get", "dotnet", "mvn", "gradle", "bundle", "gem",
+    "rake", "composer", "flyway", "sam", "serverless", "aws", "gcloud", "az", "vercel",
+    "firebase"))
+
+
+def plain_words(text):
+    """The text with backticks, double quotes and quoting apostrophes turned into spaces."""
+    return re.sub(r"[`\"]|(?<!\w)'|'(?!\w)", " ", text.replace("\u2019", "'"))
+
+
+def negated_before(clause_before):
+    words = clause_before.lower().split()[-4:]
+    if any(w.strip(".()") in NEGATIONS for w in words):
+        return True
+    return bool(_INSTEAD_OF.search(" ".join(words)))
+
+
+def forbids_command(text, prefix):
+    """True when every whole-word mention of `prefix` in `text` is negated, there is one, and the
+    text holds no condition. `pnpm` holds no mention of `npm`."""
+    if not prefix.split() or CMD_CONDITIONAL.search(text):
+        return False
+    pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
+    found = False
+    for m in re.finditer(pattern, text, re.I):
+        start = 0
+        for c in CLAUSE_END.finditer(text, 0, m.start()):
+            start = c.end()
+        end = CLAUSE_END.search(text, m.end())
+        after = text[m.end():end.start() if end else len(text)]
+        if not (negated_before(text[start:m.start()]) or BANNED_AFTER.search(after)):
+            return False
+        found = True
+    return found
+
+
+def _free_text_candidates(raw):
+    """The command prefixes a rule with no scope may forbid: each backticked span, then each
+    "never run/use <tool> <subcommand>" that ends its clause."""
+    for m in BACKTICKED.finditer(raw):
+        span = " ".join(m.group(1).split())
+        if span and CMD_WORD.match(span.split()[0]):
+            yield span
+    for m in _NEGATED_RUN.finditer(plain_words(raw)):
+        words = m.group("what").split()
+        while words and words[-1].lower() in CMD_TAIL:
+            words.pop()
+        if 2 <= len(words) <= 3 and words[0].lower() in TOOLS \
+                and all(CMD_WORD.match(w) for w in words):
+            yield " ".join(words)
+
+
+def derive_command_check(rule):
+    """The `{"tool": "Bash", "prefix": ...}` a rule that forbids a command gets, or None."""
+    if rule.get("check"):
+        return None
+    scope_ = rule.get("scope") or {}
+    text = " ".join(plain_words(rule.get("text", "")).split())
+    if scope_.get("commands"):
+        candidates = scope_["commands"]
+    elif store_mod.is_global(rule):
+        candidates = _free_text_candidates(" ".join(rule.get("text", "").split()))
+    else:
+        return None
+    for prefix in candidates:
+        if isinstance(prefix, str) and forbids_command(text, prefix):
+            return {"tool": "Bash", "prefix": prefix}
+    return None
+
+
 # ---------------------------------------------------------------- what breaks a rule
 
 def _segments(command, root, cwd):
     """[(words, redirect targets, cwd)] per Bash segment, following `cd`.
 
-    Segments come from scope.split_segments (splitter 4 of 5), so enforce and scope agree on
-    what a command writes. cli_calls below uses remember's splitter (3 of 5) instead, because
+    Segments come from scope.split_segments, so enforce and scope agree on
+    what a command writes. cli_calls below uses remember's splitter instead, because
     it only looks for the `say-once` word."""
     out = []
     for tokens in scope.split_segments(command):
@@ -437,7 +538,7 @@ def breaks(rule, tool, tool_input, root, cwd, response=None, post=False):
         return None
     if check.get("forbid"):
         return _code_breaks(check, tool, tool_input, root, cwd, response, post)
-    glob, prefix = check.get("glob"), check.get("prefix")
+    glob, prefix, flag = check.get("glob"), check.get("prefix"), check.get("flag")
     derived = check.get("tool") == "Edit"
     if tool in WRITE_TOOLS:
         if not glob:
@@ -453,7 +554,7 @@ def breaks(rule, tool, tool_input, root, cwd, response=None, post=False):
         if words and _cli_name(words[0]):
             # The CLI's own words are exempt; where it writes its output is not.
             words = []
-        if prefix and scope.prefix_matches(prefix, words):
+        if prefix and scope.prefix_matches(prefix, words) and (not flag or flag in words):
             return "sure"
         if glob and any(_in_glob(glob, p, root, seg_cwd, derived)
                         for p in _written_paths(words, targets)):
@@ -490,7 +591,8 @@ def on_UserPromptSubmit(payload, ctx):
         if not isinstance(prompt, str) or not prompt:
             return None
         rules = _rules(ctx)
-        known = {r["id"] for r in _store(ctx).list()}
+        wrules = _written_rules(ctx, rules)
+        known = {r["id"] for r in common.store(ctx).list()} | {r["id"] for r in wrules}
         ids = [i for i in _ID_IN_TEXT.findall(prompt) if i in known]
         if ids and _LIFT_WORDS.search(prompt):
             for rid in ids:
@@ -501,14 +603,25 @@ def on_UserPromptSubmit(payload, ctx):
                 state.add_item(ctx, NAMED, rule["id"])
         if not _CUES.search(prompt.replace("’", "'")):
             return None
-        return _answer(ctx, [_cue_line(rules, words, ids)], [])
+        scrub = scope.field_scrubber(ctx)
+        if wrules:
+            wrules = _written_rules(ctx, rules, texts=True)
+        return common.answer(ctx, [_cue_line(rules, words, ids, wrules, scrub)], [],
+                       fields_scrubbed=True)
     except Exception:
         return None
 
 
-def _cue_line(rules, words, ids):
+def _counted(rule):
+    if rule["mode"] == "block":
+        return "is already blocked: no strike is needed"
+    return "has %d of %d strikes already counted" % (min(rule["strikes"], STRIKES_TO_BLOCK),
+                                                      STRIKES_TO_BLOCK)
+
+
+def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     scored = []
-    for rule in rules:
+    for rule in list(rules) + list(wrules):
         overlap = len(words & _content_words(rule["text"])) + (10 if rule["id"] in ids else 0)
         if overlap:
             scored.append((overlap, rule["said_at"], rule))
@@ -524,11 +637,19 @@ def _cue_line(rules, words, ids):
             "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
             "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
+    line += (" say-once counts a break it sees on its own: strike only the breaks it did not "
+             "count, and nothing for a rule that is already blocked.")
     if picks:
         line += " Candidates: " + "; ".join(
-            "%s (%s)" % (r["id"], " ".join(r["text"].split())) for r in picks) + "."
+            "%s (%s%s) %s" % (r["id"], scrub(" ".join(r["text"].split())),
+                              ", " + _written_where(r, scrub) if r.get("written") else "",
+                              _counted(r)) for r in picks) + "."
     line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
              "say-once block: save it first with `say-once add … --by person`, then strike it.")
+    if wrules:
+        line += (" A rule whose id starts with `w-` is a line of the project's own CLAUDE.md "
+                 "files, so the last step does not apply to it: say-once counts its breaks "
+                 "itself, so never strike it, save it again or edit its line.")
     return line
 
 
@@ -540,12 +661,18 @@ def on_PreToolUse(payload, ctx):
         if not isinstance(tool_input, dict):
             return None
         rules = _rules(ctx)
-        by_id = {r["id"]: r for r in rules}
+        wrules = _written_rules(ctx, rules)
+        wblocked = [r for r in wrules if r["mode"] == "block"]
+        if wblocked or any(_written().ID_IN_TEXT.search(str(v)) for v in
+                           [tool_input.get("command")]):
+            wrules = _written_rules(ctx, rules, texts=True)
+            wblocked = [r for r in wrules if r["mode"] == "block"]
+        by_id = {r["id"]: r for r in rules + wrules}
         contexts, denies = [], []
         scrub = scope.field_scrubber(ctx)
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
             seen = set()
-            any_blocked = any(r["mode"] == "block" for r in rules)
+            any_blocked = any(r["mode"] == "block" for r in rules + wrules)
             person_asked = bool(state.get(ctx, UNBLOCK_OK))
             for verb, rid in lift_targets(tool_input["command"]):
                 if rid is None:
@@ -559,8 +686,19 @@ def on_PreToolUse(payload, ctx):
                 if rid in seen or not needs_person or state.has_item(ctx, UNBLOCK_OK, rid):
                     continue
                 seen.add(rid)
-                what = scope._body(rule, scrub) if rule else "no active rule with that id"
+                if rule is None:
+                    what = "no active rule with that id"
+                elif rule.get("written"):
+                    what = _written_body(rule, scrub)
+                else:
+                    what = scope.body(rule, scrub)
                 denies.append(LIFT_REFUSAL % (rid, what, rid))
+        for rule in wblocked:
+            if breaks(rule, tool, tool_input, ctx.root, cwd) == "sure":
+                denies.append(BLOCK_LINE % (rule["id"], _written_block_body(rule, scrub),
+                                            rule["id"]) + " Or the person changes that line.")
+        if wblocked:
+            denies += _line_guard(ctx, wblocked, tool, tool_input, cwd, scrub)
         for rule in rules:
             if rule["mode"] != "block":
                 continue
@@ -570,16 +708,111 @@ def on_PreToolUse(payload, ctx):
             elif hit == "maybe":
                 contexts.append("say-once: this command touches `%s`, which rule %s blocks: %s. "
                                 "A write there will be refused."
-                                % (scrub(_check_text(rule)), rule["id"], scope._body(rule, scrub)))
+                                % (scrub(_check_text(rule)), rule["id"], scope.body(rule, scrub)))
         if denies and contexts:
             denies, contexts = denies + contexts, []
-        return _answer(ctx, contexts, denies, fields_scrubbed=True)
+        return common.answer(ctx, contexts, denies, fields_scrubbed=True)
     except Exception:
         return None
 
 
-def _block_body(rule, scrub=scope._plain):
-    return "%s; it blocks %s" % (scope._body(rule, scrub), _blocks_what(rule, scrub))
+def _written_block_body(rule, scrub):
+    return "%s; it blocks %s" % (_written_body(rule, scrub), _blocks_what(rule, scrub))
+
+
+def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
+    """Denials for a call that would drop the line of a blocked written rule: Claude must not
+    lift a block by editing the line. Followed through links (realpath). A rule the person named
+    this turn (UNBLOCK_OK) is free. A Bash write to the file is refused whatever it writes."""
+    written = _written()
+    targets = []  # (rule, realpath of its file)
+    for rule in blocked:
+        if state.has_item(ctx, UNBLOCK_OK, rule["id"]):
+            continue
+        targets.append((rule, os.path.realpath(os.path.join(ctx.root, rule["written"]["file"]))))
+    if not targets:
+        return []
+    paths = []
+    if tool in ("Write", "Edit", "MultiEdit"):
+        p = tool_input.get("file_path")
+        if isinstance(p, str) and p:
+            paths.append(os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p)))
+    elif tool == "Bash" and isinstance(tool_input.get("command"), str):
+        for words, redirects, seg_cwd in _segments(tool_input["command"], ctx.root, cwd):
+            for p in _written_paths(words, redirects):
+                if p:
+                    paths.append(_real(p, seg_cwd))
+            paths += _shell_removals(words, seg_cwd, [(r, rule["written"]["file"]) for rule, r in targets])
+    out = []
+    for rule, real in targets:
+        if real not in paths:
+            continue
+        if tool in ("Write", "Edit", "MultiEdit"):
+            old = written.read_file(real) or ""
+            new = _after_edit(tool, tool_input, old)
+            env = _env(ctx)
+            if new is not None and written.readable(rule["written"]["file"], new) \
+                    and rule["id"] in written.line_ids(new, ctx.root, env):
+                continue
+        out.append("say-once: rule %s is blocked and its line is in %s: \"%s\". Only the person "
+                   "can lift the block by typing `/say-once:unblock %s`. This call may drop or "
+                   "change that line. Use Edit: an Edit that keeps the line goes through."
+                   % (rule["id"], scrub(rule["written"]["file"]),
+                      scrub(" ".join(rule["text"].split())), rule["id"]))
+    return out
+
+
+def _real(path, cwd):
+    full = os.path.expanduser(path)
+    return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+
+
+_ONE_LINER_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
+
+
+def _shell_removals(words, cwd, files):
+    """The real paths among `files` ((real path, name in the project) pairs) that one Bash segment moves, removes, restores, links, copies
+    onto or names in an interpreter one-liner (`python3 -c`, `node -e`, `perl -e`)."""
+    if not words:
+        return []
+    cmd = os.path.basename(words[0])
+    ops = [w for w in words[1:] if w and not w.startswith("-")]
+    hit = []
+    if cmd in ("mv", "rm", "ln", "unlink", "shred") or (
+            cmd == "git" and ops and ops[0] in ("rm", "checkout", "restore", "mv")):
+        hit = [_real(w, cwd) for w in ops[1:] if cmd == "git"] or [_real(w, cwd) for w in ops]
+    elif cmd == "cp" and len(ops) >= 2:
+        hit = [_real(ops[-1], cwd)]
+    elif _ONE_LINER_TOOLS.match(cmd) and any(w in ("-c", "-e") or (w.startswith("-") and
+                                                                  w[1:2] != "-" and w[-1] in "ce")
+                                             for w in words[1:]):
+        for real, rel in files:
+            if any(os.path.basename(rel) in w or os.path.basename(real) in w for w in words[1:]):
+                hit.append(real)
+    return [h for h in hit if h in [r for r, _ in files]]
+
+
+def _after_edit(tool, tool_input, old):
+    """The file's text after the call, or None when it cannot be told."""
+    if tool == "Write":
+        content = tool_input.get("content")
+        return content if isinstance(content, str) else None
+    edits = [tool_input] if tool == "Edit" else tool_input.get("edits")
+    if not isinstance(edits, list):
+        return None
+    for e in edits:
+        if not isinstance(e, dict) or not isinstance(e.get("old_string"), str) \
+                or not isinstance(e.get("new_string"), str):
+            return None
+        if e["old_string"] not in old:
+            return old
+        old = old.replace(e["old_string"], e["new_string"]) if e.get("replace_all") \
+            else old.replace(e["old_string"], e["new_string"], 1)
+    return old
+
+
+def _block_body(rule, scrub=scope.plain):
+    return "%s; it blocks %s" % (scope.body(rule, scrub), _blocks_what(rule, scrub))
 
 
 def _count(payload, ctx, post=False):
@@ -588,13 +821,19 @@ def _count(payload, ctx, post=False):
     tool, tool_input, cwd = _call(payload, ctx)
     if not isinstance(tool_input, dict):
         return None
-    store = _store(ctx)
+    store = common.store(ctx)
     lines = []
-    for rule in _rules(ctx):
-        if rule["mode"] != "remind" or not rule["check"]:
+    rules = _rules(ctx)
+    for rule in rules:
+        if rule["mode"] != "remind":
             continue
-        if breaks(rule, tool, tool_input, ctx.root, cwd, payload.get("tool_response"),
-                  post) != "sure":
+        derived = None
+        if not rule["check"]:
+            derived = derive_command_check(rule) if tool == "Bash" else None
+            if not derived:
+                continue
+        if breaks(dict(rule, check=derived) if derived else rule, tool, tool_input, ctx.root,
+                  cwd, payload.get("tool_response"), post) != "sure":
             continue
         rid = rule["id"]
         if not _in_context(ctx, rule) or state.has_item(ctx, STRUCK, rid):
@@ -604,6 +843,8 @@ def _count(payload, ctx, post=False):
             continue  # the once-per-turn cap cannot hold: count nothing
         strikes = rule["strikes"] + 1
         changes = {"strikes": strikes}
+        if derived:
+            changes["check"] = derived  # the block that follows needs it
         if strikes >= STRIKES_TO_BLOCK:
             changes["mode"] = "block"
         store.update(rid, changes)
@@ -615,7 +856,52 @@ def _count(payload, ctx, post=False):
             line += (" The rule is now a block: the next call that breaks it is refused, and "
                      "only the person can lift it with `/say-once:unblock %s`." % rid)
         lines.append(line)
-    return _answer(ctx, lines, [])
+    wlines = _count_written(ctx, tool, tool_input, cwd, payload, post, rules)
+    if wlines:
+        scrub = scope.field_scrubber(ctx)
+        return common.answer(ctx, [scrub(line) for line in lines] + wlines, [], fields_scrubbed=True)
+    return common.answer(ctx, lines, [])
+
+
+def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
+    """Strikes for the written rules this call breaks; the lines to print."""
+    wrules = [r for r in _written_rules(ctx, saved) if r["mode"] == "remind"]
+    hits = []
+    for rule in wrules:
+        if breaks(rule, tool, tool_input, ctx.root, cwd, payload.get("tool_response"),
+                  post) != "sure":
+            continue
+        rid = rule["id"]
+        if state.has_item(ctx, STRUCK, rid):
+            continue
+        state.add_item(ctx, STRUCK, rid)
+        if not state.has_item(ctx, STRUCK, rid):
+            continue  # the once-per-turn cap cannot hold: count nothing
+        hits.append(rule)
+    if not hits:
+        return []
+    full = {r["id"]: r for r in _written_rules(ctx, saved, texts=True)}
+    written = _written()
+    scrub = scope.field_scrubber(ctx)
+    lines = []
+    for rule in hits:
+        rid = rule["id"]
+        rule = full.get(rid)
+        if rule is None:
+            continue
+        strikes = rule["strikes"] + 1
+        mode = "block" if strikes >= STRIKES_TO_BLOCK else "remind"
+        written.record(ctx, rid, mode, min(strikes, STRIKES_TO_BLOCK))
+        line = ("say-once: this breaks rule %s (%s), strike %d of %d."
+                % (rid, _written_body(rule, scrub), min(strikes, STRIKES_TO_BLOCK),
+                   STRIKES_TO_BLOCK))
+        if mode == "block" and not state.has_item(ctx, ANNOUNCED, rid):
+            state.add_item(ctx, ANNOUNCED, rid)
+            line += (" The rule is now a block: the next call that breaks it is refused, and "
+                     "only the person can lift it with `/say-once:unblock %s` or by changing "
+                     "that line." % rid)
+        lines.append(line)
+    return lines
 
 
 def on_PostToolUse(payload, ctx):
@@ -632,9 +918,34 @@ def on_PostToolUseFailure(payload, ctx):
         return None
 
 
+def on_SessionStart(payload, ctx):
+    try:
+        if not _has_state(ctx):
+            return None
+        active = common.store(ctx).list("active")
+        written = _written()
+        written.load(ctx, force=True, blame=True, saved=active)
+        if payload.get("source") == "compact":
+            return None
+        line = written.session_line(ctx, active, scope.field_scrubber(ctx))
+        return common.answer(ctx, [line], [], fields_scrubbed=True) if line else None
+    except Exception:
+        return None
+
+
+def on_Stop(payload, ctx):
+    try:
+        if _has_state(ctx):
+            _written().note_saved(ctx, common.store(ctx).list("active"))
+    except Exception:
+        pass
+    return None
+
+
 # ---------------------------------------------------------------- CLI
 
-def _holds_secret(value, env):
+def holds_secret(value, env):
+    """True when scrubbing `value` with the .env values `env` changes it."""
     clean, _ = secrets.scrub(value, env)
     return clean != value
 
@@ -651,9 +962,13 @@ def cmd_strike(argv, ctx):
                                     "breaks the rule")
     p.add_argument("--why", default="", help="what happened")
     a = p.parse_args(argv)
+    if _is_written_id(a.id):
+        remember.say(ctx, "%s is a line of this project's CLAUDE.md files: say-once counts its "
+                          "breaks itself, so nothing was struck." % a.id)
+        return 0
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("strike takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return remember.fail("no active rule with that id in this project")
@@ -663,9 +978,9 @@ def cmd_strike(argv, ctx):
     if value is None or not value.strip():
         return remember.fail("this rule names no command or path to block: pass --command or --path")
     env = store.env_values
-    if _holds_secret(value, env) or (a.forbid is not None and _holds_secret(a.forbid, env)):
+    if holds_secret(value, env) or (a.forbid is not None and holds_secret(a.forbid, env)):
         return remember.fail("a check cannot hold a secret")
-    if a.why and _holds_secret(a.why, env):
+    if a.why and holds_secret(a.why, env):
         return remember.fail("the why of a strike cannot hold a secret")
     if a.command is not None:
         check = {"tool": "Bash", "prefix": value.strip()}
@@ -697,6 +1012,21 @@ def cmd_strike(argv, ctx):
     return 0
 
 
+def _unblock_written(rid, ctx):
+    written = _written()
+    known = written.load(ctx.__class__(ctx.root, None, ctx.session_id, ctx.now))
+    rule = next((r for r in known if r["id"] == rid), None)
+    if rule is None:
+        return remember.fail("no active written rule with that id in this project")
+    was_block = rule["mode"] == "block"
+    written.drop(ctx.root, rid)
+    if was_block:
+        remember.say(ctx, "unblocked %s: it is a reminder again, with 0 strikes." % rid)
+    else:
+        remember.say(ctx, "%s was not blocked; its strikes are back to 0." % rid)
+    return 0
+
+
 def cmd_unblock(argv, ctx):
     p = Parser(prog="say-once unblock", allow_abbrev=False,
                description="Lift a block: the rule goes back to a reminder, strikes 0. "
@@ -704,9 +1034,11 @@ def cmd_unblock(argv, ctx):
     p.add_argument("id", help="the rule id")
     p.add_argument("--why", default="", help="the person's reason")
     a = p.parse_args(argv)
+    if _is_written_id(a.id):
+        return _unblock_written(a.id, ctx)
     if not store_mod.ID_RE.match(a.id):
         return remember.fail("unblock takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return remember.fail("no active rule with that id in this project")
@@ -727,6 +1059,8 @@ def cmd_unblock(argv, ctx):
 SCAN_MAX_FILES = 5000
 SCAN_MAX_SECONDS = 2.0
 SCAN_READ_MAX = 1 << 20
+# Its own filter, not common.SKIP_DIRS: it drops three folder names from `git ls-files` output, and
+# git already leaves out what it ignores; the wider set would hide tracked files in vendor, dist...
 _SCAN_SKIP = (".git", ".say-once", "node_modules")
 
 
@@ -740,7 +1074,7 @@ def _listed_files(root, glob):
             if rel:
                 yield rel
         return
-    start = scope._fixed_folders(scope.normalize_pattern(glob, root))
+    start = scope.fixed_folders(scope.normalize_pattern(glob, root))
     for dirpath, dirnames, filenames in os.walk(os.path.join(root, start), followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "node_modules")
         for name in sorted(filenames):
@@ -787,17 +1121,17 @@ def report_places(ctx, rule, env, limit=None):
     """Print where a code rule is broken now, with every printed field scrubbed. Returns how many
     places break it."""
     check = rule["check"]
-    if _holds_secret(check["forbid"], env) or _holds_secret(check["glob"], env):
+    if holds_secret(check["forbid"], env) or holds_secret(check["glob"], env):
         remember.say(ctx, "rule %s: its check holds a secret, so it was not scanned." % rule["id"])
         return 0
     places, early = scan(ctx.root, check["glob"], check["forbid"])
     shown = places if limit is None else places[:limit]
     if places:
         remember.say(ctx, "rule %s: `%s` in `%s` is already there:" % (
-            rule["id"], remember._scrub(check["forbid"], env), remember._scrub(check["glob"], env)),
+            rule["id"], remember.scrub(check["forbid"], env), remember.scrub(check["glob"], env)),
             fields_scrubbed=True)
     for rel, number in shown:
-        remember.say(ctx, "  %s:%d" % (remember._scrub(rel, env), number), fields_scrubbed=True)
+        remember.say(ctx, "  %s:%d" % (remember.scrub(rel, env), number), fields_scrubbed=True)
     if len(places) > len(shown):
         remember.say(ctx, "  and %d more" % (len(places) - len(shown)))
     if early:
@@ -811,7 +1145,7 @@ def cmd_check(argv, ctx):
                description="List every file and line that breaks a rule's code check. Exits 1 "
                            "when any does. A literal match, comments and strings included.")
     p.parse_args(argv)
-    store = _store(ctx)
+    store = common.store(ctx)
     rules = code_rules(store)
     if not rules:
         remember.say(ctx, "no rule has a code check")

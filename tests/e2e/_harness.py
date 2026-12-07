@@ -119,6 +119,12 @@ class E2EScenario(object):
         subprocess.run([os.path.join(REPO, "scripts", "make-sample"), self.sample], check=True,
                        stdout=subprocess.DEVNULL)
         self.assertEqual(project_root(self.sample), self.sample)
+        # The person's global CLAUDE.md must not reach the run (language, style): exclude it.
+        os.makedirs(os.path.join(self.sample, ".claude"), exist_ok=True)
+        with open(os.path.join(self.sample, ".claude", "settings.local.json"), "w") as f:
+            json.dump({"claudeMdExcludes": [os.path.join(self.home, "CLAUDE.md")]}, f)
+        with open(os.path.join(self.sample, ".git", "info", "exclude"), "a") as f:
+            f.write(".claude/settings.local.json\n")
 
     def _cleanup(self):
         for path, parent in self._owned:
@@ -134,7 +140,8 @@ class E2EScenario(object):
         """Run `claude -p` in the sample with try-plugin's flags; returns a Result."""
         env = {k: v for k, v in os.environ.items()
                if k not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_PLUGIN_DIRS")}
-        env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
+        env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false",
+                   PYTHONDONTWRITEBYTECODE="1")
         cmd = ["claude", "-p", "--setting-sources", "project,local", "--plugin-dir", SOLUTION,
                "--model", self.alias, "--allowedTools", tools or self.TOOLS,
                "--output-format", self.OUTPUT]

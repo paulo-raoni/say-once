@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 
-from say_once import state
+from say_once import common, state
 from say_once import store as store_mod
 
 MIN_AGE_DAYS = 14        # a rule must be at least this old to be judged
@@ -41,7 +41,7 @@ def _empty():
 
 
 def _load(path):
-    data = state._load(path)
+    data = state.load(path)
     out = _empty()
     if isinstance(data.get("sessions"), list):
         out["sessions"] = [s for s in data["sessions"]
@@ -67,7 +67,7 @@ def _trim(ctx, data):
     if _size(data) <= MAX_BYTES:
         return
     try:
-        live = set(r["id"] for r in store_mod.Store(ctx.root, now=ctx.now).list("active"))
+        live = set(r["id"] for r in common.rules(ctx, "active"))
     except Exception:
         live = set(data["rules"])
     for rid in [k for k in data["rules"] if k not in live]:
@@ -85,11 +85,11 @@ def _update(ctx, change):
     if path is None:
         return
     try:
-        with state._locked(path):
+        with state.locked(path):
             data = _load(path)
             change(data)
             _trim(ctx, data)
-            state._save(path, data)
+            state.save(path, data)
     except Exception:  # the log is a convenience: it never breaks the hook that feeds it
         pass
 

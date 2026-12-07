@@ -1,11 +1,10 @@
 """say-once dispatcher: `say-once hook <Event>` for hooks, `say-once <sub> ...` for the CLI.
 
-Hooks fail open: a module that raises is skipped with one stderr line (module name and
-exception type only); an error in the dispatcher itself means exit 0 and empty stdout.
+Hooks fail open: a module that raises, or is missing, is skipped with one stderr line (module
+name and exception type only); an error in the dispatcher itself means exit 0 and empty stdout.
 Stdout carries only the hook JSON. No stderr line ever holds hook input or a value.
 """
 
-import argparse
 import datetime
 import hashlib
 import importlib
@@ -13,9 +12,10 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 
-from say_once import secrets, state
+from say_once import cli, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -32,27 +32,11 @@ class Ctx(object):
     def __init__(self, root, data_dir, session_id, now):
         self.root = root
         self.data_dir = data_dir
+        # Where the store keeps the path digests: the data folder in a hook, and in the command
+        # only the folder the hook named (SAY_ONCE_DATA) after it was checked; else None.
+        self.paths_dir = data_dir
         self.session_id = session_id
         self.now = now
-
-
-class Parser(argparse.ArgumentParser):
-    """An ArgumentParser that never echoes a rejected value: it names the option only."""
-
-    def error(self, message):
-        m = re.match(r"argument ([^:]+):", message)
-        if m:
-            what = "a bad value for %s" % m.group(1).split("/")[0]
-        elif message.startswith("unrecognized arguments"):
-            what = "an unknown option or extra argument"
-        elif message.startswith("the following arguments are required"):
-            # Only option names follow; argparse never puts a value here.
-            names = [w.strip(",") for w in message.split(":", 1)[1].split()]
-            what = "missing " + ", ".join(n for n in names if re.match(r"^-{0,2}[A-Za-z_-]+$", n))
-        else:
-            what = "invalid arguments"
-        sys.stderr.write("%s: %s (see %s --help)\n" % (self.prog, what, self.prog))
-        raise SystemExit(2)
 
 
 def err(module, exc):
@@ -77,12 +61,47 @@ def project_root(start=None):
         folder = parent
 
 
+def _cli_data_dir(root, digest):
+    """The hook's data folder for this project, as the SessionStart hook left it in SAY_ONCE_DATA
+    (through CLAUDE_ENV_FILE), or None. Used only when SAY_ONCE_PROJECT is exactly this project's
+    root and the folder's last part is the hook's digest of that root; anything else (a stale file,
+    another project, a made-up value) gives no folder, so nothing is recorded. The command only
+    ever writes digests of values it was given; reading this variable trusts nothing by itself.
+    The folder must already exist, be a real directory (not a link), be owned by the current user
+    and have no group or other permission bits; the digest file in it, if any, must be a regular
+    file with the same owner and mode rule. The command never creates the folder. Where owner and
+    mode cannot be checked (Windows) there is no folder. A process running as the same user can
+    still forge a folder that passes; this guards against a lookalike made by anyone else."""
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return None
+    data = os.environ.get("SAY_ONCE_DATA")
+    if not data or not os.path.isabs(data) or os.environ.get("SAY_ONCE_PROJECT") != root:
+        return None
+    if os.path.basename(os.path.normpath(data)) != digest:
+        return None
+    data = os.path.normpath(data)
+    try:
+        st = os.lstat(data)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            return None
+        try:
+            fst = os.lstat(os.path.join(data, "rulepaths.json"))
+        except FileNotFoundError:
+            return data
+        if not stat.S_ISREG(fst.st_mode) or fst.st_uid != os.getuid() or fst.st_mode & 0o077:
+            return None
+    except OSError:
+        return None
+    return data
+
+
 def build_ctx(hook, payload=None):
     root = project_root()
     data_dir = None
+    digest = hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16]
     if hook and os.environ.get("CLAUDE_PLUGIN_DATA"):
-        digest = hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16]
         data_dir = os.path.join(os.environ["CLAUDE_PLUGIN_DATA"], digest)
+    paths_dir = data_dir if hook else _cli_data_dir(root, digest)
     if hook:
         sid = (payload or {}).get("session_id")
     else:
@@ -90,27 +109,23 @@ def build_ctx(hook, payload=None):
     if not isinstance(sid, str) or not _UUID.match(sid):
         sid = "unknown"
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-    return Ctx(root, data_dir, sid, now)
+    ctx = Ctx(root, data_dir, sid, now)
+    ctx.paths_dir = paths_dir
+    return ctx
 
 
 def _load(name):
-    try:
-        return importlib.import_module("say_once." + name)
-    except ModuleNotFoundError as e:
-        if e.name == "say_once." + name:
-            return None
-        raise
+    return importlib.import_module("say_once." + name)
 
 
 def _modules():
     for name in MODULES:
         try:
             mod = _load(name)
-        except Exception as e:  # a module that fails to import is skipped, not fatal
+        except Exception as e:  # a module that is missing or fails to import is skipped, loudly
             err(name, e)
             continue
-        if mod is not None:
-            yield name, mod
+        yield name, mod
 
 
 def _cap(text, limit):
@@ -178,6 +193,8 @@ def _append_env_file(ctx):
         return
     with open(path, "a", encoding="utf-8") as f:
         f.write("export SAY_ONCE_PROJECT=%s\n" % shlex.quote(ctx.root))
+        if ctx.data_dir:
+            f.write("export SAY_ONCE_DATA=%s\n" % shlex.quote(ctx.data_dir))
 
 
 def dispatch(event, raw):
@@ -189,6 +206,14 @@ def dispatch(event, raw):
         return ""
     secrets.clear_env_cache()
     ctx = build_ctx(True, payload)
+    secrets.set_project_root(ctx.root)
+    try:
+        return _dispatch(event, payload, ctx)
+    finally:
+        secrets.set_project_root(None)
+
+
+def _dispatch(event, payload, ctx):
     if event == "SessionStart":
         try:
             _append_env_file(ctx)
@@ -241,6 +266,7 @@ def run_cli(argv):
         if sub in commands:
             secrets.clear_env_cache()
             ctx = build_ctx(False)
+            secrets.set_project_root(ctx.root)
             try:
                 return commands[sub](argv[1:], ctx) or 0
             except SystemExit:
@@ -248,6 +274,8 @@ def run_cli(argv):
             except Exception as e:
                 err(name, e)
                 return 1
+            finally:
+                secrets.set_project_root(None)
     sys.stderr.write("say-once: unknown command (see say-once --help)\n")
     return 2
 

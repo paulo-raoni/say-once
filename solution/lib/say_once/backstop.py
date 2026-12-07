@@ -18,11 +18,10 @@ import json
 import os
 import re
 
-from say_once import guard, secrets, state
+from say_once import common, guard, secrets, state
 
-SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", ".tox", "dist", "build",
-             "target", "vendor", "__pycache__", ".worktrees"}
-MAX_FOLDERS = 5000
+SKIP_DIRS = common.SKIP_DIRS  # one set for the .env walk (secrets) and this one
+MAX_FOLDERS = secrets.MAX_FOLDERS
 MAX_FILE_BYTES = 256 * 1024
 MAX_FILES = 50
 MAX_HOOK_BYTES = 1024 * 1024
@@ -41,7 +40,6 @@ _PLACEHOLDER = re.compile(
     re.I)
 _STATE_FILE = "backstop.json"
 _KEY_FILE = "backstop.key"
-_SESSION_KEYS = ("bs_base", "bs_told", "bs_blocked")
 
 
 # ---------------------------------------------------------------- files to look at
@@ -60,6 +58,8 @@ class Found(object):
         self.paths = []
         self.capped = False
         self.env = []
+        self.rules_roots = set()
+        self.ids = set()
         self._seen = set()
 
     def add(self, path):
@@ -71,22 +71,81 @@ class Found(object):
             return
         self._seen.add(real)
         self.paths.append(real)
+        try:
+            st = os.stat(real)
+            self.ids.add((st.st_dev, st.st_ino))
+        except OSError:
+            pass
+
+
+def _is_rules_root(parts):
+    low = [p.lower() for p in parts]
+    return len(low) >= 2 and low[-2] == ".claude" and low[-1] == "rules"
+
+
+def _walk_rules(top, found, folders, walked):
+    """Every *.md under a rules folder, entering a folder link inside it (`walked` ends a loop)."""
+    real_top = os.path.realpath(top)
+    found.rules_roots.add(real_top)
+    walked.add(real_top)
+    for dirpath, dirnames, filenames in os.walk(top):
+        folders[0] += 1
+        if folders[0] > MAX_FOLDERS:
+            found.capped = True
+            return
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        for d in dirnames:
+            path = os.path.join(dirpath, d)
+            if os.path.islink(path) and os.path.realpath(path) not in walked:
+                _walk_rules(path, found, folders, walked)
+        for name in sorted(filenames):
+            if name.lower().endswith(".md"):
+                found.add(os.path.join(dirpath, name))
+
+
+def _follow_claude(link, found, folders, walked):
+    """A linked .claude: its CLAUDE.md, CLAUDE.local.md and rules tree, and nothing else."""
+    real = os.path.realpath(link)
+    if real in walked or not os.path.isdir(real):
+        return
+    walked.add(real)
+    for name in sorted(os.listdir(real)):
+        path = os.path.join(real, name)
+        if _is_name(name) and os.path.isfile(path):
+            found.add(path)
+        elif name.lower() == "rules" and os.path.isdir(path) and name not in SKIP_DIRS:
+            if os.path.realpath(path) not in walked:
+                _walk_rules(path, found, folders, walked)
 
 
 def _walk_project(root, found):
-    """CLAUDE.md and CLAUDE.local.md at any depth, and .claude/rules/**/*.md."""
-    folders = 0
+    """CLAUDE.md and CLAUDE.local.md at any depth, and .claude/rules/**/*.md. A folder link is
+    entered in three places only: a `.claude`, a `rules` directly in a `.claude`, and any folder
+    inside a rules tree. Found.rules_roots and Found.ids tell the guard where they really are."""
+    folders, walked = [0], set()
     for dirpath, dirnames, filenames in os.walk(root):
-        folders += 1
-        if folders > MAX_FOLDERS:
+        folders[0] += 1
+        if folders[0] > MAX_FOLDERS:
             found.capped = True
             return
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         rel = os.path.relpath(dirpath, root)
         parts = [] if rel == "." else rel.split(os.sep)
         under_rules = _in_rules(parts)
+        if _is_rules_root(parts):
+            found.rules_roots.add(os.path.realpath(dirpath))
+        after_claude = bool(parts) and parts[-1].lower() == ".claude"
+        for d in dirnames:
+            low = d.lower()
+            if low == ".claude" or under_rules or (after_claude and low == "rules"):
+                path = os.path.join(dirpath, d)
+                if os.path.islink(path):
+                    if low == ".claude":
+                        _follow_claude(path, found, folders, walked)
+                    elif os.path.realpath(path) not in walked:
+                        _walk_rules(path, found, folders, walked)
         for name in sorted(filenames):
-            if secrets._is_env_file(name) and len(found.env) < 200:
+            if secrets.is_env_file(name) and len(found.env) < 200:
                 try:
                     st = os.stat(os.path.join(dirpath, name))
                     found.env.append("%s:%d:%d" % (os.path.join(rel, name), st.st_size,
@@ -95,6 +154,14 @@ def _walk_project(root, found):
                     pass
             if _is_name(name) or (under_rules and name.lower().endswith(".md")):
                 found.add(os.path.join(dirpath, name))
+
+
+def instruction_targets(root):
+    """(real paths of the instruction files, real paths of the rules folders, (device, inode) of
+    each file) for `root`. The guard asks it, so it and the backstop see the same files."""
+    found = Found()
+    _walk_project(root, found)
+    return set(found.paths), set(found.rules_roots), set(found.ids)
 
 
 def _config_dir():
@@ -180,7 +247,7 @@ def _kind(kinds):
     return ordered[0] if ordered else "secret"
 
 
-def _judge_file(text, env_values):
+def judge_file(text, env_values):
     """[(line number, strong, text of the line's spans, kind)] for one file's text."""
     kinds, spans = guard.judge_text(text, env_values)
     if not kinds:
@@ -203,7 +270,7 @@ def _judge_file(text, env_values):
         kinds, spans = guard.judge_text(masked, env_values)
         if not spans:
             return []
-        spans = [(guard._to_original(segments, a, False), guard._to_original(segments, b, True))
+        spans = [(guard.to_original(segments, a, False), guard.to_original(segments, b, True))
                  for a, b in spans]
     starts = _line_starts(text)
     by_line = {}
@@ -341,7 +408,7 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
         if env is None:
             env = secrets.load_env_values(ctx.root) if ctx.root else []
         hits = []
-        for line, strong, spanned, kind in _judge_file(text, env):
+        for line, strong, spanned, kind in judge_file(text, env):
             hits.append([book.digest(path, spanned), line, strong, kind])
         files[pk] = {"stamp": stamp, "path": path, "hits": hits}
     if replace_all and not above:
@@ -392,8 +459,10 @@ def _shown(path, ctx, env):
         path = os.path.relpath(path, root)
     else:
         home = os.path.expanduser("~")
-        if path.startswith(home + os.sep):
-            path = "~" + path[len(home):]
+        for form in (home, os.path.realpath(home)):  # HOME may sit behind a link
+            if path.startswith(form + os.sep):
+                path = "~" + path[len(form):]
+                break
     clean, _ = secrets.scrub(path, env, max_len=120)
     return clean
 
@@ -471,7 +540,7 @@ def _touched(payload, ctx):
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not isinstance(path, str) or not path:
         return None, 0
-    real = guard._resolved(path, ctx.root)
+    real = guard.resolved(path, ctx.root)
     try:
         links = os.stat(real).st_nlink
     except OSError:
@@ -479,10 +548,93 @@ def _touched(payload, ctx):
     return real, links
 
 
+# ---------------------------------------------------------------- read-only shell commands
+
+# A Bash command that can write no file needs no walk after it (an allow-list: anything not
+# named here walks, and so does a command that does not parse plainly). Left off on purpose: git
+# (the repository's own config, attributes and hooks run programs under a plain `git diff`), rg
+# (`--pre` runs a program on each file) and grep (it may be ugrep: `--filter`, `--pager`, `--view`,
+# `--save-config`, `--index`), and printf (`-v NAME` assigns a shell variable: a subscript in NAME runs
+# arithmetic, and `-v PATH` makes a later command run a planted program). Nothing on an
+# argument list can rule those out.
+_READ_PROGRAMS = {"ls", "cat", "head", "tail", "wc", "pwd", "which", "stat", "echo"}
+_CHECKED_PROGRAMS = {"find"}  # listed, but only with the right arguments
+_FIND_ACTIONS = {"-delete", "-rm", "-exec", "-execdir", "-ok", "-okdir"}
+# Redirects that write nothing: to /dev/null, or to another file descriptor.
+_NULL_REDIRECT = re.compile(r"(?:\d*>>?|&>>?)\s*/dev/null(?=$|[\s;&|])"
+                            r"|\d*>&(?:\d+|-)(?=$|[\s;&|])")
+# Anything that makes the text more than plain words, pipes and `;`/`&&`: substitutions, a
+# subshell or group, a heredoc, a continued line.
+_NOT_PLAIN = re.compile(r"`|\$\(|[<>]\(|[(){}]|<<|\\\n")
+
+
+def _expands(raw):
+    """True when the shell would rewrite this raw word: an unquoted `$`, glob character or leading
+    `~`, or a `$` inside double quotes. The result can be any option, so the word is not read."""
+    quote = ""
+    i = 0
+    while i < len(raw):
+        c = raw[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "$" or (c == "`" and quote):
+            return True
+        elif quote == '"':
+            quote = "" if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+        elif c in "*?[" or (c == "~" and i == 0):
+            return True
+        i += 1
+    return False
+
+
+def _args_read_only(prog, args):
+    """True when `prog` run with `args` writes no file."""
+    if prog == "find":
+        return not any(a in _FIND_ACTIONS or a.startswith(("-fprint", "-fls")) for a in args)
+    return True
+
+
+def command_is_read_only(command, ctx, cwd=None):
+    """True only when no part of the Bash `command` can write a file: every segment (split by
+    guard's parser) starts with a listed read-only program used read-only, and no redirect goes
+    anywhere but /dev/null or a file descriptor. Anything else, or any doubt, is False."""
+    if not isinstance(command, str) or _NOT_PLAIN.search(command):
+        return False
+    if ">" in _NULL_REDIRECT.sub("", command):
+        return False
+    try:
+        if guard.Bash(command, ctx, cwd).could_write():
+            return False
+        parsed = guard.Parsed(command)
+    except Exception:
+        return False
+    for seg in parsed.segments:
+        if seg.out and any(guard.unquote(w[0]) != "/dev/null" for w in seg.out):
+            return False
+        if not seg.words:
+            continue
+        words = [guard.unquote(w[0]) for w in seg.words]
+        prog = words[0]
+        if prog not in _READ_PROGRAMS | _CHECKED_PROGRAMS or not _args_read_only(prog, words[1:]):
+            return False
+        if any(_expands(w[0]) for w in seg.words[1:]):
+            return False
+    return True
+
+
 def _after_tool(payload, ctx):
     tool = payload.get("tool_name")
     if tool in READ_ONLY_TOOLS:
         return None
+    if tool == "Bash":
+        tool_input = payload.get("tool_input")
+        if isinstance(tool_input, dict) and command_is_read_only(
+                tool_input.get("command"), ctx, payload.get("cwd")):
+            return None  # nothing it ran can have written an instruction file
     mode = "tree"
     if tool in guard.FILE_TOOLS:
         real, links = _touched(payload, ctx)
@@ -490,7 +642,8 @@ def _after_tool(payload, ctx):
             return None
         if links > 1:
             mode = "tree"
-        elif guard._is_instructions(real, ctx.root):
+        elif guard.is_instructions(real, ctx.root) or guard.is_instructions(
+                real, ctx.root, guard.instruction_targets(ctx.root)):
             mode = "file"
         else:
             return None

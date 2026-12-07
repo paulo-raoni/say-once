@@ -37,7 +37,7 @@ class Wrapper(unittest.TestCase):
     def run_without_python(self, *args):
         return subprocess.run(["/bin/sh", BIN] + list(args), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              universal_newlines=True, env={"PATH": self.bin}, cwd=self.tmp)
+                              universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"}, cwd=self.tmp)
 
     def test_no_python_session_start(self):
         r = self.run_without_python("hook", "SessionStart")
@@ -81,7 +81,9 @@ class Files(unittest.TestCase):
             if event.startswith(("PreToolUse", "PostToolUse")):
                 self.assertEqual(entry["matcher"], "*")
             (cmd,) = entry["hooks"]
-            self.assertEqual(cmd["command"], '"${CLAUDE_PLUGIN_ROOT}/bin/say-once" hook ' + event)
+            # The one-line sh and PowerShell polyglot: docs/adr/0018-hooks-polyglot-line.md.
+            self.assertEqual(cmd["command"], 'set x `# <#` ; "${CLAUDE_PLUGIN_ROOT}/bin/say-once" hook '
+                             + event + ' #> ; exit 0')
 
     def test_manifests(self):
         with open(os.path.join(SOLUTION, ".claude-plugin", "plugin.json")) as f:

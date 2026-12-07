@@ -186,9 +186,26 @@ class FailOpen(DispatchCase):
         self.assertIn("ok", out.getvalue())
         self.assertEqual(err.getvalue(), "say-once: scope: SyntaxError\n")
 
-    def test_missing_modules_are_skipped(self):
-        self.assertIsNone(main._load("no_such_module"))
+    def test_missing_modules_are_an_error(self):
+        with self.assertRaises(ModuleNotFoundError):
+            main._load("no_such_module")
         self.assertIsNotNone(main._load("guard"))
+
+    def test_a_missing_module_is_named_on_stderr_and_the_others_still_run(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(main, "MODULES", ("no_such_module", "guard")), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            code = main.run_hook("SessionStart", io.StringIO("{}"))
+        self.assertEqual(code, 0)
+        self.assertEqual(err.getvalue(), "say-once: no_such_module: ModuleNotFoundError\n")
+
+    def test_a_missing_module_is_named_on_stderr_by_the_cli(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(main, "MODULES", ("no_such_module", "guard")), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            main.run_cli(["--help"])
+        self.assertIn("usage: say-once", out.getvalue())
+        self.assertEqual(err.getvalue(), "say-once: no_such_module: ModuleNotFoundError\n")
 
 
 class Cli(DispatchCase):

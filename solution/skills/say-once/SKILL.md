@@ -1,6 +1,14 @@
 ---
 name: say-once
 description: Save, list and retire the project's agreed rules with the say-once CLI. Use when the person states a decision, preference, constraint or correction ("from now on", "we decided", "never ...", "always ..."), or asks what was agreed, who said it, or why.
+allowed-tools:
+  - Bash(say-once add *)
+  - Bash(say-once list *)
+  - Bash(say-once why *)
+  - Bash(say-once strike *)
+  - Bash(say-once check *)
+  - Bash(say-once tidy *)
+  - Bash(say-once block *)
 ---
 
 # say-once
@@ -15,11 +23,13 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 ```
 
 - `--by person` when the person said it, `--by claude` when you propose it yourself.
+- `--said-by <name>` (with `--by person`) when someone other than the person typing decided it
+  ("Marta decided we freeze releases": `--said-by Marta`); the rule is then credited to Marta.
 - `--why`: the reason they gave. If no reason was given, save it now without --why, then ask the
   person why, once; when they answer, run `say-once why <id> "<reason>"`. Never end a turn asking
   why without saving. (Left out, the reason is stored as "not given".)
 - `--quote`: their words, cut short. It is the pointer to where the rule came from.
-- Scope, only when the rule matters in one folder or for one command alone: `--path <glob>`,
+- Scope, only when the rule matters in one folder or for one command alone: `--path '<glob>'` (quote it so the shell does not expand it),
   `--command <literal prefix>` (e.g. `npm test`), `--keyword <word>`. No scope means always on.
   A project-wide convention is saved without scope, even when it names a command: the package
   manager ("we use pnpm"), the language, formatting, how tests run.
@@ -40,12 +50,17 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 
 ## After `add`
 
+- Every CLAUDE.md that say-once names is the project's own, at the project root (next to
+  `.say-once/`). Never write `~/.claude/CLAUDE.md` or any file above the project.
 - If `add`, `tidy` or a say-once hint names an older rule (or a CLAUDE.md line) that the new one
   contradicts or repeats, settle it now: `say-once supersede <old id> --by <new id>` (it keeps the
-  link), or re-add with `--supersedes <old id>`, or `forget` the old one. A hand-written CLAUDE.md
-  line that the new rule contradicts is replaced in the same turn, not kept beside it. Then apply
+  link), or re-add with `--supersedes <old id>`, or `forget` the old one. A hand-written line in the
+  project's own CLAUDE.md that the new rule contradicts is replaced in the same turn, not kept beside it;
+  a line in any other CLAUDE.md is never edited: tell the person which file and line. Then apply
   the printed block, so CLAUDE.md holds one line, not two.
-- If it prints a **block** for CLAUDE.md, apply it with Edit (or Write when CLAUDE.md does not
+- When `supersede` or `add --supersedes` retires a rule, tell the person in the same reply which rule it
+  replaced: its text and its id.
+- If it prints a **block** for CLAUDE.md, apply it with Edit to the project's CLAUDE.md (or Write when it does not
   exist), replacing everything from `<!-- say-once:start -->` to `<!-- say-once:end -->`.
   The person sees and accepts that change. say-once never writes CLAUDE.md itself.
 
@@ -56,10 +71,15 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
   the rule's scope and its text; use it instead of a re-add.
 - `say-once forget <id> [--why "<reason>"]`: retire a rule; apply any block it prints.
 - `say-once block`: the CLAUDE.md block as it should be now.
-- `say-once strike <id> --path <glob> [--forbid <code>] | --command <prefix>`: a rule was broken
+- `say-once strike <id> --path '<glob>' [--forbid <code>] | --command <prefix>`: a rule was broken
   again. A person's "you did it again" or "it keeps getting broken" is a strike on the existing
-  rule, once per reported break, up to two. Never add a second rule or a CLAUDE.md line for it. A
-  rule that forbids changing a path ("never edit generated/", "leave x alone") gets its check from `add`.
+  rule, once per reported break, up to two. Never add a second rule or a CLAUDE.md line for it.
+  say-once counts a break it sees on its own; strike a complaint only for breaks it did not count.
+  A rule that forbids changing a path ("never edit generated/", "leave x alone") gets its check
+  from `add`; one that forbids a command gets it when the break is first counted.
+  A line in the project's CLAUDE.md, CLAUDE.local.md or `.claude/rules/*.md` that forbids a
+  backticked command or path is already enforced as a rule with a `w-` id: never save it again,
+  never strike it, never edit its line; only the person changes the line or lifts its block.
 - `say-once tidy`: duplicates, contradictions and repeated CLAUDE.md lines to merge.
 
 When asked what was agreed, answer from the rules in your context (and `say-once list`), naming who

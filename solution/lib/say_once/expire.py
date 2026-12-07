@@ -21,10 +21,9 @@ import datetime
 import hashlib
 import os
 import re
-import subprocess  # noqa: F401  (tests patch expire.subprocess.run; the calls are in gitrun)
 import time
 
-from say_once import gitrun, secrets, state
+from say_once import common, gitrun, secrets, state
 from say_once import store as store_mod
 
 # One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
@@ -40,6 +39,8 @@ WALK_DEPTH = 6
 DELETED_LOOKBACK = 300
 HISTORY_MAX = 20000
 HISTORY_TIMEOUT = 0.8  # its own, apart from GIT_BUDGET
+# Its own set, not common.SKIP_DIRS: the walk for a branch's files skips .next and still enters
+# .tox, vendor and .worktrees, so switching it would change what expire finds.
 SKIP_DIRS = {".git", "node_modules", ".say-once", ".venv", "venv", "dist", "build", "target",
              "__pycache__", ".next"}
 COMPACT_RESETS = ("asked", "stale_md", "head", "nudged")
@@ -53,6 +54,19 @@ TEXT_BRANCH = [
     re.compile(r"(?i)\b" + _NAME + r"(?:\s+branch)?\s+lands\b"),
     re.compile(r"(?i)\bmerge\s+of\s+(?:the\s+)?" + _NAME),
 ]
+# A tag condition saved as text. "is tagged" and "tag X exists" take any safe name; "is
+# released" and "ships" take only a version-like one, so "the redesign ships" is no tag lookup.
+_TAG_NAME = r"(?P<name>[A-Za-z0-9._/-]+)"
+_VERSION = r"(?P<name>(?:[vV]\d+(?:\.\d+)*|\d+(?:\.\d+)+)(?:[-+][A-Za-z0-9._-]+)?)"
+_LEAD = r"(?<![A-Za-z0-9._/~:^@\\-])"
+TEXT_TAG = [
+    re.compile(r"(?i)" + _LEAD + _TAG_NAME + r"\s+(?:is|has\s+been|gets)\s+tagged\b"),
+    re.compile(r"(?i)\btag\s+" + _TAG_NAME + r"\s+(?:exists|(?:is|gets)\s+(?:created|pushed))\b"),
+    re.compile(r"(?i)" + _LEAD + _VERSION + r"\s+(?:is\s+(?:released|shipped)|ships)\b"),
+]
+# Names that never end a rule: the branch reading's stop words, and moving or common tag names.
+TAG_STOP_WORDS = ("the", "branch", "it", "this", "that", "next", "nightly", "release", "latest",
+                  "stable")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 COMPLETION = re.compile(r"\b(?:merged|done|finished|shipped|landed|over|released|ended|"
                         r"no longer)\b", re.I)
@@ -389,6 +403,49 @@ def _text_branch(rule, ctx):
     return None
 
 
+def _safe_tag(name):
+    """A name fit to put after refs/tags/: no revision syntax, no option, no odd ref shape."""
+    return (_usable_name(name) and "//" not in name and not name.endswith((".lock", "/", "."))
+            and not name.startswith((".", "/")) and "/." not in name)
+
+
+def _text_tag(rule, ctx):
+    """The existing tag a text condition names ("v2.3.0 is tagged"), or None.
+
+    Only a real tag ref counts: one `for-each-ref` over the name (and its v-less or v-prefixed
+    twin for a version), compared exactly. Any other outcome (no tag, no git, not a repository,
+    budget spent) is None, so the rule stays live with today's ask line."""
+    text = _condition_text(rule)
+    if not isinstance(text, str):
+        return None
+    candidates = []
+    for pattern in TEXT_TAG:
+        for m in pattern.finditer(text):
+            name = m.group("name").rstrip(".,;:!?")
+            if name.lower() in TAG_STOP_WORDS:
+                continue
+            if _safe_tag(name) and name not in candidates:
+                candidates.append(name)
+            # The v-less or v-prefixed twin, only for a real version (v2, 2.3), never a bare number.
+            if re.match(r"(?i)v\d|\d+\.\d", name):
+                bare = name[1:] if name[:1] in "vV" else name
+                for twin in (bare, "v" + bare):
+                    if _safe_tag(twin) and twin not in candidates and \
+                            re.match(r"(?i)v\d|\d+\.\d", twin):
+                        candidates.append(twin)
+    if not candidates:
+        return None
+    r = _git(ctx, "for-each-ref", "--format=%(refname)",
+             *["refs/tags/" + n for n in sorted(candidates)])
+    if r is None or r[0] != 0:
+        return None
+    found = set(r[1].split())
+    for name in candidates:
+        if "refs/tags/" + name in found:
+            return name
+    return None
+
+
 def _rel_exists(root, path):
     if not isinstance(path, str) or not path:
         return False
@@ -427,6 +484,9 @@ def _evaluate(rule, ctx):
             as_branch = dict(rule, until={"branch": {"name": name, "tip": None}})
             met, reason, _ = _branch(as_branch, ctx)
             return met, reason, {}
+        tag = _text_tag(rule, ctx)
+        if tag:
+            return True, "tag %s exists" % tag, {}
     return False, "", {}
 
 
@@ -512,10 +572,6 @@ def _env(ctx):
     return c.env
 
 
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now, env_values=_env(ctx))
-
-
 def _salted(ctx, *parts):
     text = "\0".join((ctx.session_id or "unknown",) + parts)
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:32]
@@ -540,11 +596,6 @@ def _scrub(ctx, lines):
     return out
 
 
-def _answer(ctx, lines):
-    lines = [ln for ln in _scrub(ctx, lines) if ln]
-    return {"context": "\n".join(lines)} if lines else None
-
-
 def _head_hash(ctx):
     name, refs = default_branch(ctx)
     args = ("rev-parse", "HEAD") + ((refs[0],) if refs else ())
@@ -555,6 +606,11 @@ def _head_hash(ctx):
 
 
 # ---------------------------------------------------------------- ending rules
+
+def _ended_line(rec, in_block):
+    tail = "; it is still listed in CLAUDE.md." if in_block else "."
+    return "say-once: rule ended: %s (%s)%s" % (rec["text"], rec["status_reason"], tail)
+
 
 def _end_rules(ctx, store):
     """Expire every active rule whose condition is met; return (lines, ids ended)."""
@@ -571,12 +627,7 @@ def _end_rules(ctx, store):
             in_block = store_mod.in_block_on_disk(ctx.root, rule)
             rec = store.update(rule["id"], dict(changes, status="expired", status_reason=reason))
             ended.add(rule["id"])
-            if in_block:
-                lines.append("say-once: rule ended: %s (%s); it is still listed in CLAUDE.md."
-                             % (rec["text"], rec["status_reason"]))
-            else:
-                lines.append("say-once: rule ended: %s (%s)." % (rec["text"],
-                                                                 rec["status_reason"]))
+            lines.append(_ended_line(rec, in_block))
         elif changes:
             store.update(rule["id"], changes)
     return lines, ended
@@ -698,6 +749,13 @@ def _in_default(ctx, path):
 
 # ---------------------------------------------------------------- stale anchors
 
+def _enforced(rule):
+    """True when the rule holds a stored check or is blocked: a rename must not lift a block or
+    switch a check off. A command check that is only derived from the text is not seen here,
+    because expire cannot import enforce (an import cycle the tests forbid)."""
+    return bool(rule.get("check")) or rule.get("mode") == "block"
+
+
 def _anchors(ctx, store, ended):
     lines = []
     for rule in store.list("stale"):
@@ -718,7 +776,8 @@ def _anchors(ctx, store, ended):
         if not _once(ctx, "asked", _salted(ctx, "anchor", rule["id"], path)):
             continue
         in_default = _in_default(ctx, path)
-        if in_default is False and path not in _ignored(ctx, [path]):
+        enforced = _enforced(rule)
+        if in_default is False and path not in _ignored(ctx, [path]) and not enforced:
             store.update(rule["id"], {"status": "stale",
                                       "status_reason": "%s no longer exists" % path})
         line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
@@ -727,6 +786,9 @@ def _anchors(ctx, store, ended):
         found = _likely_new_place(ctx, path)
         if found:
             line += " It may now be `%s`." % found
+        if enforced:
+            line += (" The rule is still enforced until the person updates or retires it: a "
+                     "rename does not lift a block or switch off a check.")
         lines.append(line)
     return lines
 
@@ -937,7 +999,7 @@ def on_SessionStart(payload, ctx):
         if payload.get("source") == "compact":
             for key in COMPACT_RESETS:
                 state.reset(ctx, key)
-        store = _store(ctx)
+        store = common.store(ctx)
         lines, ended = [], set()
         if os.path.isdir(store.dir):
             ended_lines, ended = _end_rules(ctx, store)
@@ -948,7 +1010,7 @@ def on_SessionStart(payload, ctx):
         digest = _head_hash(ctx)
         if digest:
             state.set(ctx, "head", digest)
-        return _answer(ctx, lines)
+        return common.answer_lines(_scrub(ctx, lines))
     except Exception:
         return None
 
@@ -1008,10 +1070,81 @@ def _nudges(ctx, store, prompt):
     return lines
 
 
+# A reference to a pull request. `!N` (GitLab) counts only where the rule's condition used it.
+_PR_WORDS = r"(?:pr|pull\s+request|mr|merge\s+request)\s*#?\s*"
+_PR_REF = re.compile(r"(?i)(?<![\w!#])(?:%s|#)(\d+)(?![\w])" % _PR_WORDS)
+_PR_REF_BANG = re.compile(r"(?i)(?<![\w!#])(?:%s|#|!)(\d+)(?![\w])" % _PR_WORDS)
+_MERGE_WORD = re.compile(r"(?i)\b(?:merge|merged|merges|lands|landed)\b")
+_SAID_MERGED = re.compile(r"(?i)\b(?:merged|landed)\b")
+# Not yet, or not at all: any of these, as a whole word, keeps a sentence from ending a rule.
+_NOT_DONE = re.compile(r"(?i)\b(?:not|never|yet|will|would|should|could|can|may|might|must|going|"
+                       r"about|soon|almost|nearly|revert|reverted|rolled|backed)\b|"
+                       r"n['\u2019]t\b")
+_SENTENCE = re.compile(r"(?:[^.!?;\n]|!(?=\d))+[.!?;\n]*")  # a `!42` ref is no terminator
+_AND_OR = re.compile(r"(?i),|\band\b|\bor\b")
+
+
+def _pr_numbers(text, bang=False):
+    pattern = _PR_REF_BANG if bang else _PR_REF
+    return [int(n) for n in pattern.findall(text)]
+
+
+def _pr_condition(rule):
+    """(condition, PR numbers) when the rule's end is the merge of pull requests, else None.
+
+    Every part of the condition, split on `,`, `and` and `or`, must hold a PR reference, so a
+    condition that joins a PR to something else never ends on the PR alone.
+    """
+    cond = _text_like(rule)
+    if not isinstance(cond, str) or not _MERGE_WORD.search(cond):
+        return None
+    parts = [p for p in _AND_OR.split(cond) if p.strip()]
+    if not parts or not all(_pr_numbers(p, True) for p in parts):
+        return None
+    return cond, sorted(set(_pr_numbers(cond, True))), bool(re.search(r"(?<!\w)!\d", cond))
+
+
+def _merged_in(prompt, bang):
+    """The PR numbers the person said were merged: in a sentence that is not a question, holds
+    `merged` or `landed` outside a when/if/once/until/before clause, and says nothing of not yet."""
+    done = set()
+    for m in _SENTENCE.finditer(prompt):
+        sentence = m.group(0)
+        word = _SAID_MERGED.search(sentence)
+        if "?" in sentence or not word or _CLAUSE_WORD.search(sentence[:word.start()]) \
+                or _NOT_DONE.search(sentence):
+            continue
+        done.update(_pr_numbers(sentence, bang))
+    return done
+
+
+def _pr_merged(ctx, store, prompt):
+    """End every active rule bound to pull requests that the person said were merged."""
+    if not isinstance(prompt, str):
+        return []
+    lines = []
+    for rule in store.list("active"):
+        bound = _pr_condition(rule)
+        if bound is None:
+            continue
+        cond, numbers, bang = bound
+        if not numbers or not set(numbers) <= _merged_in(prompt, bang):
+            continue
+        names = ["PR #%d" % n for n in numbers]
+        said = names[0] + " was" if len(names) == 1 else \
+            "%s and %s were" % (", ".join(names[:-1]), names[-1])
+        in_block = store_mod.in_block_on_disk(ctx.root, rule)
+        rec = store.update(rule["id"], {
+            "status": "expired",
+            "status_reason": "held until '%s'; the person said %s merged" % (cond, said)})
+        lines.append(_ended_line(rec, in_block))
+    return lines
+
+
 def on_UserPromptSubmit(payload, ctx):
     try:
         _cache(ctx, fresh=True)
-        store = _store(ctx)
+        store = common.store(ctx)
         if not os.path.isdir(store.dir):
             return None
         lines = []
@@ -1020,8 +1153,9 @@ def on_UserPromptSubmit(payload, ctx):
             state.set(ctx, "head", digest)
             ended_lines, _ = _end_rules(ctx, store)
             lines += ended_lines
+        lines += _pr_merged(ctx, store, payload.get("prompt"))
         lines += _nudges(ctx, store, payload.get("prompt"))
-        return _answer(ctx, lines)
+        return common.answer_lines(_scrub(ctx, lines))
     except Exception:
         return None
 
@@ -1050,15 +1184,15 @@ def on_PostToolUse(payload, ctx):
         if not m:
             return None
         rule_id = m.group(1)
-        rule = _store(ctx).get(rule_id)
+        rule = common.store(ctx).get(rule_id)
         if rule is None or rule.get("until") is not None:
             return None
         cond = _ends_in_text(rule["text"])
         if not cond:
             return None
-        return _answer(ctx, [
+        return common.answer_lines(_scrub(ctx, [
             "say-once: rule %s says it ends '%s' but has no end condition saved; re-add it with "
             "`--supersedes %s` and `--until-branch <name>`, `--until-date YYYY-MM-DD` or "
-            "`--until-text \"<condition>\"`." % (rule_id, cond, rule_id)])
+            "`--until-text \"<condition>\"`." % (rule_id, cond, rule_id)]))
     except Exception:
         return None

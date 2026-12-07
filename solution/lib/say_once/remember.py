@@ -1,6 +1,6 @@
 """Remember what was agreed, and why.
 
-CLI (from Claude's Bash): add, why, list, forget, block.
+CLI (from Claude's Bash): add, why, list, forget, block, status.
 Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues),
 PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
 """
@@ -8,13 +8,59 @@ PostToolUse (a save clears the pending cue), Stop (backstop when nothing was sav
 import datetime
 import hashlib
 import os
+import platform
 import re
 import shlex
 import sys
 
-from say_once import gitrun, secrets, state
+from say_once import common, expire, gitrun, secrets, state
 from say_once import store as store_mod
-from say_once.main import Parser
+from say_once.cli import Parser
+
+# ---------------------------------------------------------------- auto anchors
+
+# A rule saved without --anchor anchors the project files its text names, at most this many
+# (the first distinct ones in text order), so a later rename makes it stale (expire._anchors).
+AUTO_ANCHOR_MAX = 3
+_TICKS = re.compile(r"`([^`\n]+)`")
+_MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def _anchor_candidates(text):
+    """(token, quoted) for each backticked span, link target and bare word holding a "/"."""
+    out = [(m.group(1), True) for m in _TICKS.finditer(text)]
+    rest = _TICKS.sub(" ", text)
+    out += [(m.group(1), True) for m in _MD_LINK.finditer(rest)]
+    rest = _MD_LINK.sub(" ", rest)
+    out += [(w, False) for w in rest.split() if "/" in w]
+    return out
+
+
+def auto_anchors(ctx, text, env_values=()):
+    """Project-relative files that `text` names and that exist now, at most AUTO_ANCHOR_MAX.
+
+    Only regular files inside the project count: never a folder, a dangling symlink, a glob, a
+    URL, a missing path, or anything that resolves outside the root (`..`, a symlink out). A
+    token that the secret scrubber would change is dropped, not stored as `[secret]`. A bare
+    file name is anchored only when it sits at the project root; it is never looked up in the
+    index, because one name can match several files."""
+    root = os.path.realpath(ctx.root)
+    found = []
+    for raw, quoted in _anchor_candidates(text):
+        tok = expire.path_token(ctx, raw, quoted)
+        if not tok:
+            continue
+        rel = os.path.normpath(tok)
+        real = os.path.realpath(os.path.join(ctx.root, rel))
+        if rel in found or not real.startswith(root + os.sep) or not os.path.isfile(real):
+            continue
+        if secrets.scrub(rel, env_values)[0] != rel:
+            continue
+        found.append(rel)
+        if len(found) == AUTO_ANCHOR_MAX:
+            break
+    return found
+
 
 # ---------------------------------------------------------------- cues
 
@@ -97,9 +143,7 @@ COMPACT_RESETS = ("shown", "refused", "fails_refused")
 
 # ---------------------------------------------------------------- helpers
 
-def _store(ctx):
-    return store_mod.Store(ctx.root, now=ctx.now)
-
+SAID_BY_MAX = 80  # longest name `add --said-by` accepts; a longer one is refused, never cut
 
 GIT_TIMEOUT = 5  # seconds for one git call here (the branch tip, the person's name)
 
@@ -112,15 +156,9 @@ def _git(root, *args):
     return result[1].strip()
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return rule["said_by_name"] or "the person"
-    return "Claude"
-
-
 def _describe(rule):
     return "%s [%s] %s (why: %s; %s, %s)" % (
-        rule["id"], rule["status"], rule["text"], rule["why"], _who(rule), rule["said_at"][:10])
+        rule["id"], rule["status"], rule["text"], rule["why"], common.who(rule), rule["said_at"][:10])
 
 
 def _scrubbed_rule(rule, env):
@@ -128,17 +166,17 @@ def _scrubbed_rule(rule, env):
     every .env value. A line made of them is then composed without scrubbing it as prose."""
     clean = dict(rule)
     for key in ("text", "why", "said_by_name"):
-        clean[key] = _scrub(rule[key], env)
+        clean[key] = scrub(rule[key], env)
     return clean
 
 
-def _scrub(text, env):
+def scrub(text, env):
     """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
     clean, _ = secrets.scrub(text, env)
     return clean
 
 
-def _block_report(store, root, rules=None, env=None):
+def block_report(store, root, rules=None, env=None):
     """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
     project's .env values when the caller already loaded them."""
     rules = store.list() if rules is None else rules
@@ -154,12 +192,14 @@ def _block_report(store, root, rules=None, env=None):
         else:
             lines.append("CLAUDE.md already holds this block; nothing to apply.")
     elif not os.path.exists(claude_md):
-        lines.append("CLAUDE.md does not exist: create it with Write, holding this block:")
+        lines.append("CLAUDE.md does not exist: create it with Write at the project root (the "
+                     "project's own CLAUDE.md, next to .say-once/), holding this block:")
     elif store_mod.block_on_disk(root) is None:
-        lines.append("Append this block to CLAUDE.md with Edit:")
+        lines.append("Append this block to the project's own CLAUDE.md, at the project root, "
+                     "with Edit:")
     else:
-        lines.append("Replace the say-once block in CLAUDE.md (start to end marker) with this, "
-                     "using Edit:")
+        lines.append("Replace the say-once block in the project's own CLAUDE.md, at the project "
+                     "root (start to end marker), with this, using Edit:")
     if secrets.SECRET in block:
         lines.append("The %s marks in this block are deliberate: copy the block exactly as "
                      "printed, marks included." % secrets.SECRET)
@@ -167,7 +207,7 @@ def _block_report(store, root, rules=None, env=None):
     if left_out:
         lines.append("Not in CLAUDE.md, injected at start: "
                      + ", ".join(r["id"] for r in left_out))
-    return _scrub("\n".join(lines), env)
+    return scrub("\n".join(lines), env)
 
 
 def say(ctx, text, fields_scrubbed=False):
@@ -194,6 +234,9 @@ def cmd_add(argv, ctx):
     p.add_argument("--why", default=store_mod.NOT_GIVEN, help="the reason given")
     p.add_argument("--quote", required=True, help="the person's words, short (cut at 200)")
     p.add_argument("--by", required=True, choices=("person", "claude"), help="who said it")
+    p.add_argument("--said-by", default=None, dest="said_by_name",
+                   help="the name of who decided it, when that is not the person typing "
+                        "(only with --by person; max %d chars)" % SAID_BY_MAX)
     p.add_argument("--path", action="append", default=[], help="glob the rule applies to")
     p.add_argument("--command", action="append", default=[], help="command prefix it applies to")
     p.add_argument("--forbid", help="code the rule bans inside the first --path: a write that "
@@ -211,6 +254,19 @@ def cmd_add(argv, ctx):
     p.add_argument("--supersedes", action="append", default=[], help="id of a rule this replaces")
     a = p.parse_args(argv)
 
+    said_by_name = None
+    if a.said_by_name is not None:
+        if a.by != "person":
+            return fail("--said-by names a person, so it goes only with --by person")
+        said_by_name = a.said_by_name.strip()
+        if not said_by_name:
+            return fail("--said-by needs a name")
+        if not said_by_name.isprintable():
+            return fail("--said-by is a name on one line, with no control characters; "
+                        "nothing saved")
+        if len(said_by_name) > SAID_BY_MAX:
+            return fail("--said-by is a name, at most %d characters; nothing saved" % SAID_BY_MAX)
+
     for rid in a.supersedes:
         if not store_mod.ID_RE.match(rid):
             return fail("--supersedes takes a rule id, r<YYYYMMDD>-<6 hex>")
@@ -219,8 +275,8 @@ def cmd_add(argv, ctx):
     if a.forbid is not None:
         if not a.path:
             return fail("--forbid needs --path: the folder where this code is not allowed")
-        from say_once import enforce  # lazy: enforce imports this module
-        if enforce._holds_secret(a.forbid, secrets.load_env_values(ctx.root)):
+        from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
+        if enforce.holds_secret(a.forbid, secrets.load_env_values(ctx.root)):
             return fail("a check cannot hold a secret")
         check = {"tool": "Write", "glob": a.path[0].strip(), "forbid": a.forbid}
 
@@ -248,17 +304,30 @@ def cmd_add(argv, ctx):
     elif a.until_text is not None:
         until_value = {"text": a.until_text}
 
-    store = _store(ctx)
+    store = common.store(ctx)
     for rid in a.supersedes:
         if store.get(rid) is None:
             return fail("--supersedes names no rule in this project")
 
+    from say_once import enforce, written  # lazy: enforce imports this module (cycle kept)
+    probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
+                                       "keywords": a.keyword}, "check": check}
+    derived = check or enforce.derive_command_check(probe) or enforce.derive_check(probe)
+    copy = written.find(ctx.root, a.text, derived)
+    if copy:
+        return fail("not saved: %s line %d already says this, and say-once enforces it as rule "
+                    "%s" % (copy["file"], copy["line"], copy["id"]))
+
+    anchors, auto = list(a.anchor), []
+    if not anchors and not derived:  # a rule with a check is not anchored: stale would switch it off
+        auto = anchors = auto_anchors(ctx, a.text, secrets.load_env_values(ctx.root))
     fields = {
         "text": a.text, "why": a.why, "said_by": a.by,
-        "said_by_name": (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
+        "said_by_name": said_by_name if said_by_name is not None
+        else (_git(ctx.root, "config", "user.name") or "") if a.by == "person" else "",
         "source": {"session_id": ctx.session_id, "quote": a.quote},
         "scope": {"paths": a.path, "commands": a.command, "keywords": a.keyword},
-        "fails": a.fails, "until": until_value, "anchors": a.anchor,
+        "fails": a.fails, "until": until_value, "anchors": anchors,
         "supersedes": a.supersedes,
     }
     if check:
@@ -271,7 +340,7 @@ def cmd_add(argv, ctx):
         store.update(rid, {"status": "superseded", "superseded_by": rule["id"],
                            "status_reason": "superseded by " + rule["id"]})
     if rule["scope"]["paths"]:  # only a path rule can get a check; skip the import otherwise
-        from say_once import enforce  # lazy: enforce imports this module
+        from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
         check = enforce.derive_check(rule)
     if check:
         try:
@@ -280,6 +349,9 @@ def cmd_add(argv, ctx):
             pass
 
     say(ctx, "saved %s" % rule["id"])
+    if auto:
+        say(ctx, "anchored to %s: if a file is renamed or removed, the rule is flagged stale."
+            % ", ".join("`%s`" % p for p in auto))
     if store.last_hits:
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
@@ -298,8 +370,10 @@ def cmd_add(argv, ctx):
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
-        say(ctx, "This rule is global, so it belongs in CLAUDE.md.")
-        say(ctx, _block_report(store, ctx.root, env=env))
+        say(ctx, "This rule applies across this project, so it belongs in the project's own "
+             "CLAUDE.md at the project root (next to .say-once/), never in ~/.claude/CLAUDE.md "
+             "or a CLAUDE.md above the project.")
+        say(ctx, block_report(store, ctx.root, env=env))
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
     return 0
@@ -307,9 +381,9 @@ def cmd_add(argv, ctx):
 
 def _report_code_check(ctx, rule):
     """After `add --forbid`: say what the check does, and show where the code is already."""
-    from say_once import enforce  # lazy: enforce imports this module
+    from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
     env = secrets.load_env_values(ctx.root)
-    code, glob = (_scrub(rule["check"][k], env) for k in ("forbid", "glob"))
+    code, glob = (scrub(rule["check"][k], env) for k in ("forbid", "glob"))
     say(ctx, "backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
              "`say-once check` lists where it is broken now. Only the first --path gets the "
              "check." % (code, glob), fields_scrubbed=True)
@@ -327,7 +401,7 @@ def cmd_why(argv, ctx):
         return fail("why takes a rule id, r<YYYYMMDD>-<6 hex>")
     if not a.reason.strip():
         return fail("why takes the reason as its second word")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None or rule["status"] != "active":
         return fail("no active rule with that id in this project")
@@ -340,7 +414,7 @@ def cmd_why(argv, ctx):
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
     if store_mod.is_global(rule):
-        say(ctx, _block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root))
     return 0
 
 
@@ -348,7 +422,7 @@ def cmd_list(argv, ctx):
     p = Parser(prog="say-once list", allow_abbrev=False, description="List the rules.")
     p.add_argument("--all", action="store_true", help="include retired, expired, superseded")
     a = p.parse_args(argv)
-    store = _store(ctx)
+    store = common.store(ctx)
     rules = store.list(None if a.all else "active")
     if not rules:
         say(ctx, "No rules yet." if a.all else "No active rules.")
@@ -360,11 +434,11 @@ def cmd_list(argv, ctx):
         bits = ["%s: %s" % (k, ", ".join(scope[k])) for k in ("paths", "commands", "keywords")
                 if scope[k]]
         if bits:
-            say(ctx, _scrub("    scope " + "; ".join(bits), env))
+            say(ctx, scrub("    scope " + "; ".join(bits), env))
         check = rule.get("check") or {}
         if check.get("forbid"):
-            say(ctx, "    check: forbids %s in %s" % (_scrub(check["forbid"], env),
-                                                     _scrub(check.get("glob", ""), env)),
+            say(ctx, "    check: forbids %s in %s" % (scrub(check["forbid"], env),
+                                                     scrub(check.get("glob", ""), env)),
                 fields_scrubbed=True)
     _, left_out = store_mod.block_rules(rules)
     if left_out:
@@ -379,10 +453,18 @@ def cmd_forget(argv, ctx):
     a = p.parse_args(argv)
     if not store_mod.ID_RE.match(a.id):
         return fail("forget takes a rule id, r<YYYYMMDD>-<6 hex>")
-    store = _store(ctx)
+    store = common.store(ctx)
     rule = store.get(a.id)
     if rule is None:
         return fail("no rule with that id in this project")
+    ended = tuple(s for s in ("expired", "retired", "superseded") if s in store_mod.STATUSES)
+    if rule["status"] in ended:
+        reason = rule.get("status_reason") or "no reason recorded"
+        say(ctx, "rule %s already ended (%s: %s); nothing changed"
+            % (a.id, rule["status"], scrub(reason, store.env_values)))
+        if store_mod.in_block_on_disk(ctx.root, rule):
+            say(ctx, block_report(store, ctx.root))
+        return 0
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
         store.update(a.id, {"status": "retired",
@@ -391,7 +473,7 @@ def cmd_forget(argv, ctx):
         return fail(str(e))
     say(ctx, "retired %s" % a.id)
     if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        say(ctx, _block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root))
     return 0
 
 
@@ -399,13 +481,54 @@ def cmd_block(argv, ctx):
     p = Parser(prog="say-once block", allow_abbrev=False,
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
-    store = _store(ctx)
-    say(ctx, _block_report(store, ctx.root))
+    store = common.store(ctx)
+    say(ctx, block_report(store, ctx.root))
+    return 0
+
+
+def status_counts(rules):
+    """The counts `status` shows, from every rule the store holds. `list` shows `active`;
+    `list --all` shows `active` plus `ended`. `scoped` and `blocked` are parts of `active`."""
+    active = [r for r in rules if r["status"] == "active"]
+    ended = {}
+    for r in rules:
+        if r["status"] != "active":
+            ended[r["status"]] = ended.get(r["status"], 0) + 1
+    return {"active": len(active),
+            "scoped": sum(1 for r in active if not store_mod.is_global(r)),
+            "blocked": sum(1 for r in active if r["mode"] == "block"),
+            "ended": ended}
+
+
+def cmd_status(argv, ctx):
+    p = Parser(prog="say-once status", allow_abbrev=False,
+               description="Show whether say-once works here: read-only, writes nothing.")
+    p.parse_args(argv)
+    store = common.store(ctx)
+    counts = status_counts(store.list(None))
+    folder = os.path.join(ctx.root, ".say-once")
+    hooked = bool(os.environ.get("SAY_ONCE_PROJECT"))
+    say(ctx, "say-once status")
+    say(ctx, "Hooks ran this session: " + (
+        "yes (SAY_ONCE_PROJECT is set; a person can also set it by hand)" if hooked
+        else "not seen (SAY_ONCE_PROJECT is not set)"))
+    say(ctx, "Python: %s %s" % (sys.executable, platform.python_version()))
+    say(ctx, "Project root: " + ctx.root)
+    say(ctx, "Rules folder: " + folder + ("" if os.path.isdir(folder) else " (not created yet)"))
+    say(ctx, "Per-person data folder: known only to the hooks, not shown here")
+    ended = counts["ended"]
+    names = ("retired", "expired", "stale", "superseded")
+    say(ctx, "Active rules: %d (what `list` shows)" % counts["active"])
+    say(ctx, "  scoped: %d (active, limited to paths, commands or keywords)" % counts["scoped"])
+    say(ctx, "  blocked: %d (active, mode block; written rules are not counted)"
+        % counts["blocked"])
+    say(ctx, "Ended rules: %d (`list --all` adds them): %s" % (
+        sum(ended.values()), ", ".join("%s %d" % (n, ended.get(n, 0)) for n in names)))
     return 0
 
 
 COMMANDS = {"add": cmd_add, "why": cmd_why, "list": cmd_list, "forget": cmd_forget,
-            "block": cmd_block}
+            "block": cmd_block, "status": cmd_status}
 
 
 # ---------------------------------------------------------------- hooks
@@ -414,7 +537,7 @@ def on_SessionStart(payload, ctx):
     if payload.get("source") == "compact":
         for key in COMPACT_RESETS:
             state.reset(ctx, key)
-    store = _store(ctx)
+    store = common.store(ctx)
     parts = []
     if os.path.isdir(store.dir):
         kinds, skipped, unknown = store.rescan()
@@ -426,7 +549,7 @@ def on_SessionStart(payload, ctx):
         if skipped:
             # File names are not rule fields: scrub them here with every .env value and the
             # prose rule, because the answer is marked as "fields scrubbed" below.
-            names = _scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
+            names = scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
             parts.append("say-once skipped rule files it could not read: %s." % names)
     parts.append(PROTOCOL)
 
@@ -439,7 +562,7 @@ def on_SessionStart(payload, ctx):
         for r in sorted(recall, key=lambda r: (r["said_at"], r["id"])):
             r = _scrubbed_rule(r, env)
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
-                         % (r["text"], r["why"], _who(r), r["said_at"][:10], r["id"]))
+                         % (r["text"], r["why"], common.who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
@@ -462,7 +585,7 @@ def on_UserPromptSubmit(payload, ctx):
 
 
 def _split_segments(command):
-    """Shell splitter 3 of 5: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
+    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
 
     A lone `&` does not cut and a quoted separator does. That is enough for finding a
     `say-once` call (here and in enforce.cli_calls), where the words are read afterwards with

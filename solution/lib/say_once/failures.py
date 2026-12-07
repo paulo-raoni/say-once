@@ -10,12 +10,11 @@ state holds only signature hashes (`failed`) and rule ids (`fails_refused`).
 """
 
 import hashlib
-import importlib
 import os
 import re
 import shlex
 
-from say_once import scope, secrets, state, usage
+from say_once import common, expire, scope, secrets, state, usage
 from say_once import store as store_mod
 
 FAILED = "failed"
@@ -59,8 +58,9 @@ _EXIT = re.compile(r"^\s*(?:Exit code|exit code|exit status)\s*:?\s*(\d+)")
 _UNUSABLE = re.compile(
     r"command not found|:\s*not found\b|\bnot found:|missing script|no such file or directory|"
     r"is not recognized|unknown command|no rule to make target|no module named|"
-    r"cannot find module|can't open file|could not find (?:a |the )?(?:command|executable|task|"
-    r"script|config)|unknown (?:sub)?command|is not a .{0,20}command",
+    r"cannot find module|attempted relative import|no known parent package|can't open file|"
+    r"could not find (?:a |the )?(?:command|executable|task|script|"
+    r"config)|unknown (?:sub)?command|is not a .{0,20}command",
     re.I)
 # Error codes are whole words and case-sensitive: `ModuleNotFoundError` holds "enotfound".
 _NETWORK = re.compile(
@@ -111,7 +111,7 @@ def segments(command):
     Separators are `;`, `&`, `|` and newlines outside quotes. Redirections and what follows them
     are dropped from a segment. Nothing after a heredoc marker is looked at.
 
-    Shell splitter 5 of 5. It reads a failed command to learn what ran, so it gives up (None) on
+    This shell splitter reads a failed command to learn what ran, so it gives up (None) on
     a command it cannot split, where scope.split_segments falls back to splitting on whitespace.
     Parentheses do not separate here. It should stay apart from scope's splitter: the two answer
     different questions (what ran, and what could write).
@@ -436,14 +436,43 @@ def _names_segment(kind, name, words):
     return False
 
 
+_RUNNER_WORDS = ("npm", "yarn", "pnpm", "bun", "npx", "node")
+_TS_ERROR = re.compile(r"\berror TS\d+:")
+
+
+def _first_word(words):
+    words = _strip_env(words)
+    return os.path.basename(words[0]) if words else ""
+
+
+def _only_runner(segs):
+    """The one segment that runs a project script or file, when the output's banner was cut.
+
+    Every other segment is a `cd`-like word or read-only (`tail`, `grep`, a probe). None when two
+    segments could have run it, or the one that did is not npm-like or node.
+    """
+    runners = [w for w in segs if _first_word(w) not in _SKIP_SEGMENT and not is_read_only(w)]
+    if len(runners) != 1 or _first_word(runners[0]) not in _RUNNER_WORDS:
+        return None
+    return runners[0]
+
+
 def attribute(command, text):
-    """The one segment a cannot-run marker in `text` names, or None (none, or ambiguous)."""
+    """The one segment a cannot-run marker in `text` names, or None (none, or ambiguous).
+
+    A `tail` can cut the npm banner that ties "cannot find module" to a script. Then the run is
+    the one npm-like or node segment, unless the output holds a test runner's result (a red test)
+    or a TypeScript error (a code error).
+    """
     if not output_says_unusable(text):
         return None
     segs = segments(command)
     if not segs:
         return None
     names = _names(text)
+    if not names and _NO_MODULE.search(text) and not _RUNNER_RESULT.search(text) \
+            and not _TS_ERROR.search(text):
+        return _only_runner(segs)
     hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
     if len(hits) != 1 or is_read_only(hits[0]):
         return None
@@ -524,23 +553,13 @@ def _command(payload):
 
 
 def _lessons(ctx):
-    rules = store_mod.Store(ctx.root, now=ctx.now).list("active")
+    rules = common.rules(ctx, "active")
     return [r for r in rules if r.get("fails")]
 
 
 def _applies(rule, ctx):
-    """`expire.applies(rule, ctx)`, or True when the expire module is missing. Only a missing
-    module is tolerated here: any other error propagates, and the dispatcher skips failures."""
-    try:
-        mod = importlib.import_module("say_once.expire")
-    except ModuleNotFoundError as e:
-        if e.name == "say_once.expire":
-            return True
-        raise
-    applies = getattr(mod, "applies", None)
-    if not callable(applies):
-        return True
-    return applies(rule, ctx) is not False
+    """`expire.applies(rule, ctx)`; errors in a rule's own data are tolerated there."""
+    return expire.applies(rule, ctx) is not False
 
 
 def _full(ctx, key):
@@ -548,20 +567,8 @@ def _full(ctx, key):
     return isinstance(items, list) and len(items) >= state.MAX_ITEMS
 
 
-def _who(rule):
-    if rule["said_by"] == "person":
-        return rule["said_by_name"] or "the person"
-    return "Claude"
-
-
 def _flat(text):
     return " ".join(text.split())
-
-
-def _scrubbed(ctx, text):
-    """Every outgoing string: a rule edited by hand after SessionStart's rescan is still raw."""
-    clean, _ = secrets.scrub(text, secrets.load_env_values(ctx.root))
-    return clean
 
 
 # ---------------------------------------------------------------- hooks
@@ -596,11 +603,13 @@ def _nudge(sig, ctx):
     if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
         return None
     state.add_item(ctx, FAILED, digest)
-    return {"context": _scrubbed(ctx, NUDGE % (sig, sig, sig))}
+    return {"context": common.scrubbed(ctx, NUDGE % (sig, sig, sig))}
 
 
 def on_PostToolUse(payload, ctx):
-    """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker."""
+    """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker.
+
+    A tail that cut the npm banner is handled: see `attribute`."""
     try:
         command = _command(payload)
         if command is None:
@@ -648,7 +657,7 @@ def on_PreToolUse(payload, ctx):
             field = lambda t: secrets.scrub(t, env)[0]  # noqa: E731
             line = DENY % (
                 field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
-                field(_who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
+                field(common.who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
                 way_on(_flat(rule["text"]), rule["fails"], field))
             return {"deny": secrets.scrub(line, env, use_prose=False)[0],
                     "fields_scrubbed": True}
@@ -664,6 +673,6 @@ def on_UserPromptSubmit(payload, ctx):
             return None
         if not is_correction(payload.get("prompt")):
             return None
-        return {"context": _scrubbed(ctx, CORRECTION_HINT)}
+        return {"context": common.scrubbed(ctx, CORRECTION_HINT)}
     except Exception:
         return None
