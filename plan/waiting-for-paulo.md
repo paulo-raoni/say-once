@@ -272,3 +272,23 @@ Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
   - make/sh in sample tests, symlinks in 4 wrapper tests, and one cp1252 encoding error (15 min).
   - Python-vs-py lookup and drive-letter paths were never reached.
   - Total about 15-25 h, mostly unknown until the modules import. Yours to decide.
+
+## Small follow-ups from the recordings review (2026-12-07; not blocking, not done)
+
+- README caption says "a real session"; the GIF shows two. Could read "from real sessions".
+- `docs/img/tapes/hero.tape:1-2` says record.sh sets LD_LIBRARY_PATH; it does not (record.sh tells you to).
+- `record.sh` crops a fixed 145 px header; a new Claude Code header height would need a new number.
+
+## Grading 3: items only you can decide (2026-12-07; details in plan/s8/grading-3-triage.md)
+
+Each costs about one turn in a session; none is a secret leak. My recommendation follows each.
+- **Item 9, a rename ends a still-true rule before the person answers.** Keeping it live would change
+  how rules end. Recommend: leave as is (scored 3/3 on Ends).
+- **Item 10, the contradiction check also flags an unrelated line sharing two words.** Narrowing it
+  can hide a true contradiction. Recommend: leave as is.
+- **Item 11, the scrubber turns a placeholder like `X-Api-Key: <key>` into `[secret]`.** Any
+  exemption loosens secret handling. Recommend: leave as is (costs one re-save).
+- **Item 13, Claude asks "why?" even for a reference fact.** Skipping it means fewer reasons kept.
+  Recommend: leave as is.
+- **Item 6, the recommended `npm test` is refused once per session** is your earlier ruling; nothing to decide
+  unless you want to revisit it.

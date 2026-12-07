@@ -47,3 +47,28 @@ check) once and show the test is skipped with the reason, then revert.
 Commit `test: run the Windows-only checks on macOS and Linux only` plus
 `docs: native Windows limits` on `feat/win-native`; audit `plan/s8/win-w7/audit.md`; clean tree;
 nothing pushed.
+
+---
+
+## Revision 1: the fix round (author, after the landing review in the audit; this section wins)
+
+Read "## Landing review" in `plan/s8/win-w7/audit.md`. Fix:
+1. The no-digest test in `test_s8_redact_b`: the "skip deleting the digest when it does not exist"
+   applies on Windows only; on macOS and Linux the test is exactly as on main.
+2. The twin test and the token-pasted-beside-a-trusted-path test: run them on Windows with the
+   assertions that still hold there (the token is redacted); skip only the parts that need the digest.
+3. `docs/limits.md` wording: (b) is off for the `say-once` command only (say what hooks still keep,
+   reading `main.py:75` and `enforce.py:847`); files in `.say-once/` take the project folder's access
+   lists; for the same-size edit, say the edit is not noticed because Windows reports a different
+   time as the change time, not that it keeps none. Fix the false test comment about hooks, and the
+   test comment that cites a limits line that does not exist.
+Add "## Fix round" to the audit. Gates as before, plus `./check`. Commit, clean tree, no push.
+
+---
+
+## Revision 2 (author, after the re-review; this section wins)
+
+One change: in `test_s8_redact_b`, the token-beside-a-trusted-path test's Windows expected value
+becomes `["cache/[secret]/**"]` (the re-review in the audit shows why: `store._str_list` drops the
+duplicate). Nothing else. Same gates; commit `fix(test): the Windows value of the beside-path test`;
+add one line to "## Fix round" in the audit; clean tree, no push. Windows CI confirms it.
