@@ -50,7 +50,7 @@ _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 # "its failure is an answer".
 _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
-              "which", "type", "command", "echo", "printf", "true", "false")
+              "which", "type", "command", "echo", "printf", "true", "false", "pwd")
 # A version or help probe asks what a tool is, so its failure says nothing about the project.
 _PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
@@ -581,14 +581,46 @@ def on_PostToolUseFailure(payload, ctx):
         if command is None:
             return None
         segs = segments(command)
-        first = _first_segment(segs or [])
-        if not first or is_read_only(first):
+        error = payload.get("error")
+        if not segs or not looks_unusable(error):
             return None
-        if not looks_unusable(payload.get("error")):
+        failed = _failed_segment(segs, error)
+        if not failed:
             return None
-        return _nudge(segment_signature(first, secrets.load_env_values(ctx.root)), ctx)
+        return _nudge(segment_signature(failed, secrets.load_env_values(ctx.root)), ctx)
     except Exception:
         return None
+
+
+def _failed_segment(segs, error):
+    """The segment of a failed command that did not work here, or None.
+
+    A segment the error names (`attribute`'s markers) wins, and none else is guessed when the
+    names point at a read-only or ambiguous one. When the error names none, it is the one
+    segment that is neither a skip word, `say-once` nor read-only, unless a line of the error
+    starts with the word of a read-only or skip segment and a colon (`ls: cannot access`,
+    `bash: line 1: cd: x`): that segment failed, and an `&&` chain stopped there.
+    """
+    text = error[:_ERROR_SCAN]
+    names = _names(text)
+    hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
+    if hits:
+        return hits[0] if len(hits) == 1 and not is_read_only(hits[0]) else None
+    others = [w for w in segs if _strip_env(w) and _first_word(w) not in _SKIP_SEGMENT
+              and _first_word(w) != "say-once"]
+    candidates = [w for w in others if not is_read_only(w)]
+    if len(candidates) != 1:
+        return None
+    if len(segs) > 1:
+        silent = {_first_word(w) for w in segs if w not in candidates and _strip_env(w)}
+        for line in text.splitlines():
+            m = _LINE_WORD.match(line)
+            if m and m.group(1) in silent:
+                return None
+    return candidates[0]
+
+
+_LINE_WORD = re.compile(r"^\s*(?:[\w.-]+: line \d+: )?([^\s:]+):")
 
 
 def _nudge(sig, ctx):
