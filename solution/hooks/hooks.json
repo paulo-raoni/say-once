@@ -1,23 +1,23 @@
 {
-  "description": "say-once: one dispatcher for every event; modules decide what to do.",
+  "description": "say-once: one dispatcher for every event; modules decide what to do. Each command is one line that sh, bash and PowerShell all read: sh runs the wrapper, PowerShell skips it and exits 0, so a missing Git Bash cannot block a tool call (see docs/adr/0018-hooks-polyglot-line.md).",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook SessionStart" } ] }
+      { "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook SessionStart #> ; exit 0" } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook UserPromptSubmit" } ] }
+      { "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook UserPromptSubmit #> ; exit 0" } ] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PreToolUse" } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PreToolUse #> ; exit 0" } ] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUse" } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUse #> ; exit 0" } ] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUseFailure" } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUseFailure #> ; exit 0" } ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook Stop" } ] }
+      { "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook Stop #> ; exit 0" } ] }
     ]
   }
 }
