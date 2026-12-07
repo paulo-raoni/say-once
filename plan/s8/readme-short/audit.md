@@ -1,7 +1,7 @@
 # Audit: README short
 
 README: 172 lines / 1,609 words before; see Revision 2 below for the final count. Merge of origin/main: already up to
-date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (was 1,339).
+date (88ae0c0). Test count measured fresh: 1,395 tests, 62 modules, 2 skipped (was 1,339).
 
 ## Facts: old README line, new home
 
@@ -44,7 +44,7 @@ date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (w
 | Unexpected refusal: first-time reminder, block stays, refusal naming no rule (129-132) | docs/limits.md Troubleshooting (three facts added) |
 | All cases link (134) | README Troubleshooting |
 | Verified list: shell forms, live tests on Sonnet/Opus, one failure on Sonnet (138-139) | docs/verified.md (existing) |
-| Fast suite 1,339 tests, Ubuntu/macOS, Python 3.9-3.13 (139-140) | docs/verified.md Tests paragraph, now 1,353 |
+| Fast suite 1,339 tests, Ubuntu/macOS, Python 3.9-3.13 (139-140) | docs/verified.md Tests paragraph, now 1,395 |
 | Not verified: `/plugin` forms, interactive, macOS live, Windows (140-141) | docs/verified.md (existing table and Install forms) |
 | Limit: always-obeyed rule never blocks (145-146) | README Limits, "command rule" wording as docs/limits.md:33 |
 | Limit: wide folder (147) | README Limits |
@@ -61,7 +61,7 @@ date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (w
 
 - Links and anchors: relative-link and anchor check over README.md and docs/*.md, 0 broken (docs/adr untouched).
 - Render: `gh api markdown -F text=@README.md -f mode=gfm` gave HTML with 5 badges, GIF, rules image, table and all headings.
-- Gates: `./check` all good; `tests/run_parallel.py` 1,353 tests, 0 failures.
+- Gates: `./check` all good; `tests/run_parallel.py` 1,395 tests, 0 failures.
 - Heading "Troubleshooting" and "Install" kept (`solution/bin/say-once:49`, `tests/test_s8_status.py:181`).
 
 ## For the author and owner

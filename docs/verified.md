@@ -39,7 +39,7 @@ run before the fixes of PRs #53 to #57; neither was run again.
 
 The secrets check passed on both models in both gradings.
 
-Tests: the fast suite is 1,353 tests in 60 modules (2 skipped), run in CI on Ubuntu and macOS, Python 3.9 to 3.13. The fast tests run in about 22 seconds on a 14-core machine with the parallel runner
+Tests: the fast suite is 1,395 tests in 62 modules (2 skipped), run in CI on Ubuntu and macOS, Python 3.9 to 3.13. The fast tests run in about 22 seconds on a 14-core machine with the parallel runner
 (`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
 (`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and
