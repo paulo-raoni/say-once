@@ -103,3 +103,41 @@ for five of them, both trees. Main refuses every equal-length command once, so e
 **Verdict: fix.** Finding 1 lets a conditional rule ("only after approval") through on first use
 where main refused it, with words already in the list; that is the risk the owner ruled out. Fix it
 (with findings 2 and 3 alongside, small), pin the texts, then land.
+
+## Fix round (Revision 2), executor Sonnet 5.5
+
+Allow-list of shapes replaces the deny-list. At equal length `recommends` returns
+`_plain_shape(text, segment)`: the whole text (case-insensitive, trailing period allowed) must be
+"<verb> [them|it with] <cmd>" with verb use, run, prefer, always use, always run; optionally one
+rejected alternative (", not X", " not X", " instead of X", " rather than X"); or "instead of X,
+<verb> <cmd>". `<cmd>` is the backticked segment, case-sensitive; X is one backticked command or one
+bare word, and it must not be the command itself. Anything else refuses once as on main.
+
+Removed as dead: `_CONDITION_WORDS`, `_CONDITION_PHRASES`, `_CONDITION_AFTER`, `_ALTERNATIVE`,
+`_plain_recommendation`. Kept: `_BEFORE_BAN`, `_AFTER_BAN` and the nearest-positive check, still the
+only guard for a command longer than the prefix. The equal-length branch returns before them, so
+"instead of X, use cmd" is not refused by the "instead" ban word.
+
+Tests (`tests/test_s8_8b.py`): 37 must-refuse texts (landing review findings 1 to 4, the earlier
+rounds, extra-word variants), 16 allowed shapes (including the grading case and "Use `npm
+publish`"), the command-must-be-the-rule's-own check, and the forbid-polarity tests, unchanged.
+Fail-first on the old code: the review-text test and the allowed-shapes test ("Instead of yarn, use
+..." was refused by the ban word) failed; the forbid tests were green.
+
+Mutations (predictions written first in the scratchpad `predictions.txt`; both reverted, tree clean):
+- Widen the shape with trailing `.*`: predicted the review-text test, the harmless-text test and the
+  older equal-length refuse rows fail, forbid and allowed tests green. Result: exactly those (11
+  failures: the two new tests plus rows 24 to 27 and 31 to 35); allowed and forbid green.
+- Drop the alternative-is-not-the-command guard: predicted only
+  `test_the_command_must_be_the_rules_own`. Result: exactly that.
+
+Hook runs (real `solution/bin/say-once`, scratch data): allowed: "Run them with `npm test`, not
+Jest"; "Use `npm publish`". Denied once: the review's "(only after approval)", "not yarn: approval
+first", "with `npm publish` it breaks", "Ana has to OK it", "so long as the build is green", and
+"Never run `npm publish`".
+
+What the allow-list misses (safe, possibly annoying): a recommendation phrased any other way is
+refused once as on main, for example "Use `npm publish` for releases" (pinned as refused).
+
+Gates: suite 1167 tests, 58.5 s (under 60 s, thin margin; the review measured 54 s on a quieter
+machine), see the report for the other gates.
