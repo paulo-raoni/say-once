@@ -194,3 +194,45 @@ Executor: Sonnet 5.5. Commit 371e1e8 (code and test), this section in its own co
    Deleted: the clone and its run script; `ls` of the Windows temp folder finds no `say-once*` entry; no process left.
 3. Gates: `tests/run_parallel.py` 1342 tests, 0 failures; with `SAY_ONCE_TEST_NO_GIT=1` 0 failures; `tests/run-py39`
    0 failures; `./check` all good. Finding 3 not touched (separate slice on main).
+
+## Re-review
+
+Reviewer model: Opus 5.5, a fresh context that wrote neither W4 nor its fix round (C-04). Read TASK.md
+(Revision 2), "## Landing review" and "## Fix round" above (as claims), and `git diff 42970aa..HEAD` in full.
+Nothing run on Windows; Windows was simulated on Linux with `secrets._is_nt` patched to True and, where a `\`
+path had to exist, `_exists_in_root` wrapped to read `\` as `/`.
+
+**Verdict: not yet** (one secret-handling gap of the same class as finding 1, through mixed separators;
+the rest may land as it is).
+
+Checked and true:
+- The diff touches only the nt condition in `_entropic_run`, the new test and this audit. The added clauses sit
+  after `_is_nt()` in one `and` chain, so POSIX is unchanged. No assertion removed or loosened; the new test
+  only adds. Finding 3 untouched.
+- Finding 1 as written (`cache\v=<RND>` and `cache\v=<RND>\x`, only `<root>/<RND>` present) is now redacted
+  under `_is_nt` True. Probed 815 `\`/`/` mixes of 31 starts and 15 ends (`:`, `@`, `;`, `,`, quotes, `.`,
+  `=` after the random segment, `C:`, `C:/`, `//srv/share/`, `./`, `--out=`, `k=v,` and more) against the `/` form:
+  no divergence without a `=` in the token. A UNC or other-drive path falls outside the root and is redacted.
+- Mutation (a line the executor did not touch), prediction written first: `secrets._is_nt` returns True.
+  Predicted: in the ten scrubber modules exactly one failure,
+  `ScrubberOnPosix.test_no_stat_is_made_for_a_backslash_run_off_windows`; all else green (no literal
+  `cache\<RND>` exists on Linux, so the nt keep never fires). Result: exactly that one failure. Restored from a
+  copy; `git status` and `git diff` empty; module green again.
+- Gate run once: `python3 -B tests/run_parallel.py` (CLAUDE_PROJECT_DIR unset): 59 modules, 1342 tests,
+  0 failures, 0 errors, 14 skipped.
+
+Findings:
+1. **A `\` token holding `=` is still kept through the `/` branch (fix wanted).** Revision 2's rule is "on
+   Windows, a `\` path is never kept when its text holds `=`". The fix covers only the run without `/`. When the
+   run after the last `\` holds a `/`, `_entropic_run` takes the `/` branch and `_kept_path` drops the prefix at
+   the `=`. With only `<root>/<RND>` present and `_is_nt` True: `cache\v=<RND>/x` and `cache\v=<RND>/` are kept,
+   while `cache/v=<RND>/x` is `cache/[secret]/x`. On Windows the two texts name the same path, so `/` redacts
+   what `\` keeps: finding 1 with its last separator flipped. The same path through `v=x\sub/<RND>` keeps
+   a segment the `/` form redacts (there the folder exists as written, so it is a rule break, not a leak).
+   Older than W4 on the `/` branch, but it is inside the rule this fix round states. Fix, fail closed, nt only:
+   in `_kept_path`, when `_is_nt()` and the prefix holds `\` and `=` is in the prefix or in `segments[0]`,
+   return False (this also covers the no-`/` branch). Test on every OS with `_is_nt` patched: `cache\v=<RND>/x`,
+   `cache\v=<RND>/` and `cache\sub\v=<RND>/x`, only `<root>/<RND>` present, redacted; watched failing first.
+2. **Note, not blocking:** on real POSIX the same text `cache\v=<RND>/x` is kept too (`\` is a file-name
+   character there, and the `=` reading is the #92 rule). Not a W4 change; it is up to the author whether the
+   fix above also covers POSIX.
