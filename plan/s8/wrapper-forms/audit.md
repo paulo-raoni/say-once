@@ -273,3 +273,27 @@ texts main read, and a token copy main refused is now allowed.
   48 others green (`test_s8_wrapper_forms`, `test_s8_wrapper_speed`). Reverted with `git checkout`;
   `git status` empty, the line is back. No test covers the secret check under a cut (finding 1).
 - `python3 -B tests/run_parallel.py`: 59 modules, 1368 tests, 0 failures, 24.3 s.
+
+## Fix round 2
+
+Executor: Sonnet, Revision 3 of TASK.md, after the re-review.
+
+1. **Cap hit refuses (blocker), closed.** When the reader's budget is cut (more than 64 texts, or one
+   text over 64 KB), `_reading_verdict` at depth 0 denies the command with "this command has too many
+   nested commands (or one too long) to check for secrets. Split it into smaller commands". It applies
+   whatever the command names. Tests (`FixRoundHook`): 70 distinct `bash -c` then the copy, 70 `eval`
+   then the copy, one 66 KB `bash -c` ending in the copy, the `eval 'rm -rf .say-once'` pad, and 70
+   `bash -c` then a benign `echo hi`: all refused with that message. Under the cap, 40 `bash -c 'echo N'`
+   is allowed. The older `FixRound.test_a_cut_reader_refuses_a_command_naming_the_file` asserted that a
+   cut command that does not name the file is allowed; Revision 3 decides the opposite, so that one line
+   now asserts refused (a decision-driven change, not a loosening). Finding 3 (`CLAUDE"".md` past the
+   cap) is covered by the same refusal.
+2. **`env -S` shapes, closed.** After a split, the words are read again as `env` words, so
+   `env -S '-i rm CLAUDE.md'` and `env -S '-i rm -rf .say-once'` are refused; quotes inside the string
+   are honoured (`env -S "bash -c 'rm CLAUDE.md'"` refused, `env -S "bash -c 'echo hi'"` allowed).
+3. **Mutation.** Neutered `if depth == 0 and budget.cut:` to `if False and ...`. Predicted first: only
+   the new secret-check cut test (5 subtests) and the line-guard cut test's benign-command assertion
+   fail; everything else green. Result: exactly those, 6 subtests in 2 tests. Reverted by editing the
+   line back; the diff shows no `False and`.
+4. Gates: `run_parallel` 59 modules 1371 tests 0 failures; `SAY_ONCE_TEST_NO_GIT=1` 0 failures;
+   `tests/run-py39` 0 failures. Ladder timings unchanged from the Fix round (N=1100 in 0.03 to 0.05 s).

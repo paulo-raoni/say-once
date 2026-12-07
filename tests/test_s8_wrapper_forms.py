@@ -223,7 +223,7 @@ class FixRound(Blocked):
     def test_a_cut_reader_refuses_a_command_naming_the_file(self):
         many = "".join("bash <<E%d\necho %d\nE%d\n" % (i, i, i) for i in range(100))
         self.refused(many + "echo CLAUDE.md\n")
-        self.allowed(many + "echo done\n")
+        self.refused(many + "echo done\n")  # Revision 3: a cut reader refuses whatever is named
 
     def test_heredoc_body_is_read_once_and_closed(self):
         self.assertEqual(guard.fed_texts("bash <<E\nrm x\nE\nbash <<F\nls\nF\n"), ["rm x", "ls"])
@@ -235,6 +235,9 @@ class FixRound(Blocked):
         self.refused("env --split-string='rm CLAUDE.md'")
         self.refused("env -S'mv CLAUDE.md x'")
         self.refused("env -i -S 'rm CLAUDE.md'")
+        self.refused("env -S '-i rm CLAUDE.md'")
+        self.refused("env -S \"bash -c 'rm CLAUDE.md'\"")
+        self.allowed("env -S \"bash -c 'echo hi'\"")
         self.allowed("env -S 'npm test'")
         self.allowed("env -S 'cp other.txt copy.txt'")
         self.allowed("env -u X npm test")
@@ -286,6 +289,28 @@ class FixRoundHook(Hook):
             start = time.perf_counter()
             self.allowed("ls\n" + "bash <<E\n" * n)
             self.assertLess(time.perf_counter() - start, limit + 1.0)  # includes the process start
+
+    def test_a_cut_reader_refuses_in_the_secret_check(self):
+        pad_c = "".join("bash -c 'true %d'; " % i for i in range(70))
+        pad_e = "".join("eval true %d; " % i for i in range(70))
+        for cmd in (pad_c + "bash -c 'cp notes.txt CLAUDE.md'",
+                    pad_e + "eval 'cat notes.txt >> CLAUDE.md'",
+                    "bash -c 'true " + "x" * 66000 + "; cp notes.txt CLAUDE.md'",
+                    pad_e + "eval 'rm -rf .say-once'",
+                    pad_c + "bash -c 'echo hi'"):
+            with self.subTest(cmd=cmd[-40:]):
+                out = self.verdict(cmd)
+                self.assertIsNotNone(out, "allowed: " + repr(cmd[-60:]))
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertIn("too many nested commands", out["permissionDecisionReason"])
+
+    def test_long_benign_command_under_the_cap(self):
+        self.allowed("".join("bash -c 'echo %d'; " % i for i in range(40)) + "echo done")
+
+    def test_env_split_string_shapes(self):
+        self.refused("env -S '-i rm -rf .say-once'")
+        self.refused("env -S \"bash -c 'rm -rf .say-once'\"")
+        self.allowed("env -S \"bash -c 'echo hi'\"")
 
 
 class Reader(unittest.TestCase):

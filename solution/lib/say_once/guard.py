@@ -18,6 +18,8 @@ _INSTRUCTION_SECRET_REFUSAL = (
     "say-once: this command writes an instruction file and also reads an env file, the "
     "environment, or a $-expansion or substitution, which may put a secret there. Edit the file "
     "with the Edit tool instead, and say where a secret lives rather than its value.")
+_TOO_NESTED = ("say-once: this command has too many nested commands (or one too long) to check "
+               "for secrets. Split it into smaller commands and run them one at a time.")
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
 _STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
@@ -310,7 +312,20 @@ def _command_words(segment, xargs=False):
                     break
                 words = words[2:] if option in valued else words[1:]
             if split is not None:
-                words = [w.strip("'\"") for w in split.split()] + words
+                if split[:1] in ("'", '"') and split[-1:] != split[:1]:
+                    # a raw segment: the quoted value was cut at its spaces; join it back
+                    k = 0
+                    while k < len(words) and not words[k].endswith(split[:1]):
+                        k += 1
+                    split = " ".join([split] + words[:k + 1])
+                    words = words[k + 1:]
+                if len(split) > 1 and split[:1] in ("'", '"') and split[-1:] == split[:1]:
+                    split = split[1:-1]
+                try:
+                    parts = shlex.split(split)
+                except ValueError:
+                    parts = [w.strip("'\"") for w in split.split()]
+                words = ["env"] + parts + words  # read again: the string may hold options
                 continue
             if first == "timeout" and words:
                 words = words[1:]  # the duration
@@ -1627,6 +1642,8 @@ def _reading_verdict(command, ctx, cwd, depth, budget=None):
                 verdict = _reading_verdict(inner, ctx, cwd, depth + 1, budget)
                 if verdict:
                     return verdict
+    if depth == 0 and budget.cut:
+        return {"deny": _TOO_NESTED}
     return None
 
 
