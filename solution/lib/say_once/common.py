@@ -81,7 +81,8 @@ def store(ctx):
     """A Store for the project whose `list` reads the rule list through the per-dispatch cache."""
     # Lazy; the cycle common <-> store (through secrets) stays, for the same reason as `secrets` above.
     from say_once import store as store_mod
-    st = store_mod.Store(ctx.root, now=ctx.now)
+    st = store_mod.Store(ctx.root, now=ctx.now, 
+                           data_dir=getattr(ctx, "paths_dir", getattr(ctx, "data_dir", None)))
     read = st.list  # the Store's own, which reads the files
     st.list = lambda status=None: rules(ctx, status, st.root, read)
     return st

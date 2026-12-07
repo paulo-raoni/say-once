@@ -31,6 +31,9 @@ class Ctx(object):
     def __init__(self, root, data_dir, session_id, now):
         self.root = root
         self.data_dir = data_dir
+        # Where the store keeps the path digests: the data folder in a hook, and in the command
+        # only the folder the hook named (SAY_ONCE_DATA) after it was checked; else None.
+        self.paths_dir = data_dir
         self.session_id = session_id
         self.now = now
 
@@ -57,12 +60,27 @@ def project_root(start=None):
         folder = parent
 
 
+def _cli_data_dir(root, digest):
+    """The hook's data folder for this project, as the SessionStart hook left it in SAY_ONCE_DATA
+    (through CLAUDE_ENV_FILE), or None. Used only when SAY_ONCE_PROJECT is exactly this project's
+    root and the folder's last part is the hook's digest of that root; anything else (a stale file,
+    another project, a made-up value) gives no folder, so nothing is recorded. The command only
+    ever writes digests of values it was given; reading this variable trusts nothing by itself."""
+    data = os.environ.get("SAY_ONCE_DATA")
+    if not data or not os.path.isabs(data) or os.environ.get("SAY_ONCE_PROJECT") != root:
+        return None
+    if os.path.basename(os.path.normpath(data)) != digest:
+        return None
+    return os.path.normpath(data)
+
+
 def build_ctx(hook, payload=None):
     root = project_root()
     data_dir = None
+    digest = hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16]
     if hook and os.environ.get("CLAUDE_PLUGIN_DATA"):
-        digest = hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16]
         data_dir = os.path.join(os.environ["CLAUDE_PLUGIN_DATA"], digest)
+    paths_dir = data_dir if hook else _cli_data_dir(root, digest)
     if hook:
         sid = (payload or {}).get("session_id")
     else:
@@ -70,7 +88,9 @@ def build_ctx(hook, payload=None):
     if not isinstance(sid, str) or not _UUID.match(sid):
         sid = "unknown"
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-    return Ctx(root, data_dir, sid, now)
+    ctx = Ctx(root, data_dir, sid, now)
+    ctx.paths_dir = paths_dir
+    return ctx
 
 
 def _load(name):
@@ -152,6 +172,8 @@ def _append_env_file(ctx):
         return
     with open(path, "a", encoding="utf-8") as f:
         f.write("export SAY_ONCE_PROJECT=%s\n" % shlex.quote(ctx.root))
+        if ctx.data_dir:
+            f.write("export SAY_ONCE_DATA=%s\n" % shlex.quote(ctx.data_dir))
 
 
 def dispatch(event, raw):

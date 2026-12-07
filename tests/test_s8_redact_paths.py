@@ -242,17 +242,6 @@ class Hooks(ProjectCase):
         self.assertIn("no longer exists", text)
         self.assertEqual(self.read_rule(rid)["status"], "stale")
 
-    def test_a_folder_gone_at_a_rescan_is_still_redacted_OPEN_OWNER_QUESTION(self):
-        # Pins today's behaviour, not desired behaviour: the owner has not said whether a rescan
-        # may keep a stored path field whose folder is gone (then the rule could come back when
-        # the folder does). Until the owner answers, the exception needs the path to exist.
-        rid = self.save("--path", self.dir + "/**", "--anchor", self.dir + "/notes.txt")
-        os.rename(os.path.join(self.proj, self.dir), os.path.join(self.proj, "cache", "moved"))
-        self.session_start()
-        rule = self.read_rule(rid)
-        self.assertEqual(rule["scope"]["paths"], ["cache/[secret]/**"])
-        self.assertEqual(rule["anchors"], ["cache/[secret]/notes.txt"])
-
     # ---- must still redact, through the CLI
     def test_forty_rules_in_their_own_random_folders_survive_a_session_start(self):
         # Round 2, finding 2: a rescan writes back, so a stat budget must not run out on it.

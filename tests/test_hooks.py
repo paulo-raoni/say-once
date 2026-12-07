@@ -1,5 +1,6 @@
 """The hooks end to end through bin/say-once: recall, cues, Stop backstop, guard, re-scan."""
 
+import hashlib
 import json
 import os
 import unittest
@@ -84,7 +85,11 @@ class SessionStart(ProjectCase):
             f.write("export OTHER=1\n")
         self.hook("SessionStart", {}, CLAUDE_ENV_FILE=env_file)
         with open(env_file) as f:
-            self.assertEqual(f.read(), "export OTHER=1\nexport SAY_ONCE_PROJECT=%s\n" % self.proj)
+            # Two lines of ours: the project, and the hook's data folder for it (the folder is
+            # named by the hash of the root, as build_ctx makes it), so the command can find it.
+            digest = hashlib.sha256(self.proj.encode("utf-8")).hexdigest()[:16]
+            self.assertEqual(f.read(), "export OTHER=1\nexport SAY_ONCE_PROJECT=%s\n"
+                             "export SAY_ONCE_DATA=%s\n" % (self.proj, os.path.join(self.data, digest)))
 
     def test_attack9_hand_edited_rule_file(self):
         self.write(".env", "API_TOKEN=hand-edit-env-42\n")
