@@ -130,7 +130,8 @@ def _rule_text(rule):
 
 def _scope_key(rule):
     s = rule["scope"]
-    return (tuple(sorted(s["paths"])), tuple(sorted(s["commands"])),
+    return (tuple(sorted({store_mod.scope_path_key(x) for x in s["paths"]})),
+            tuple(sorted(s["commands"])),
             tuple(sorted(k.lower() for k in s["keywords"])))
 
 
@@ -375,6 +376,13 @@ def new_rule_hits(root, store, rule_id):
         if other["id"] == rule_id:
             continue
         kind = compare(rule, other)
+        if kind is None and _scope_key(rule) != _scope_key(other):
+            if same(_rule_text(rule), _rule_text(other)):
+                lines.append("say-once: rule %s may say the same as %s %s, saved with another "
+                             "scope: if so, merge them into one rule: %s."
+                             % (rule_id, other["id"], q(other["text"]),
+                                _merge_cmd(other["id"], rule_id)))
+            continue
         if kind == "exact":
             lines.append("say-once: rule %s repeats %s %s: run %s, then apply the block it "
                          "prints." % (rule_id, other["id"], q(other["text"]),
