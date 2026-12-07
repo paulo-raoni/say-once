@@ -21,5 +21,7 @@ class Parser(argparse.ArgumentParser):
             what = "missing " + ", ".join(n for n in names if re.match(r"^-{0,2}[A-Za-z_-]+$", n))
         else:
             what = "invalid arguments"
+        if self.prog == "say-once add" and what == "a bad value for --by":
+            what += "; --by is person or claude; the name of who decided it goes in --said-by"
         sys.stderr.write("%s: %s (see %s --help)\n" % (self.prog, what, self.prog))
         raise SystemExit(2)

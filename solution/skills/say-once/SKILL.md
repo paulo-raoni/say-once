@@ -32,7 +32,9 @@ say-once add --text "<the rule, one sentence>" --why "<the reason given>" \
 - Scope, only when the rule matters in one folder or for one command alone: `--path '<glob>'` (quote it so the shell does not expand it),
   `--command <literal prefix>` (e.g. `npm test`), `--keyword <word>`. No scope means always on.
   A project-wide convention is saved without scope, even when it names a command: the package
-  manager ("we use pnpm"), the language, formatting, how tests run.
+  manager ("we use pnpm"), the language, formatting, how tests run, and data conventions (time
+  zones such as UTC, units, money in cents, naming). A `--keyword` brings the rule back only when
+  that exact word is in the person's message, so a convention gets no keyword.
 - `--forbid "<the code>"`, with the `--path`, when the rule bans a piece of code inside a folder
   ("never use `console.log` in packages/api"): only a write that adds that code is refused later.
   A plain ban with no literal piece of code ("never use floats") gets none.
