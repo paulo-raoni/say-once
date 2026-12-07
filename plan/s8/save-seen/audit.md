@@ -29,3 +29,49 @@ error; `say-once add --bad; echo "saved r..."` with an unknown id. All leave out
 - `why`, `forget`, `strike` clear the cue on success; in a failing call they do not (no `saved` line, by design).
 - tidy and expire do not check the session (they only print notes about a stored rule); only remember does.
 - No answer echoes `error`; only stored rule fields are printed.
+
+## Landing review
+
+Reviewer: Opus 5.5, an independent context that wrote none of the slice. 2026-12-07, on 7d032b5
+against origin/main 484691c. Hand-made hook payloads against `solution/bin/say-once` (branch) and an
+export of main's `solution/`, in scratch removed at the end. No live Claude Code run.
+
+**Verdict: land.** Findings 2 and 3 are questions for the task's author, not defects of this slice.
+
+1. **Signal matches Revision 1; the audit agrees with the diff.** No store fallback. Remember needs a
+   save command, a `^saved r<id>$` line in a string `error`, the rule in the store and its session
+   equal to this one (not `unknown`); tidy and expire need the save command, the line and the stored
+   rule. None of these failing payloads changed anything (no output, Stop still "nothing was saved"):
+   the saved line only in the command text; id with an extra character; id short by one; indented
+   line; `xsaved`; `ok: saved r..` inline; `say-once list; echo saved ..`; `echo "say-once add"`;
+   `say-onceX add`; a non-Bash tool.
+2. **An id saved earlier in this session silences a later cue.** After a second decision cue,
+   `say-once add --bad; echo "saved <earlier id>"; false` with that line in `error` clears the backstop
+   (Stop gives tidy's block, not "nothing was saved"). Revision 1 allows it (session check only); the
+   success path on main is weaker still (any save command clears the cue). Not a regression. Tightening
+   it (rule saved after the cue) is the author's call.
+3. **Another session's rule gets a contradiction note through the failure path.** With that rule's
+   `saved` line in `error` behind a save command, tidy prints "may contradict line 3" for it; Stop
+   still blocks "nothing was saved". Main's success path does the same for an echoed id (reproduced,
+   and there Stop gives "may replace"). Revision 1 puts the session check on remember only, so this is
+   to spec; whether tidy and expire should also check the session is the author's call.
+4. **Minor inconsistency:** tidy and expire also read a dict `error` (`{"stdout": "saved r.."}`), a
+   shape a real failure payload does not have; remember reads only a string. Still needs a stored rule.
+5. **Shared splitter:** `echo "a; say-once add b"` counts as a save command because `_split_segments`
+   cuts inside quotes. Same on the success path; not this slice's.
+6. **Success path byte-for-byte unchanged.** 36 cases (3 rule texts x 4 commands x 3 `tool_response`
+   shapes; PostToolUse, then Stop, then Stop with `stop_hook_active`), twin projects, main vs branch:
+   0 differences; 25 of the outputs were non-empty.
+7. **No secret echo.** 14 token shapes built at runtime (support.tokens), each in 4 `error` shapes
+   (after, before and on the `saved` line, in an `npm ERR!` line, also in the command), main and
+   branch: the needle never appears in the hook output or in Stop.
+8. **Tests can fail.** On main's code the 4 positive tests fail and the 5 spoofs pass. Executor's
+   mutation (session check) kills the other-session spoof. Mine, prediction written first: drop
+   `is_save_command` from remember's failure handler; predicted exactly
+   `test_text_without_a_save_command_changes_nothing` failing, 1 of 9; observed exactly that.
+   Reverted; `git status --porcelain` and `git diff HEAD` empty. The failed-add, unknown-id and echoed
+   spoofs are each guarded by two conditions (store lookup and session), so no single-line mutation
+   kills them; reasoned, not run.
+9. **Gates:** `python3 -B tests/run_parallel.py` 1348 tests, 0 failures, 2 skipped. `./check` not
+   re-run by the reviewer. That `error` holds the command's stdout is still unverified without a live
+   run, as the audit says.
