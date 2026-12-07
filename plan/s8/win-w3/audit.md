@@ -63,3 +63,56 @@ store_redteam 2, redact_b symlink tests, 3 by message; encodings 1 (redact_b `\u
 ## Not verified
 CI's Windows column (only a push shows it); macOS; Python 3.9 on Windows (only 3.13); a Git for Windows without
 `cmd` on PATH. Skips on Windows without Git Bash (not exercised: Git Bash was present).
+
+## Landing review
+
+Reviewer: Opus 5.5, independent context (did not write the task, the critique or the code). Read TASK.md
+(Revision 1), the critique, this audit, and `git diff 8639056..HEAD` (commit daf9b86) in full. Nothing run on
+Windows; the Windows numbers above are the executor's claim and were not re-checked.
+
+**Verdict: land on the branch.** No blocking finding.
+
+Checked:
+- POSIX argv byte for byte: `wrapper_argv(*args)` gives `[BIN, *args]`, `sh="/bin/sh"` gives
+  `["/bin/sh", wrapper, *args]`, `command_argv("say-once --help")` gives `["say-once", "--help"]`,
+  `fake_tool` on POSIX is the same `os.symlink(shutil.which(name), ...)` (and `which("python3")` for
+  NoPython). Every changed start was read; only the nt branch differs.
+- Count without running: loader count 1294 at 8639056, 1308 at HEAD (+14, the new module only).
+  `python3 -B tests/run_parallel.py` here: 58 modules, 1308 tests, 0 failures, 0 errors, 2 skipped.
+  The added `skipIf`s are all `os.name == "nt"`, so Linux skips cannot move.
+- No assertion changed or loosened: every touched test file diffed; the edits are argv construction,
+  fixture setup and `skipIf` reasons/decorators only. test_s8_win_wrapper's W2 skips now name W5 (a choice the
+  critique allowed). The class-level skip in test_s8_wrapper_speed is inherited by Base's subclasses; the
+  remaining `[BIN]`/`/bin/sh` starts there are POSIX by construction (ADR 0019), as the critique asked.
+- Skips cannot green the Windows column: with `CI` or `GITHUB_ACTIONS` set, a missing Git Bash raises
+  RuntimeError, which `_git_bash` does not catch, so the test errors; tested on Linux with the env injected.
+- Lookup: never `which("bash")`; anything under `%SystemRoot%` is refused, also when named by
+  `CLAUDE_CODE_GIT_BASH_PATH`; `git` on PATH maps only from `cmd`, `bin` or `mingw64\bin`.
+- Forward slashes: `wrapper.replace("\\", "/")` on nt only, tested with a path holding a space.
+- Helpers hide no product bug: they only start the wrapper; no `MSYS_NO_PATHCONV`, no `shell=True`, no
+  environment change beyond what each test already set.
+- Commit: `test:` subject, a why-body, no trailer.
+
+Mutation (a different line from the executor's): in `find_git_bash.usable`, the `%SystemRoot%` guard removed
+(`return isfile(path)`). Prediction written first: exactly one failure on Linux,
+`FindGitBash.test_wsl_launcher_is_never_chosen` (first assertion), the other 13 tests of the module green, no
+other module affected (`find_git_bash` is reached on POSIX only from test_s8_win_argv). Result: exactly that one
+failure (`'C:\\Windows\\System32\\bash.exe' is not None`), 13 green. Reverted with `git checkout -- tests/support.py`;
+the file is byte-identical to a copy taken before (`cmp`), `git status` clean, module green again.
+
+Findings (none blocks landing on the branch):
+1. The CLAUDE_PROJECT_DIR deviation is sound (CI does not set it; HOME and USERPROFILE were still inside the
+   clone, per this audit) but exposes a pre-existing isolation hole: `main.project_root` prefers
+   `CLAUDE_PROJECT_DIR` over `SAY_ONCE_PROJECT`, and the in-process tests do not clear an outer
+   `CLAUDE_PROJECT_DIR`, so a suite run with it set writes rules into that folder. Fix wanted: the author
+   removes `CLAUDE_PROJECT_DIR` from the fast loop in `plan/s8/windows/PLAN.md`, and a later slice (not W3) makes
+   the in-process test setup pop it, as `clean_env` already does for subprocesses.
+2. The audit does not say in so many words that the CI-style PowerShell run also had HOME and USERPROFILE inside
+   the clone. Fix wanted: one line in the W4 audit's Windows section stating the environment of each run.
+3. "tests/run-py39: 103 skipped (+1 only in the serial summary)" is unclear: give the skip count before and after
+   under Python 3.9 and say where any difference comes from (the new module adds no skip on POSIX). Not re-run here.
+4. `test_wsl_launcher_is_never_chosen`'s second assertion (`git` in System32) passes on the folder-name check,
+   not on the `%SystemRoot%` guard, so the guard is covered only for the variable. Fix wanted (W4 or later, small):
+   one case with `ProgramFiles` pointing under `%SystemRoot%`, or a `git` at `C:\Windows\Git\cmd\git.exe`.
+5. Not verified by anyone yet: the Windows CI column (needs a push), Git Bash missing on Windows, Python 3.9 on
+   Windows. These stay open for the owner's decision point.
