@@ -50,7 +50,7 @@ _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 # "its failure is an answer".
 _READ_ONLY = ("cat", "head", "tail", "less", "more", "ls", "grep", "egrep", "fgrep", "rg", "find",
               "wc", "tree", "sed", "awk", "nl", "diff", "stat", "file", "test", "[", "[[",
-              "which", "type", "command", "echo", "printf", "true", "false")
+              "which", "type", "command", "echo", "printf", "true", "false", "pwd")
 # A version or help probe asks what a tool is, so its failure says nothing about the project.
 _PROBE_FLAGS = ("--version", "-V", "--help", "-h")
 
@@ -581,14 +581,53 @@ def on_PostToolUseFailure(payload, ctx):
         if command is None:
             return None
         segs = segments(command)
-        first = _first_segment(segs or [])
-        if not first or is_read_only(first):
+        error = payload.get("error")
+        if not segs or not looks_unusable(error):
             return None
-        if not looks_unusable(payload.get("error")):
+        failed = _failed_segment(segs, error)
+        if not failed:
             return None
-        return _nudge(segment_signature(first, secrets.load_env_values(ctx.root)), ctx)
+        return _nudge(segment_signature(failed, secrets.load_env_values(ctx.root)), ctx)
     except Exception:
         return None
+
+
+def _failed_segment(segs, error):
+    """The segment of a failed command that did not work here, or None.
+
+    A segment the error names (`attribute`'s markers) wins; several named are the first one
+    that is not read-only. A name that points at a read-only or
+    ambiguous segment guesses nothing else. When the error names none, a line that starts with
+    the word of a read-only, skip or helper segment and a colon (`ls: cannot access`,
+    `bash: line 1: cd: x`) says that segment failed, and nothing else is guessed. Else it is the
+    one segment that is a real command; with several, it is what the first-segment rule picks,
+    so a command is never learned from less than before.
+    """
+    text = error[:_ERROR_SCAN]
+    names = _names(text)
+    hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
+    if hits:
+        return next((w for w in hits if not is_read_only(w)), None)
+    real = [w for w in segs if _strip_env(w) and _first_word(w) not in _SKIP_SEGMENT
+            and _first_word(w) != "say-once"]
+    candidates = [w for w in real if not is_read_only(w) and _first_word(w) not in _HELPERS]
+    if len(segs) > 1:
+        silent = {_first_word(w) for w in segs if _strip_env(w) and w not in candidates}
+        for line in text.splitlines():
+            m = _LINE_WORD.match(_SHELL_PREFIX.sub("", line))
+            if m and m.group(1) in silent:
+                return None
+    if len(candidates) == 1:
+        return candidates[0]
+    first = _first_segment(segs)
+    return None if not first or is_read_only(first) else first
+
+
+# Output shapers and file touchers: never the command that failed in a chain or a pipe.
+_HELPERS = ("tee", "jq", "sort", "uniq", "cut", "xargs", "head", "tail", "wc", "touch", "mkdir",
+            "sleep", "date", "env")
+_SHELL_PREFIX = re.compile(r"^\s*(?:\S*/)?(?:ba|z|da)?sh: (?:line \d+: )?")
+_LINE_WORD = re.compile(r"^\s*([^\s:]+):")
 
 
 def _nudge(sig, ctx):
