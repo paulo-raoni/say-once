@@ -1,0 +1,9 @@
+Install it with one line
+
+claude plugin install say-once --marketplace paulo-raoni/say-once
+
+
+github.com/paulo-raoni/say-once
+
+
+Recorded from real sessions; waits cut.
