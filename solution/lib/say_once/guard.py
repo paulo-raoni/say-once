@@ -859,7 +859,7 @@ _COPY_REFUSAL = (
     "token is in .env as API_TOKEN\").")
 _UNREAD_REFUSAL = (
     "say-once: this command writes an instruction file from %s, and that word could not be read: "
-    "it holds a $'...' escape (\\c, or a character above 0x7F) that the guard does not decode, so "
+    "it holds a $'...' escape (\\c) that the guard does not decode, so "
     "it cannot tell what the file holds. Write the file name plainly, or edit the instruction "
     "file with the Edit tool.")
 # A word keeps a quoted run whole: an operator inside quotes never splits it.
@@ -895,19 +895,24 @@ _HEX = {"x": re.compile(r"[0-9A-Fa-f]{1,2}"), "u": re.compile(r"[0-9A-Fa-f]{1,4}
 
 def _ansi_c(body):
     """(text, readable) for the inside of $'...', as bash decodes it: \\a \\b \\e \\E \\f \\n \\r \\t \\v
-    \\\\ \\' \\" \\?, \\nnn, \\xHH, \\uHHHH and \\UHHHHHHHH, an unknown escape keeping its
-    backslash, and a NUL ending the string. Not read, so readable is False: \\cX, and any escape
-    that makes a character above 0x7F (it is bytes or a locale's character, not a plain name)."""
-    out, i, n, readable = [], 0, len(body), True
+    \\\\ \\' \\" \\?, \\nnn and \\xHH as one byte, \\uHHHH and \\UHHHHHHHH as the character (UTF-8),
+    an unknown escape keeping its backslash, and a NUL ending the string. The bytes are turned into
+    text as a file name is (os.fsdecode). Not read, so readable is False: \\cX, and a \\U beyond the
+    last character."""
+    out, i, n, readable = bytearray(), 0, len(body), True
+
+    def put(text):
+        out.extend(text.encode("utf-8", "surrogateescape"))
+
     while i < n:
         c = body[i]
         if c != "\\" or i + 1 >= n:
-            out.append(c)
+            put(c)
             i += 1
             continue
         e = body[i + 1]
         if e in _ANSI_SIMPLE:
-            out.append(_ANSI_SIMPLE[e])
+            put(_ANSI_SIMPLE[e])
             i += 2
             continue
         m = _OCTAL.match(body, i + 1) if e in "01234567" else (
@@ -918,18 +923,21 @@ def _ansi_c(body):
                 code &= 0xFF
             if code == 0:
                 break
-            if code > 0x7F:
-                readable = False
-                out.append(body[i:m.end()])
+            if e in "uU":
+                try:
+                    out.extend(chr(code).encode("utf-8", "surrogatepass"))
+                except (ValueError, OverflowError):
+                    readable = False
+                    put(body[i:m.end()])
             else:
-                out.append(chr(code))
+                out.append(code)
             i = m.end()
             continue
         if e == "c":
             readable = False
-        out.append(body[i:i + 2])
+        put(body[i:i + 2])
         i += 2
-    return "".join(out), readable
+    return os.fsdecode(bytes(out)), readable
 
 
 def unquote(word):
@@ -1131,6 +1139,7 @@ class Bash(object):
         self.infos = [_Info(seg) for seg in self.parsed.segments]
         self._targets = None
         self.unread = None
+        self._globs = {}
 
     def targets(self):
         if self._targets is None:
@@ -1220,6 +1229,8 @@ class Bash(object):
         cannot look, because an operator sits in a file name (`cp 'a;b.txt' CLAUDE.md`)."""
         for info in self.infos:
             for word in info.dests:
+                if not unquote_checked(word[0])[1]:
+                    return True  # a destination that cannot be read might be one
                 found = _word_path(word[0])
                 if found and (_NAMES_INSTRUCTIONS.search(found[0])
                               or self.is_instruction(found[0])):
@@ -1235,14 +1246,18 @@ class Bash(object):
         if info.prog not in _COPIERS or not text or text.startswith("-") or len(text) > 1024 or re.search(r"[$`]", text) \
                 or not re.search(r"[*?\[]", text):
             return []
+        bases = tuple(self._bases(info))
+        if (text, bases) in self._globs:
+            return self._globs[(text, bases)]
         found = []
-        for base in self._bases(info):
+        for base in bases:
             try:
                 hits = glob.glob(os.path.join(base, os.path.expanduser(text)))
             except (OSError, ValueError):
                 continue
             found.extend(os.path.realpath(h) for h in sorted(hits)[:MAX_WORDS])
-        return found[:MAX_WORDS]
+        self._globs[(text, bases)] = found[:MAX_WORDS]
+        return self._globs[(text, bases)]
 
     def sources(self, form):
         """[(word as written, real path)] of the files whose content this command would put into an
@@ -1258,6 +1273,8 @@ class Bash(object):
             hit = False
             targets, dest_dirs = set(), set()  # this segment's own, never another's
             for word in info.dests:
+                if not unquote_checked(word[0])[1]:
+                    hit = True  # a destination that cannot be read might be an instruction file
                 found = _word_path(word[0])
                 if not found:
                     continue
@@ -1448,7 +1465,10 @@ def _nested_commands(bashes):
             elif prog in _SHELLS | {"zsh"}:
                 for k, word in enumerate(words[1:-1], 1):
                     if _SHELL_C.match(word):
-                        found.append(words[k + 1])
+                        j = k + 1
+                        if words[j] == "--" and j + 1 < len(words):
+                            j += 1  # `bash -c -- 'cmd'`: the -- ends the options
+                        found.append(words[j])
                         break
     return list(dict.fromkeys(found))
 

@@ -140,7 +140,35 @@ class Case3DollarQuotes(Hook):
         self.plain()
         reason = self.refused("cp $'" + BS + "cAother.txt' CLAUDE.md")
         self.assertIn("could not be read", reason)
-        self.refused("cp $'" + BS + "u00e9.txt' CLAUDE.md")
+
+    def test_a_destination_that_cannot_be_read_is_judged_as_an_instruction_file(self):
+        self.secret()
+        self.plain()
+        self.write("CLAUDE.md", "rules" + NL)
+        self.refused("cp secret.txt $'" + BS + "cA.md'")
+        self.allowed("cp other.txt $'" + BS + "cA.md'")
+
+    def test_characters_above_0x7f_are_decoded_exactly(self):
+        self.assertEqual(guard.unquote("$'caf" + BS + "u00e9'"), "caf\u00e9")
+        self.assertEqual(guard.unquote("$'caf" + BS + "xc3" + BS + "xa9'"), "caf\u00e9")
+        self.assertEqual(guard.unquote("$'caf" + BS + "303" + BS + "251'"), "caf\u00e9")
+        self.assertEqual(guard.unquote("$'" + BS + "U0001F600'"), "\U0001F600")
+
+    def test_a_symlink_named_with_an_escaped_character_is_an_instruction_file(self):
+        self.secret()
+        self.write("CLAUDE.md", "rules" + NL)
+        os.symlink("CLAUDE.md", os.path.join(self.proj, "\u00e9.md"))
+        self.refused("cp secret.txt $'\u00e9.md'")
+        self.refused("cp secret.txt $'" + BS + "xc3" + BS + "xa9.md'")
+        self.refused("cp secret.txt $'" + BS + "u00e9.md'")
+        self.refused("cat secret.txt >> $'" + BS + "xc3" + BS + "xa9.md'")
+
+    def test_a_clean_file_with_a_non_ascii_name_is_allowed(self):
+        self.write("caf\u00e9.txt", "nothing secret here" + NL)
+        self.write("CLAUDE.md", "rules" + NL)
+        self.allowed("cp $'caf\u00e9.txt' CLAUDE.md")
+        self.allowed("cp $'caf" + BS + "u00e9.txt' CLAUDE.md")
+        self.allowed("cat $'caf\u00e9.txt' >> CLAUDE.md")
 
 
 @POSIX
@@ -197,6 +225,11 @@ class Case6NestedShells(Hook):
         self.refused("bash -lc 'cp secret.txt CLAUDE.md'")
         self.refused("zsh -c 'cat secret.txt >> CLAUDE.md'")
 
+    def test_double_dash_after_dash_c(self):
+        self.secret()
+        self.refused("bash -c -- 'cp secret.txt CLAUDE.md'")
+        self.refused("sh -c -- 'cp secret.txt CLAUDE.md'")
+
     def test_eval(self):
         self.secret()
         self.refused("eval 'cp secret.txt CLAUDE.md'")
@@ -221,6 +254,8 @@ class Case6NestedShells(Hook):
         self.allowed("eval 'cp other.txt CLAUDE.md'")
         self.allowed("cp other.txt " + BS + NL + "A.md")
         self.allowed("bash -c 'echo hi'")
+        self.allowed("bash -c -- 'cp other.txt CLAUDE.md'")
+        self.allowed("sh -c -- 'echo hi'")
 
 
 @POSIX
@@ -237,6 +272,21 @@ class Case7Globs(Hook):
         self.allowed("cp oth*.txt CLAUDE.md")
         self.allowed("cp othe?.txt CLAUDE.md")
         self.allowed("cp templates/rules/*.md .claude/rules/")
+
+    def test_each_distinct_glob_is_expanded_once(self):
+        self.write("CLAUDE.md", "rules" + NL)
+        class Ctx(object):
+            root = self.proj
+
+        bash = guard.Bash("cp a*.txt CLAUDE.md; cp a*.txt CLAUDE.md", Ctx(), self.proj)
+        calls = []
+        real = guard.glob.glob
+        guard.glob.glob = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            bash.sources("cp a*.txt CLAUDE.md; cp a*.txt CLAUDE.md")
+        finally:
+            guard.glob.glob = real
+        self.assertEqual(len(calls), 1)
 
     def test_a_glob_that_matches_nothing_is_allowed(self):
         self.allowed("cp nomatch*.txt CLAUDE.md")

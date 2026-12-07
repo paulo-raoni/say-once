@@ -122,3 +122,24 @@ Findings:
    `echo '...' | sh`, `bash <<< '...'`, a heredoc fed to `bash`, `find ... -exec cp {} CLAUDE.md \;`,
    `timeout 5 bash -c '...'`, `bash -c` nested four deep (past the cap, nothing refused), a glob in
    the destination (`CLAUDE.m?`). The backstop still reports these after the write.
+
+## Fix round
+
+- Case 3: `$'...'` is now decoded exactly: `\x` and octal as bytes, `\u`/`\U` as the character, the
+  whole body through `os.fsdecode`. The "above 0x7F is refused" rule is gone; only `\cX` (and a `\U`
+  past the last character) is still unreadable. A source word that is unreadable refuses, as before.
+  A destination word that is unreadable is treated as an instruction file, so its sources are judged
+  for secrets and only a secret refuses (a clean source stays allowed). Tests: `cp secret.txt $'é.md'`
+  with `é.md` a symlink to CLAUDE.md, in the literal, `\xc3\xa9`, `\u00e9` and `>>` forms, refused;
+  `cp $'café.txt' CLAUDE.md` with a clean file allowed; decoder checks for four escape forms.
+- Audit correction (C-13): the earlier sentence that the literal `cp $'café.txt' CLAUDE.md` is
+  refused was wrong; it is allowed, and is now tested as allowed. The one earlier assertion that
+  `cp $'\u00e9.txt' CLAUDE.md` is refused was dropped with the rule it pinned (the file does not
+  exist, and a secret in an existing one is refused); the `\c` assertion beside it stays.
+- Case 6: `bash -c -- '...'` and `sh -c -- '...'` skip the `--`. Tests: refused, and a benign twin.
+- Timing: each distinct glob text is expanded once per command (cached per base). A test counts
+  `glob.glob` calls. Worst case of many glob words over 300 files: 82 ms before, 26 ms after
+  (average of three, my own measurement, a 1100-word command of seven distinct globs).
+- Not done, as instructed: `test_b1_glob_forms` is unchanged; the remaining holes (finding 6) are
+  for `plan/status.md`.
+- Gates: `tests/run_parallel.py` 1339 tests, 0 failures; `./check` all good.
