@@ -274,16 +274,7 @@ Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
   - Total about 15-25 h, mostly unknown until the modules import. Yours to decide.
 
 
-## Grading 3: items only you can decide (2026-12-07; details in plan/s8/grading-3-triage.md)
+## Grading 3: items only you can decide — answered 2026-12-07 evening
 
-Each costs about one turn in a session; none is a secret leak. My recommendation follows each.
-- **Item 9, a rename ends a still-true rule before the person answers.** Keeping it live would change
-  how rules end. Recommend: leave as is (scored 3/3 on Ends).
-- **Item 10, the contradiction check also flags an unrelated line sharing two words.** Narrowing it
-  can hide a true contradiction. Recommend: leave as is.
-- **Item 11, the scrubber turns a placeholder like `X-Api-Key: <key>` into `[secret]`.** Any
-  exemption loosens secret handling. Recommend: leave as is (costs one re-save).
-- **Item 13, Claude asks "why?" even for a reference fact.** Skipping it means fewer reasons kept.
-  Recommend: leave as is.
-- **Item 6, the recommended `npm test` is refused once per session** is your earlier ruling; nothing to decide
-  unless you want to revisit it.
+Owner: leave items 6, 9, 10, 11 and the "why" for facts as they are; items 7 and 8 not before the
+freeze. Details in plan/s8/grading-3-triage.md.

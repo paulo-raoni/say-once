@@ -64,6 +64,10 @@ those find. Only fixes after the freeze, no features.
   every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
   full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
   needed; rerun the macOS jobs on main if wanted.
+- #110 (the short README, docs only) was merged on its five Ubuntu checks with two macOS jobs still
+  queued, under the owner's rule for docs PRs. Undo: revert #110.
+- Blind grading 4 runs against main at 884a2fc, with the plugin loaded from the main checkout; the
+  main checkout is not pulled until it ends, so the code under test does not change mid-run.
 - Grading 3 scratchpad wipe (14:48:32 UTC): not say-once. The plugin deletes only inside its data
   folder and `.say-once/`, the tests only their own temp folders, and no session ran a deleting
   command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
