@@ -29,6 +29,17 @@ has no such mode bits (a file in your user profile is already private to you thr
 access lists), so those tests can never pass on Windows. Run those checks on macOS and Linux only,
 with a line in docs/limits.md (my recommendation), or keep them failing on Windows?
 
+## Three more Windows-only test failures, parked 2026-12-07 about 06:30 UTC
+
+Each fails on Windows because Windows lacks something the test needs; none is a say-once bug a user
+would see:
+- a same-size edit to a rule file with its time put back is not noticed (Windows has no change time);
+- a symlink's own time cannot be set on Windows, which one pruning test needs;
+- Git Bash splits an argument at a carriage return, so one refusal subtest never sees it.
+Same choice as the two questions above: run these on Linux and macOS only, with a line in
+docs/limits.md (my recommendation), or keep them failing on Windows? With your yes on all of these,
+the Windows CI column can go green.
+
 Still waiting: your own look at the plugin through `./try-plugin <folder>`.
 
 ## A plain word from `.env` under a key that does not look secret
