@@ -50,7 +50,7 @@ how often each scoped rule was acted on: ids, stamps and counts), `written.json`
 rules found: ids, file paths, line numbers, command prefixes or globs, dates, never a line's text)
 and the backstop's files:
 `backstop.json` (file paths, stamps and hit hashes of the last scan) and `backstop.key` (a random key, mode
-0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
+0600 on macOS and Linux, the folder's access lists on native Windows, used to hash lines). The backstop's per-session baseline is in the session file. Session
 files over 7 days old (and their lock files), and `.tmp-*.json` files over a day old, are deleted
 at SessionStart, never the current
 session's, and a session that comes back after that starts without its marks, so its rules show
@@ -60,7 +60,7 @@ the hash of that root, as the SessionStart hook sets them; otherwise it writes n
 
 **`rulepaths.json`.** For each rule, the sha256 of each path value say-once was given to write
 (`scope.paths`, `anchors`, `until.path_exists`, `until.path_absent`, `check.glob`), mixed with the
-project root, the rule id and the field name. It is mode 0600, written whole through a temp file,
+project root, the rule id and the field name. It is mode 0600 (on native Windows the folder's access lists, and the `say-once` command writes no `rulepaths.json` there, see [Known limits](limits.md#known-limits)), written whole through a temp file,
 never inside the rule file, and entries of rules that no longer exist are dropped when it is
 written. A rescan skips only the random-looking-name check for a path value whose hash matches, so
 a rule keeps its path when its folder was moved or deleted later on this machine. Any other value

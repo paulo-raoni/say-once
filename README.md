@@ -33,14 +33,20 @@ then `/plugin install say-once@say-once`, and `/plugin install say-once --market
 paulo-raoni/say-once`). They need a signed-in interactive session and were not run; use the shell
 forms.
 
-**Native Windows: not yet. On Windows, use WSL2, where it works.** On native Windows without Git
-Bash, every hook exits 0 and prints nothing, so no tool call is blocked and say-once is off; this
-was run in real PowerShell 5.1 and 7, not yet inside Claude Code
-([ADR 0018](docs/adr/0018-hooks-polyglot-line.md)). With Git Bash it is not supported (it needs
-`fcntl`). Native Windows support is planned on its own branch, `feat/win-native`.
+**Native Windows needs Git for Windows and Python 3.9 or later.** Claude Code runs a plugin's hooks
+through Git Bash on Windows (from Claude Code's hooks documentation), and say-once's wrapper then
+looks for Python as `py -3`, `python` or `python3` on the PATH that Git Bash sees; a `python` or
+`python3` inside a Microsoft Store `WindowsApps` folder is skipped, because it is the Store stub. If
+Git is installed somewhere unusual, Claude Code's own setting `CLAUDE_CODE_GIT_BASH_PATH` points to
+`bash.exe`. On native Windows without Git Bash, every hook exits 0 and prints nothing, so no tool call
+is blocked and say-once is off; this was run in real PowerShell 5.1 and 7, not yet inside Claude Code
+([ADR 0018](docs/adr/0018-hooks-polyglot-line.md)). What was checked: the fast suite runs on Windows in
+CI (informational, it does not block a merge) and starts the wrapper through Git Bash. What was not: a
+live run inside Claude Code on native Windows. A few things differ there; see
+[Native Windows](docs/limits.md#known-limits). WSL2 keeps working as before.
 
-Built for macOS and Linux; the tests run on both in CI, and live runs were on Linux (WSL2). It needs
-Python 3.9 or later; details and the other requirements are in
+Built for macOS and Linux and, under Git Bash, native Windows; the tests run on all three in CI, and
+live runs were on Linux (WSL2). It needs Python 3.9 or later; details and the other requirements are in
 [Troubleshooting](docs/limits.md#troubleshooting).
 
 To try it without installing, clone this repo and run `./try-plugin <folder>`: Claude starts in that
@@ -130,8 +136,8 @@ All cases are in [Known limits and troubleshooting](docs/limits.md#troubleshooti
 
 Verified: the shell install forms on Claude Code 2.1.336 and 2.1.337; live end-to-end tests on
 Sonnet 5.5 and Opus 5.5 (one known failure on Sonnet, see [Verified](docs/verified.md)); the fast suite (1,339 tests) in CI
-on Ubuntu and macOS, Python 3.9 to 3.13; Linux in WSL2. Not verified: the in-session `/plugin`
-install forms, an interactive session, live tests on macOS, native Windows. The full table is in [Verified and not verified](docs/verified.md).
+on Ubuntu and macOS, Python 3.9 to 3.13; the same suite on Windows in CI, which does not block a merge; Linux in WSL2. Not verified: the in-session `/plugin`
+install forms, an interactive session, live tests on macOS, a live run inside Claude Code on native Windows. The full table is in [Verified and not verified](docs/verified.md).
 
 ## Limits you will likely hit
 
@@ -146,7 +152,7 @@ install forms, an interactive session, live tests on macOS, native Windows. The 
 - A rule held until anything other than a branch, a date, a path, a pull request or a git tag is not
   ended by the plugin; it asks you once per session.
 - `.say-once/` is for rules only: the store watcher deletes anything else there, including your notes.
-- Native Windows is not supported.
+- Native Windows (Git Bash) has not been run inside Claude Code, and keeps no digest for redaction (b) and no mode 0600; see [Native Windows](docs/limits.md#known-limits).
 
 All of them, grouped by kind, are in [Known limits](docs/limits.md#known-limits).
 
