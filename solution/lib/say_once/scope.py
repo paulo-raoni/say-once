@@ -338,19 +338,11 @@ _BEFORE_BAN = frozenset((
 _AFTER_BAN = frozenset((
     "forbidden", "banned", "prohibited", "disallowed", "deprecated", "wrong", "broken", "fails",
     "never", "requires", "approval", "only", "before", "after", "until", "unless", "if"))
-# At equal length (the command is the rule's whole `--command`) the rule must be a plain
-# recommendation: none of these words may appear in its text, apart from the negation on the
-# rejected alternative ("use X, not Y"). One set, so a new word is added in one place.
-_CONDITION_WORDS = _BEFORE_BAN | _AFTER_BAN | frozenset((
-    "ask", "asks", "approve", "approves", "approved", "approver", "once", "when", "whenever",
-    "first", "needs", "need", "review", "reviewed", "sign", "signoff", "but", "friday", "fridays",
-    "do", "should", "must", "unless", "while", "then", "provided", "pending", "okay", "okays"))
-# Phrases of the same kind that no single word can carry ("as" alone is too common).
-_CONDITION_PHRASES = ("as long as",)
-# Words that condition a command only when they follow it: "run them with `npm test`" is plain,
-# "run `npm test` with `--runInBand`" is not.
-_CONDITION_AFTER = frozenset(("with", "on", "in", "for", "from", "at", "by"))
-_ALTERNATIVE = re.compile(r"^[`'\"]*\s*[,;]?\s*(?:not|instead of|rather than)\b[^.,;!?]*", re.I)
+# At equal length (the command is the rule's whole `--command`) the rule goes through on first use
+# only when its whole text is one of a few plain shapes (an allow-list): anything else refuses once,
+# as it did before the owner's ruling of 2026-12-06. A deny-list of condition words cannot be closed.
+_VERB = r"(?:use|run|prefer|always use|always run)"
+_ALT = r"(?:`[^`]+`|[a-z0-9._-]+)"
 _OPENERS = " `'\"("
 _WORD = re.compile(r"[a-z']+")
 _NEAREST = re.compile(r"([A-Za-z]+)$")
@@ -397,6 +389,8 @@ def recommends(text, prefix, words):
     if not segment or len(words) < len(want):
         return False
     text = " ".join(text.split())
+    if len(words) == len(want):
+        return _plain_shape(text, segment)
     found = False
     start = text.find(segment)
     while start >= 0:
@@ -410,25 +404,21 @@ def recommends(text, prefix, words):
                 return False
             found = True
         start = text.find(segment, start + 1)
-    if found and len(words) == len(want):
-        return _plain_recommendation(text, segment)
     return found
 
 
-def _plain_recommendation(text, segment):
-    """The equal-length rule: the whole text holds no condition word. What follows the command may
-    only be its rejected alternative ("..., not Jest")."""
-    kept, at = [], 0
-    for part in text.split(segment):
-        if at:
-            part = _ALTERNATIVE.sub("", part)
-            if any(w in _CONDITION_AFTER for w in _words_of(part)):
-                return False
-        kept.append(part)
-        at += 1
-    whole = " ".join(_words_of(" ".join(kept)))
-    return not (any(w in _CONDITION_WORDS for w in whole.split())
-                or any(" %s " % ph in " %s " % whole for ph in _CONDITION_PHRASES))
+def _plain_shape(text, segment):
+    """The equal-length rule: the whole text is "<verb> [them|it with] <cmd>", optionally with one
+    rejected alternative after it, or "instead of <alt>, <verb> <cmd>". `<cmd>` is the backticked
+    segment; `<alt>` is one backticked command or one bare word. Nothing else goes through."""
+    cmd = "`(?-i:%s)`" % re.escape(segment)
+    core = r"%s (?:(?:them|it) with )?%s" % (_VERB, cmd)
+    shape = r"(?:%s(?:%s %s)?|instead of %s, %s)\.?" % (
+        core, r"(?:, not| not| instead of| rather than)", _ALT, _ALT, core)
+    m = re.fullmatch(shape, text, re.I)
+    if not m:
+        return False
+    return ("`%s`" % segment) not in re.sub(core, "", text, count=1, flags=re.I)
 
 
 def keyword_in(keyword, text):
