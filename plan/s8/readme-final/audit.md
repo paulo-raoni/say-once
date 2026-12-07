@@ -31,7 +31,7 @@ Branch `docs/s8-readme-final`. README 154 to 163 lines. Findings applied from `a
 | hero GIF comment removed (C5) | `docs/img/` holds only `.gitkeep` |
 
 ## Findings not applied
-- D3 (`bash -c 'mv CLAUDE.md x'` in limits "Written rules"): not verified. My scratch attempt could not make a blocked written rule, so that line is left as it is. Needs a real check against #97.
+- D3: moved to "checked, still true" (see Fix round).
 - D2: the rest of that list (after `cd`, program output, 256 KiB, the odd forms) was kept, not re-checked against `plan/status.md`.
 - Nothing in the README was found wrong in the findings except the "keep Nothing else is written" point above.
 
@@ -148,3 +148,17 @@ Findings:
 Not verified here: anything inside a live Claude Code session (none was started); the rest of the
 limits D2 list (after `cd`, program output, 256 KiB, the odd forms), which the executor also left
 unchecked.
+
+## Fix round
+Fixed the six README findings of the landing review and wrapped lines 52, 57, 131 and 140.
+
+| sentence | true because |
+|---|---|
+| A refusal that names no rule (edit inside `.say-once/`, secret headed for CLAUDE.md, Claude lifting a block itself) is not lifted by retrying | landing review ran each; `NO_ID_REFUSAL` at `enforce.py:64` |
+| A rule that names a file is set aside when the file is removed or renamed on the default branch, and comes back with it | replaces "anchored"/"stale"; landing review kept the meaning |
+| hidden as `[secret]`, and then never applies | `docs/limits.md` says the same |
+| leaves only its id and strike count, never the line's text | `docs/storage.md`: file holds `id`, `mode`, `strikes` |
+| see [Verified](docs/verified.md) | the Sonnet failure is in that file's last paragraph |
+| limits D3 line adds `eval 'mv CLAUDE.md x'` and `timeout 5 mv CLAUDE.md x` | both checked through the real hooks by the landing review (D3 checked, still true) |
+
+Gates: `./check` All good; `python3 -B tests/run_parallel.py` 58 modules, 1339 tests, 0 failures, 2 skipped. Link check (scratch): "38 links checked, 0 bad"; with planted `docs/limits.md#nope`: "BAD ANCHOR ... 1 bad", rc=1; plant reverted.

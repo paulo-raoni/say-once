@@ -49,13 +49,14 @@ folder with only this plugin loaded.
 ## Try it in five minutes
 
 1. After installing, start a new session in a project. Run `/say-once:status`. It shows the Python it
-   uses, the project folder and the rule counts, with "Hooks ran this session: yes". If it never runs, or Claude says say-once is off, see
-   [Troubleshooting](#troubleshooting). Before you save the first rule, read
-   [what Claude Code asks you](docs/permissions.md).
+   uses, the project folder and the rule counts, with "Hooks ran this session: yes". If it never
+   runs, or Claude says say-once is off, see [Troubleshooting](#troubleshooting). Before you save the
+   first rule, read [what Claude Code asks you](docs/permissions.md).
 2. Say: "From now on we use pnpm, because the lockfile is shared." Claude saves it with `say-once add`
    through Bash.
-3. Look for `.say-once/rules/<id>.json` (such as `r20261207-b47703.json`). If the rule is project-wide, accept the CLAUDE.md
-   change Claude proposes; a scoped rule stays out of CLAUDE.md. Run `/say-once:rules` to see
+3. Look for `.say-once/rules/<id>.json` (such as `r20261207-b47703.json`). If the rule is project-wide,
+   accept the CLAUDE.md change Claude proposes; a scoped rule stays out of CLAUDE.md. Run
+   `/say-once:rules` to see
    the rule, who said it, when and why.
 4. To see a block, ask Claude to save "never edit `generated/`" with `--path 'generated/**'`, then ask
    it to edit a file there. say-once shows Claude the rule, or refuses the first write once, and
@@ -87,8 +88,9 @@ Each job links to its full section in [How it works](docs/how-it-works.md).
    files or commands it names for scoped ones.
 3. A call that breaks it is a strike; the second strike makes the rule a block.
 4. A block refuses every matching call until you type `/say-once:unblock`.
-5. The rule ends when its condition is met, or when you forget or supersede it. A rule anchored to a
-   file can go stale when that file leaves the default branch.
+5. The rule ends when its condition is met, or when you forget or supersede it. A rule that names a
+   file is set aside when that file is removed or renamed on the default branch, and comes back when
+   the file does.
 
 The diagram is in [How it works](docs/how-it-works.md#a-rules-life).
 Lines you already wrote in CLAUDE.md that forbid a backticked command or path are enforced too,
@@ -98,8 +100,8 @@ without saving them again.
 
 Rule files go to `.say-once/rules/<id>.json` in the project, one per file, meant to be committed.
 The hooks keep their state in the plugin data folder; the `say-once` command adds only
-`rulepaths.json` there. A struck line from CLAUDE.md leaves only its strike count in
-`.say-once/written/`. The hooks write two lines to `CLAUDE_ENV_FILE` at SessionStart. The plugin
+`rulepaths.json` there. A struck line from CLAUDE.md leaves only its id and strike count
+in `.say-once/written/`, never the line's text. The hooks write two lines to `CLAUDE_ENV_FILE` at SessionStart. The plugin
 never writes `CLAUDE.md`: it prints a block and Claude applies it with Edit (or Write, if there is no
 CLAUDE.md yet). Nothing else is written. Everything, with the rule file fields, is in
 [What it writes](docs/storage.md#what-it-writes-and-where).
@@ -120,16 +122,16 @@ reported right after ([Secrets](docs/secrets.md)).
   start a new session.
 - **A refusal you did not expect:** the message names the rule and its why. For a first-time
   reminder, if the change follows the rule, retry; the retry goes through. A block stays until
-  `/say-once:unblock`. A refusal that names no rule comes from the store guard or the secret check,
-  and retrying does not lift it.
+  `/say-once:unblock`. A refusal that names no rule (an edit inside `.say-once/`, a secret headed for
+  CLAUDE.md, or Claude trying to lift a block itself) is not lifted by retrying.
 
 All cases are in [Known limits and troubleshooting](docs/limits.md#troubleshooting).
 
 ## Verified and not verified
 
 Verified: the shell install forms on Claude Code 2.1.336 and 2.1.337; live end-to-end tests on
-Sonnet 5.5 and Opus 5.5 (one known failure on Sonnet, see the table); the fast suite (1,339 tests) in CI on Ubuntu and macOS, Python 3.9 to 3.13;
-Linux in WSL2. Not verified: the in-session `/plugin` install forms, an interactive session, live
+Sonnet 5.5 and Opus 5.5 (one known failure on Sonnet, see [Verified](docs/verified.md)); the fast suite (1,339 tests) in CI
+on Ubuntu and macOS, Python 3.9 to 3.13; Linux in WSL2. Not verified: the in-session `/plugin` install forms, an interactive session, live
 tests on macOS, native Windows. The full table is in [Verified and not verified](docs/verified.md).
 
 ## Limits you will likely hit
@@ -137,10 +139,11 @@ tests on macOS, native Windows. The full table is in [Verified and not verified]
 - A rule that Claude always obeys never reaches a block: a refused attempt is not a break. This is on
   purpose.
 - A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
-- The guard reads command text; it does not run it, so a disguised command (`eval`, a command built from a
-  string, `base64 | sh`, a wrapper such as `timeout 5 rm -rf .say-once`) can get past it.
+- The guard reads command text; it does not run it, so a disguised command (`eval`, a command built
+  from a string, `base64 | sh`, a wrapper such as `timeout 5 rm -rf .say-once`) can get past it.
 - Plain-language secrets are best effort: a plain-word password (`sshpass hunter2`) cannot be detected.
-- A rule about a hash- or UUID-named folder that does not exist is saved with that name as `[secret]`.
+- A rule about a hash- or UUID-named folder that does not exist is saved with that name hidden as
+  `[secret]`, and then never applies.
 - A rule held until anything other than a branch, a date, a path, a pull request or a git tag is not
   ended by the plugin; it asks you once per session.
 - `.say-once/` is for rules only: the store watcher deletes anything else there, including your notes.

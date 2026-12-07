@@ -72,7 +72,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   block at the same point.
 - While a written rule is blocked, the line guard lets through `git -C . rm CLAUDE.md`,
   `bash -c 'mv CLAUDE.md x'`, `sudo mv CLAUDE.md x`, `find . -name CLAUDE.md -delete` and
-  `rsync /dev/null CLAUDE.md`, and refuses the harmless `ln -s CLAUDE.md AGENTS.md`. Writing a `.env`
+  `rsync /dev/null CLAUDE.md`, `eval 'mv CLAUDE.md x'` and
+  `timeout 5 mv CLAUDE.md x`, and refuses the harmless `ln -s CLAUDE.md AGENTS.md`. Writing a `.env`
   value that matches words of a blocked line changes its id and ends the block.
 
 **Tidy and ends**
