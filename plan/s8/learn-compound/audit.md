@@ -82,3 +82,24 @@ about correctly, so the job "learn from what went wrong" gets weaker there.
 8. **Gates.** `python3 -B tests/run_parallel.py` on the clean branch: 59 modules, 1346 tests,
    0 failures, 2 skipped. (It also ran once under the mutation.) `./check` not run by the
    reviewer. The audit matches the diff; no conflict with the contract found.
+
+## Fix round
+
+Decision applied (Revision 2): never quieter than main. `_failed_segment` now (1) takes the first
+of several named hits that run the same command word (`uv sync && uv run pytest`, `make && make
+test`); (2) skips `_HELPERS` (`tee jq sort uniq cut xargs head tail wc touch mkdir sleep date env`)
+when counting real commands; (3) with an unnamed error and several real commands, falls back to
+main's first-segment guess; (4) reads error lines after a `/bin/bash:`, `bash:`, `sh:` prefix
+(with or without `line N:`), so `cd`, `source` and `.` failures name that segment and the runner
+is not nudged. Test file now holds 10 tests; the frozen reference
+`tests/fixtures/failures_main_484691c.py` is main's `failures.py` (`git show origin/main:`), used by
+`NeverQuieterThanMain` to compare picks for every shape in the review plus `npm test`.
+
+Watched failing on the first-round code: 16 failures and 1 error (the main-parity shapes, the
+two-runner test, the `cd`/`source`/`.` lines, the helper test). Mutation, prediction first:
+dropping the first-segment fallback must fail only the unnamed multi-runner shapes (`npm install &&
+npm test`, `pip install ... && python3`, `./gradlew build && ./gradlew test`, `npm run lint;
+python3`) and leave the same-tool shapes green; result matched, 5 failures. Reverted; `git diff`
+against the working copy shows nothing left. Replaced my own round-one test
+`test_two_runners_stay_ambiguous` (it pinned the silence the decision removes); no existing test
+changed. Gates: see the commit.

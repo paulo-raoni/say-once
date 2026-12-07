@@ -1,5 +1,7 @@
 """S8 lane "learn-compound": a failed compound command is learned from the part that failed."""
 
+import importlib.util
+import os
 import unittest
 
 from test_failures import HookCase, context
@@ -50,8 +52,10 @@ class FailingPart(HookCase):
             with self.subTest(command=command):
                 self.assertIsNone(self.failed(command, error))
 
-    def test_two_runners_stay_ambiguous(self):
-        self.assertIsNone(self.failed("npm run lint; python3 app/cli.py hello", IMPORT_ERROR))
+    def test_two_runners_keep_the_first_segment_guess(self):
+        # Never quieter than main: an unnamed failure of two real commands is main's guess.
+        self.assertIn("`npm run lint` failed here",
+                      self.nudge("npm run lint; python3 app/cli.py hello"))
 
     def test_the_error_naming_a_segment_wins(self):
         error = "Exit code 127\nbash: line 1: jest: command not found"
@@ -61,6 +65,95 @@ class FailingPart(HookCase):
 
     def test_pwd_is_read_only(self):
         self.assertTrue(failures.is_read_only(["pwd"]))
+
+
+def _load_main():
+    spec = importlib.util.spec_from_file_location(
+        "failures_main", os.path.join(os.path.dirname(__file__), "fixtures",
+                                      "failures_main_484691c.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def main_pick(command, error):
+    """The segment main's hook (frozen copy at 484691c) would learn from, or None."""
+    ref = _load_main()
+    segs = ref.segments(command)
+    first = ref._first_segment(segs or [])
+    if not first or ref.is_read_only(first) or not ref.looks_unusable(error):
+        return None
+    return first
+
+
+def branch_pick(command, error):
+    segs = failures.segments(command)
+    if not segs or not failures.looks_unusable(error):
+        return None
+    return failures._failed_segment(segs, error)
+
+
+def _bash(tool):
+    return "Exit code 127\nbash: line 1: %s: command not found" % tool
+
+
+NO_PKG = ("Exit code 1\nnpm error code ENOENT\nnpm error enoent Could not read package.json: "
+          "no such file or directory, open 'package.json'")
+# (command, error): the branch must pick what main picks.
+SAME_AS_MAIN = (
+    ("uv sync && uv run pytest", _bash("uv")),
+    ("bun install && bun test", _bash("bun")),
+    ("poetry install && poetry run pytest", _bash("poetry")),
+    ("make && make test", _bash("make")),
+    ("npm install && npm test", NO_PKG),
+    ("pip install -r requirements.txt && python3 app.py",
+     "Exit code 1\nERROR: Could not open requirements file: [Errno 2] No such file or directory: "
+     "'requirements.txt'"),
+    ("./gradlew build && ./gradlew test", "Exit code 127\n./gradlew: No such file or directory"),
+    ("python3 app.py && touch done",
+     "Exit code 2\npython3: can't open file 'app.py': [Errno 2] No such file or directory"),
+    ("python3 app/cli.py hello | tee out.log", IMPORT_ERROR),
+    ("npm run build 2>&1 | tee build.log", 'npm error Missing script: "build"'),
+    ("python3 app.py | jq .", IMPORT_ERROR),
+    ("python3 app.py | sort | uniq -c", IMPORT_ERROR),
+    ("python3 app.py | cut -d, -f1", IMPORT_ERROR),
+    ("python3 app.py | xargs echo", IMPORT_ERROR),
+    ("npm test", _bash("npm")),
+    ("npm run lint; python3 app/cli.py hello", IMPORT_ERROR),
+)
+
+
+class NeverQuieterThanMain(unittest.TestCase):
+    def test_same_pick_as_main(self):
+        for command, error in SAME_AS_MAIN:
+            with self.subTest(command=command):
+                want = main_pick(command, error)
+                self.assertIsNotNone(want)
+                self.assertEqual(branch_pick(command, error), want)
+
+    def test_unnamed_pipe_helpers_are_not_runners(self):
+        got = branch_pick("python3 app.py | jq .", IMPORT_ERROR)
+        self.assertEqual(got[0], "python3")
+        # With a helper first, the real command is picked where main guessed the helper.
+        got = branch_pick("mkdir -p out && python3 app.py", IMPORT_ERROR)
+        self.assertEqual(got[0], "python3")
+        self.assertEqual(main_pick("mkdir -p out && python3 app.py", IMPORT_ERROR)[0], "mkdir")
+
+
+class ShellBuiltinFailed(HookCase):
+    def test_cd_and_source_lines_name_that_segment(self):
+        for command, error in (
+                ("cd nope && npm test",
+                 "Exit code 1\n/bin/bash: line 1: cd: nope: No such file or directory"),
+                ("cd nope && npm test",
+                 "Exit code 1\nbash: cd: nope: No such file or directory"),
+                ("source .venv/bin/activate && pytest",
+                 "Exit code 1\nbash: line 1: source: .venv/bin/activate: No such file or "
+                 "directory"),
+                (". .venv/bin/activate && pytest",
+                 "Exit code 1\nbash: line 1: .: .venv/bin/activate: No such file or directory")):
+            with self.subTest(command=command, error=error):
+                self.assertIsNone(self.failed(command, error))
 
 
 if __name__ == "__main__":
