@@ -439,6 +439,19 @@ class Unit(unittest.TestCase):
         self.store().rescan()
         self.assertEqual(self.anchors(self.RID), ["[secret]"])
 
+    def test_trusting_skips_only_the_random_name_step(self):
+        # At the scrubber itself, where the later whole-record pass cannot cover for it.
+        text = "cache/%s/a.txt" % RND
+        self.assertEqual(secrets.scrub(text)[0], "cache/[secret]/a.txt")
+        with secrets.trusting():
+            self.assertEqual(secrets.scrub(text)[0], text)
+            for secret in (gh_token(), "AKIA" + "ABCDEFGHIJKLMNOP"):
+                self.assertEqual(secrets.scrub("cache/%s/a.txt" % secret)[0],
+                                 "cache/[secret]/a.txt")
+            self.assertEqual(secrets.scrub(text, [RND])[0], "cache/[secret]/a.txt")
+            self.assertEqual(secrets.scrub("password: Sunflower42x")[0], "password: [secret]")
+        self.assertEqual(secrets.scrub(text)[0], "cache/[secret]/a.txt")  # off again
+
     def test_a_digest_of_another_field_or_rule_or_value_does_not_match(self):
         st = self.store()
         value = "cache/%s/a.txt" % RND
