@@ -14,6 +14,21 @@ The nine items open on 2026-12-05 were answered by the owner that night; the ans
    `chromium` package is a snap. Which do you want: let vhs download it (my recommendation, removable
    with `rm -rf ~/.cache/rod`), the snap (`sudo snap install chromium`), or no recordings?
 
+## Redaction (b) on native Windows, parked 2026-12-07 about 04:40 UTC
+
+Redaction (b) trusts a rule path only through the per-person data folder, and the command checks
+that folder's owner and permissions first. On native Windows that check cannot be made the same way,
+so (b) is off there: a moved folder's path is still redacted, as before (b). Its tests fail on
+Windows for that reason. Skip those tests on Windows and say "(b) is off on native Windows" in
+docs/limits.md (my recommendation), or make (b) work on Windows with a weaker folder check?
+
+## File permissions on native Windows, parked 2026-12-07 about 05:30 UTC
+
+say-once writes its private files with owner-only permissions (0600), and tests check that. Windows
+has no such mode bits (a file in your user profile is already private to you through Windows' own
+access lists), so those tests can never pass on Windows. Run those checks on macOS and Linux only,
+with a line in docs/limits.md (my recommendation), or keep them failing on Windows?
+
 Still waiting: your own look at the plugin through `./try-plugin <folder>`.
 
 ## A plain word from `.env` under a key that does not look secret
