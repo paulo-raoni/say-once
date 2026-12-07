@@ -143,3 +143,48 @@ Findings:
 - Not done, as instructed: `test_b1_glob_forms` is unchanged; the remaining holes (finding 6) are
   for `plan/status.md`.
 - Gates: `tests/run_parallel.py` 1339 tests, 0 failures; `./check` all good.
+
+## Re-review (reviewer model: Opus 5.5, fresh context)
+
+Verdict: **land**. The three fixes hold, nothing main refuses is allowed here, gates green.
+
+What I checked myself (`git archive` of origin/main beside the branch, a fresh project per command
+with a run-time fake token and `é.md` a symlink to CLAUDE.md, the real `bin/say-once hook
+PreToolUse`, then the command in a real `bash -c` under C.UTF-8):
+- Finding 1: `cp secret.txt $'é.md'`, the `\xc3\xa9`, `\303\251`, `é`, `\U000000e9`,
+  `$'\xc3'$'\xa9.md'` forms, `>>`, `>`, `| tee`: allowed on main, refused here, and each really
+  leaks in bash. Clean twins (`cp other.txt $'\xc3\xa9.md'`, `cp $'café.txt' CLAUDE.md`) allowed.
+- Finding 2: `bash -c -- '...'`, `sh -c -- '...'`, `bash -e -c --`, `bash -ec --`, `-c "--"`:
+  allowed on main, refused here, each leaks; `bash -c -- 'cp other.txt CLAUDE.md'` allowed.
+- Decoder against real bash, 85 escape forms (`\u`/`\U` in and out of range, surrogates
+  `\ud800`/`\udfff`/`\udc80`, `\x` 0-2 digits, invalid UTF-8 `\xff`/`\xc3` alone, octal up to `\777`,
+  NUL, unknown escapes, `\c` with ten followers): byte-identical except 13 forms, all marked
+  unreadable (`\cX`, and `\U` past 0x10FFFF, where bash writes extended or no bytes).
+- The `\c` destination rule: a secret into `$'\cA'` (cp, or a pipe into `>`) refused; clean
+  sources, `echo`, `git log`, `$(date)` into it allowed.
+- The dropped assertion (`cp $'é.txt' CLAUDE.md` refused) lived only in
+  `tests/test_s8_guard_holes.py`, added by this slice's 02d79b4; the file is not on main.
+- Glob cache: keyed by glob text and bases inside one `Bash` object, made per hook call, and the hook
+  never runs a segment, so files a segment creates or removes are seen neither with nor without the
+  cache (`cp secret.txt sx.txt; cp sx*.txt CLAUDE.md` is allowed on both main and branch and leaks;
+  `rm secret.txt; cp secr*.txt CLAUDE.md` refused, does not leak). The cached list is only read.
+  Timing, 300 files: 1100 words of 7 globs 119/139 ms main/branch; 1100 distinct globs 115/115;
+  300 segments 133/173.
+- No command main refuses and this branch allows: 600 sampled commands (8 shapes x 11 source x 18
+  destination `$'...'` forms) plus 60 hand-written; main-deny/branch-allow count is 0.
+- Mutation (a different line from the executor's): `hit = True` for an unreadable destination in
+  `Bash.sources` made `pass`. Predicted in writing first: only
+  `test_a_destination_that_cannot_be_read_is_judged_as_an_instruction_file` fails; the rest of the
+  new file, test_guard, test_backstop, test_s8_guard_unquote green. Result: exactly that one (122
+  run). Reverted with `git checkout`; `git status` and `git diff HEAD` empty.
+- `python3 -B tests/run_parallel.py`: 1339 tests, 0 failures. `tests/run-py39`: 0 failures.
+
+Findings (none blocks; for `plan/status.md`):
+1. Options after `-c` other than `--` still hide the command: `bash -c -e '...'`, `-x`, `+e`,
+   `-o pipefail`, `bash -c - '...'` are allowed on main and branch and leak.
+2. The decoder assumes a UTF-8 locale: under `LC_ALL=C` bash writes `$'é'` as the literal text
+   `é`, so a file of that literal name linked to CLAUDE.md is missed (main misses it too).
+3. A glob source in a redirect or pipe (`cat secr*.txt >> $'\xc3\xa9.md'`, `| tee`) stays allowed
+   and leaks on both: the `test_b1_glob_forms` question already with the author.
+4. `bash -- -c '...'` is refused here and allowed on main; bash reads `-c` there as a script name,
+   so it writes nothing. A harmless false positive.
