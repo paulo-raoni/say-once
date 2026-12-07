@@ -189,8 +189,8 @@ def prune(ctx, now=None):
     Only these, by name: session-<id>.json over 7 days old (with its .lock), a .lock over 7
     days old with no .json, and .tmp-*.json over 1 day old. Never the current session's files,
     never a link or anything that is not a regular file, never usage.json, storewatch.json,
-    backstop.json or backstop.key. A session idle for 7 days and then resumed starts without
-    its marks, so its rules are shown again.
+    rulepaths.json (the path digests), backstop.json or backstop.key. A session idle for 7 days
+    and then resumed starts without its marks, so its rules are shown again.
     """
     folder = getattr(ctx, "data_dir", None)
     if not folder:

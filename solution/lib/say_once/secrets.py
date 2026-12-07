@@ -492,6 +492,25 @@ def _exists_in_root(path):
     return cache[full]
 
 
+_TRUST = {"on": False}
+
+
+class trusting(object):
+    """Inside `with trusting():`, a path whose random-looking segment would be redacted is kept as
+    if it existed. The store uses it for one field it knows say-once itself wrote, byte for byte
+    (the owner's answer of 2026-12-07). It is only the random-name step: the .env values, the
+    token shapes, the password pass and every other pass run as always, and a segment equal to or
+    holding a .env value is still redacted (the `_env_collides` check in `_kept_path` runs first).
+    No project root known: still redacted."""
+
+    def __enter__(self):
+        self._was = _TRUST["on"]
+        _TRUST["on"] = True
+
+    def __exit__(self, *exc):
+        _TRUST["on"] = self._was
+
+
 def _kept_path(prefix, segments, i):
     """Whether segment i of a run is the end of a path that exists in the project: the text before
     the run in the same token, then the run's segments up to and including this one."""
@@ -508,6 +527,8 @@ def _kept_path(prefix, segments, i):
             return False
     if _env_collides(head[-1], root):
         return False
+    if _TRUST["on"]:
+        return True
     return _exists_in_root(prefix + "/".join(head))
 
 

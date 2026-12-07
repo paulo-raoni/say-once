@@ -10,6 +10,12 @@ Back to the [README](../README.md).
   or glued to `mysql -p`. It replaces them with `[secret]`. A shell variable reference such as
   `$STAGING_API_KEY` is kept: it names where the value lives (but `{ token: ${TOKEN}}` loses its closing brace and the reference). Rule text is
   scrubbed before it is stored, and again before most output.
+- **Paths say-once wrote.** A path field (`scope.paths`, `anchors`, `until.path_exists`,
+  `until.path_absent`, `check.glob`) that holds a random-looking folder name is kept when the
+  folder exists in the project, and also on a rescan when its bytes are exactly what say-once last
+  wrote, checked against a hash in the data folder (`rulepaths.json`, see
+  [storage](storage.md)). Only the random-name check is skipped: `.env` values and token shapes are
+  redacted every time, and a field you edited by hand is scrubbed in full.
 - **Commit hashes.** A hash stays readable only when git confirms it is a commit in this project's
   repository; every other hash-like string stays redacted. Without git, a hash of up to 23 hex characters stays readable and a longer one (24 or more) is redacted.
 - **The guard** (PreToolUse) refuses the common ways to change `.say-once/`: file tools, Bash

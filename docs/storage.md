@@ -9,7 +9,8 @@ Back to the [README](../README.md).
 | `.say-once/rules/<id>.json` in the project | One rule per file. Meant to be committed. | The plugin, always through `store.py` (see below) |
 | `.say-once/written/<w-id>.json` in the project | `id`, `mode` and `strikes` of a written rule that was struck. No text. | The hooks |
 | The plugin data folder, one subfolder per project | Session state, watcher fingerprints, usage counts, backstop files, the written-rules cache | The hooks |
-| The file named by `CLAUDE_ENV_FILE`, at SessionStart | One line: `export SAY_ONCE_PROJECT=<project root>` | The SessionStart hook |
+| `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
+| The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
 Nothing else is written. The plugin never writes `CLAUDE.md`.
 
@@ -53,7 +54,19 @@ and the backstop's files:
 files over 7 days old (and their lock files), and `.tmp-*.json` files over a day old, are deleted
 at SessionStart, never the current
 session's, and a session that comes back after that starts without its marks, so its rules show
-again. The `say-once` command line keeps no state there.
+again. The `say-once` command line keeps no state there, except `rulepaths.json`: it writes that
+file when `SAY_ONCE_PROJECT` is exactly the project root and `SAY_ONCE_DATA` is a folder named by
+the hash of that root, as the SessionStart hook sets them; otherwise it writes nothing there.
+
+**`rulepaths.json`.** For each rule, the sha256 of each path value say-once was given to write
+(`scope.paths`, `anchors`, `until.path_exists`, `until.path_absent`, `check.glob`), mixed with the
+project root, the rule id and the field name. It is mode 0600, written whole through a temp file,
+never inside the rule file, and entries of rules that no longer exist are dropped when it is
+written. A rescan skips only the random-looking-name check for a path value whose hash matches, so
+a rule keeps its path when its folder was moved or deleted later on this machine. Any other value
+(a hand edit, no entry, a damaged file, another project's file) is scrubbed in full, and `.env`
+values and token shapes are always redacted. Two writers at once can lose an entry; a lost entry
+only means a full scrub the next time.
 
 **Reads.** The env files in the project (up to 200): `.env`, `.envrc`, `.flaskenv`, `.dev.vars`,
 names that start with `.env.`, `.env-` or `.env_`, names that end in `.env` or hold `.env.`
