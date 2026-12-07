@@ -44,7 +44,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   target. Bash commands are parsed, not run.
 - A rule about a path with a long random-looking folder name (a content hash or UUID, 24 or more
   characters, such as `3f2504e04f8911d39a0c0305e82c3301` or a dashed UUID) is saved with that folder
-  as `[secret]` and never matches: the rule is not shown, not enforced and never marked stale. A
+  as `[secret]` when the folder does not exist in the project (and say-once did not write that path
+  on this machine), and then never matches: the rule is not shown, not enforced and never marked stale. A
   long name that mixes words and digits, such as `build-output-folder-2024-final-v2`, can be caught
   too. The same redaction hides such a folder, a macOS temp folder for one, in any path say-once shows.
 
@@ -178,10 +179,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   `! rm -rf .say-once`, `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's
   `${ cmd; }`.
 - The guard reads a file that a command copies or links into an instruction file only when the
-  command names it plainly: not through a glob or after `cd` (a command that names the file through a variable is
+  command names it plainly: not after `cd` (a command that names the file through a variable is
   refused instead), not what a program prints,
-  not through grouping or `bash -c` (`(cat notes.txt) >> CLAUDE.md`, `bash -c 'cp notes.txt
-  CLAUDE.md'`), and only up to 256 KiB of each file. The forms `sort --o=CLAUDE.md a.txt`,
+  not through grouping (`(cat notes.txt) >> CLAUDE.md`), and only up to 256 KiB of each file. The forms `sort --o=CLAUDE.md a.txt`,
   `sed s/a/b/ CLAUDE.md --in-pl` and `ls >&1/../CLAUDE.md` also get past it. The backstop catches
   what such a command writes, after the fact; nothing in the plugin undoes a deletion in
   `.say-once/`; git can bring back a committed store.

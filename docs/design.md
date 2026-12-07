@@ -4,7 +4,7 @@ Back to the [README](../README.md).
 
 ## Design decisions
 
-Eighteen records of the decisions behind say-once, each with its context, the alternatives and
+Nineteen records of the decisions behind say-once, each with its context, the alternatives and
 where it was decided, are in [`docs/adr/`](adr/README.md).
 
 ## Uninstall
