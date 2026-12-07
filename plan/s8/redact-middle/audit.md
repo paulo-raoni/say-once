@@ -67,3 +67,50 @@ and in the hook tests above. No screenshot (CLI only).
   cwd (errs on the safe side); an intermediate symlink inside the root pointing at a hung mount
   would still be followed by lstat; macOS and Windows not run here (Linux/WSL only).
 - No conflict between TASK.md and the standing contract found.
+
+## Landing review
+
+Reviewer: Opus 5.5, fresh context, did not write the lane. Commit reviewed: 429e6ed. Attacks run in
+scratch projects (CLAUDE_PLUGIN_DATA in the scratchpad, `python3 -B`), branch against origin/main
+97ffd23 side by side.
+
+1. **Leak, regression (fix).** `<secret>=<existing>/...` survives. `_kept_path` cuts the first
+   segment at its last `=` and asks only whether the part after it exists, but keeps the whole
+   segment, secret included. `wJalr...Q2kd8=src/x` with `src/` present: main gives `[secret]/x`
+   and the guard denies the CLAUDE.md write; the branch keeps it whole and the guard allows it
+   (seen through the real PreToolUse hook). Any top-level folder works (`src`, `docs`). Unlikely to
+   happen by accident, trivial on purpose. Suggested repair: when the first segment holds `=`, do
+   not keep it if the part before the `=` is itself random-looking; add a must-still-redact test.
+2. **The stat cap silently and permanently corrupts rules (fix, or owner accepts).** `_STAT_MAX`
+   (16) is shared by every scrub in one hook, and a rescan writes its result back. A project with
+   20 rules, each scoped to its own existing random folder: after one SessionStart, 4 rules were
+   stored with `[secret]` in their paths, and the folder names are gone for good. Non-path random
+   text in the same hook also spends the budget (a lockfile-like text used all 16 stats). Not worse
+   than main for those rules (main redacts all of them), but it breaks this lane's promise without
+   a trace. Options for the author: a per-call or larger cap, or a rescan that does not store a
+   redaction caused by the cap.
+3. **Laundering (accepted residual risk, for the owner to know).** `mkdir <secret>` is not judged
+   (the guard judges only writes to instruction files), and after it a CLAUDE.md line naming
+   `<secret>/notes` is allowed; main denies it. Takes two deliberate steps: implausible by accident,
+   plausible under a prompt injection. This is the owner's rule working as written.
+4. **Symlink (low).** Containment is checked on the text only; lstat follows a symlink in the middle
+   of the path, so `link/<name>/x` with `link` pointing outside the root is kept when `<name>`
+   exists out there. Consistent with "exists on disk"; same hung-mount caveat as the audit's.
+5. **Held.** A `.env` value as an existing folder (whole, part, with and without env values passed
+   to scrub, and through the guard), a `ghp_` token as an existing folder, `existing/<secret>`,
+   `<secret>/existing`, `..` out of the root, `~`, other absolute paths: all still redacted. An
+   absolute path inside the root and `docs/../<existing>` are kept, as intended. No stale root: the
+   root is set and cleared in `finally` around each hook and each command, the process is single
+   threaded, and `set_project_root` resets the stat cache and count.
+6. **Cost.** Ordinary text never stats (141k characters of source: 0 stats, 0.04 s). Suite back to
+   back under load from other lanes: branch 58.0 s and 60.2 s, main 60.0 s and 60.0 s; no
+   measurable difference, the new file takes 2.8 s alone. The 60 s budget is under pressure on main
+   itself when lanes run together.
+7. **Mutation (mine).** Prefix dropped in `_scrub_once` (`""` instead of the text before the run),
+   a different line from the executor's three. Predicted in writing first: exactly one failure,
+   the `./cache/<RND>/a` subtest. Got exactly that one. Reverted; `git status` clean.
+8. **Gates.** `./check`: all good. `git merge-tree` against origin/main: clean. Secrets search of the
+   diff: only the synthetic test strings; the `ghp_` token is built at run time.
+
+**Verdict: fix.** Finding 1 is a leak main did not have; finding 2 should be fixed or accepted by
+the owner. The rest may land as it is.
