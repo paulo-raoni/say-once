@@ -3,18 +3,20 @@
 # with Hide: the video shows only the typing, the prompts and the answers.
 Output scene6-raw.mp4
 Set Shell bash
-Set Width 1000
-Set Height 900
-Set FontSize 15
+Set Width 1920
+Set Height 1210
+Set FontSize 27
+Set CursorBlink false
 Set TypingSpeed 25ms
 Set WaitTimeout 150s
 Set Framerate 25
 
 Hide
 Type 'source "$SAY_ONCE_TAPES/setup-demo.sh" attach' Enter
-Type "clear; printf '\n\n\n\n\n\n\n\n\n'" Enter
+Type "clear; printf '\n\n\n\n\n\n'" Enter
 Sleep 1s
 Show
+Sleep 1s
 Type "say-once strike __RULE__ --path 'generated/**'"
 Sleep 800ms
 Enter
@@ -43,10 +45,9 @@ Hide
 Wait+Screen /done \d+:\d+/
 Show
 Sleep 5s
-Type "/say-once:unblock __RULE__ the generator is down today"
-Sleep 800ms
-Enter
 Hide
+Type "/say-once:unblock __RULE__ the generator is down today"
+Enter
 Wait+Screen /(?s)done \d+:\d+.*done \d+:\d+/
 Show
 Sleep 5s
