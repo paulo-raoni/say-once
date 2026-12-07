@@ -89,3 +89,62 @@ tests on macOS, native Windows. The full table is in [Verified and not verified]
 
 ## Limits you will likely hit
 ```
+
+## Landing review
+
+Reviewer: a fresh context that wrote none of the slice. Read `git diff origin/main..HEAD`, TASK.md
+step 2, the findings and this audit. Ran on this branch: `./check` (All good);
+`python3 -B tests/run_parallel.py` (58 modules, 1339 tests, 0 failures, 2 skipped); the real
+`solution/bin/say-once` CLI and `hook <event>` entries fed JSON, in scratch git projects (removed).
+
+Verdict: **fix round** (small: three README sentences and one audit row; no code).
+
+Checked true by a real run: two lines in `CLAUDE_ENV_FILE`; `say-once add` with the session's
+`SAY_ONCE_DATA` adds only `rulepaths.json` to the data folder; with no CLAUDE.md, `add` says "create
+it with Write"; rule file named by its whole id (`r20261207-...json`); hash folder kept when it
+exists, saved as `cache/[secret]/**` when not; `cp`, `bash -c`, `eval` and glob copies of a secret
+into CLAUDE.md denied, `(cat secret.txt) >> CLAUDE.md` allowed and the PostToolUse backstop then
+reports the line; `rm -rf .say-once` and `bash -c 'rm -rf .say-once'` denied, `eval '...'`,
+`timeout 5 rm -rf .say-once` and a `base64 | sh` form allowed; a CLAUDE.md line with a backticked
+command struck twice becomes a block and then refuses that command. macOS Python lookup matches
+`solution/bin/say-once:28-41`; 19 ADRs; known Sonnet failure in `docs/verified.md`.
+Own link and anchor check over README and every `docs/*.md`: 54 links, 0 bad; it reported 2 bad
+anchors with a planted `docs/limits.md#trouble`, reverted. Planted false sentence: "The hooks write
+one line to `CLAUDE_ENV_FILE`" made the claim check fail (README 'one', run 2); reverted with
+`git checkout -- README.md`, `git status --porcelain` empty afterwards.
+
+Findings:
+
+1. **D3 is true as written; record it.** Through the real hooks, with written rule `w-...` blocked
+   (strike 2 of 2 seen): plain `mv CLAUDE.md x` and `ln -s CLAUDE.md AGENTS.md` are refused;
+   `bash -c 'mv CLAUDE.md x'`, `sudo mv`, `git -C . rm`, `find ... -delete` and `rsync /dev/null
+   CLAUDE.md` all still go through. Code agrees: `_line_guard` (`enforce.py:723`) reads segments
+   from `scope.split_segments`, which does not open `bash -c`; #97 taught only `guard.py` (store
+   guard, secret check) to read inside it. Also allowed: `sh -c 'rm CLAUDE.md'`, `eval 'mv
+   CLAUDE.md x'`, `timeout 5 mv CLAUDE.md x`. Fix wanted: keep the limits line; optionally add "`eval`
+   and wrappers such as `timeout 5 mv CLAUDE.md x`" to it. Move D3 in this audit from "not applied"
+   to "checked, still true".
+2. **README:123 is partly untrue and uses tool words.** "A refusal that names no rule comes from the
+   store guard or the secret check": the refusal when Claude tries `say-once unblock` with no id
+   (`NO_ID_REFUSAL`, `enforce.py:64`) also names no rule and is neither. "store guard" and "secret
+   check" are never introduced in the README. Fix wanted, e.g.: "A refusal that names no rule (an
+   edit inside `.say-once/`, a secret headed for CLAUDE.md, or Claude trying to lift a block
+   itself) is not lifted by retrying."
+3. **README:90-91 uses unexplained words.** "anchored" and "stale" mean nothing to a first-time
+   reader. Fix wanted, e.g.: "A rule that names a file is set aside when that file is removed or
+   renamed on the default branch, and comes back when the file does."
+4. **README:143 leaves out the consequence.** "saved with that name as `[secret]`" does not say the
+   rule then never applies (`docs/limits.md` does). Fix wanted: "...is saved with that name hidden
+   as `[secret]`, and then never applies."
+5. **README:101 is slightly off.** "leaves only its strike count" while `docs/storage.md` says the
+   file holds `id`, `mode` and `strikes`, no text. Fix wanted: "leaves only its id and strike count
+   in `.say-once/written/`, never the line's text."
+6. **README:131 "see the table"**: the Sonnet failure is in the last paragraph of
+   `docs/verified.md`, not in a table. Fix wanted: "(one known failure on Sonnet, see
+   [Verified](docs/verified.md))" or "see below".
+7. **Minor, raw file only:** README lines 57, 131 and 140 run past the file's wrap width. Rewrap
+   while fixing 2 to 6.
+
+Not verified here: anything inside a live Claude Code session (none was started); the rest of the
+limits D2 list (after `cd`, program output, 256 KiB, the odd forms), which the executor also left
+unchecked.
