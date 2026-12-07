@@ -69,3 +69,41 @@ change to any module's strings needs the snapshot regenerated.
 
 Gates: run_parallel and ./check, see the commit.
 Revision 3: the snapshot fixture is deleted; the test now builds `own_text` from the real modules and asserts no entry holds the hint (read from real stderr), "goes in --said-by" or "--by is person or claude"; it failed on the first commit's wording. "who decided it" is not asserted: remember.py's `--said-by` help already contains it on main.
+
+## Re-review
+
+Reviewer: Opus 5.5, independent of the executor and of the landing reviewer, 2026-12-07. Read
+TASK.md (Revisions 2 and 3), "## Landing review", "## Fix round" and `git diff c5df75f..HEAD`
+(`cli.py`, the test, the audit). origin/main is still 484691c.
+
+Verdict: **land.** Finding 5 is a test gap worth a later line, not a blocker.
+
+1. `own_text` adds nothing. Built from every module of a `git archive` copy of origin/main and of
+   HEAD (paths normalised): the set of entries is identical, none added, none removed. The branch
+   repeats four entries main already holds (`--by`, `; `, ` `, `say-once add`). Every 1-24 char
+   substring new to the joined text crosses an entry boundary (a newline); none is new within an
+   entry, so no single-line `.env` value is scrubbed on main and not here. The landing review's
+   13 new fragments are gone.
+2. The tuple trick hides nothing. `secrets.py` is untouched; skipping tuples (module level and
+   function constants) is main's rule, stated in `_module_strings`'s docstring. On main, 1842
+   strings sit in tuples or sets, 403 of them in no `own_text` entry (option names, file
+   suffixes). Leaving text out of `own_text` can only make the scrubber stricter (a `.env` value
+   equal to it stays scrubbed); counting those tuples would have loosened it. The hint carries no
+   input value, and the argparse error path prints no user text, so no secret can hide behind
+   it. At worst a `.env` value equal to a hint word would be redacted from output that is
+   scrubbed, a cosmetic cost that does not arise here.
+3. The `--by` check: `what == "a bad value for --by"` held on main exactly when `m` matched and
+   `m.group(1).split("/")[0] == "--by"`; the new condition is that test. What is refused is
+   unchanged (the lines before it are identical to main's; exit 2 in every case). Seen by hand:
+   `add --by person --text` prints no hint.
+4. The final test can fail: with `cli.py` from c5df75f (hint as one string), predicted and
+   seen: only `test_hint_is_not_an_own_text_entry` fails, the other three pass.
+5. Mutation M3 (a line the executor did not mutate): condition reduced to
+   `self.prog == "say-once add" and m`. Predicted first: all four tests in the file pass (no test
+   checks that another bad value of `add` gets no hint). Result: all four passed, and
+   `add --by person --text` then printed the hint after "a bad value for --text". Gap, not a
+   blocker; fix later with one assertion on another option's error.
+6. Both mutations reverted with `git checkout -- solution/lib/say_once/cli.py`; `git status
+   --short` empty and `git diff c5df75f..HEAD --stat` unchanged (3 files, 42+/17-).
+7. `python3 -B tests/run_parallel.py`: 59 modules, 1343 tests, 0 failures, 0 errors, 2 skipped.
+   `./check` not run by me. The diff holds no secret.
