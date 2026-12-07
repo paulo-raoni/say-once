@@ -28,3 +28,4 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0016](0016-plan-committed.md) | Accepted, 2026-12-04 | `plan/` is committed, task and audit files included. |
 | [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |
 | [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
+| [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
