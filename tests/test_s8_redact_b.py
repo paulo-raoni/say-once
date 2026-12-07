@@ -27,10 +27,11 @@ from say_once import secrets, store
 RND = "k8f3j2m9x7q4w1z6v5b0n3h8t2y7r4"   # random-looking, built nowhere else
 RND2 = "q7z1m4x8c2v6b9n3l5k0j8h2g4f6d1"  # another one
 PATHS_FILE = "rulepaths.json"
-# The command and the hooks keep no digest on native Windows, which cannot check the data folder's
-# owner and mode, so redaction (b) is off there: every path field is scrubbed again on a rescan.
+# The say-once command keeps no data folder on native Windows, which cannot check the folder's
+# owner and mode, so it writes no digest and redaction (b) is off for the paths it wrote: they are
+# scrubbed again on a rescan. (The hooks still keep a digest for a check they derive.)
 NEEDS_DIGEST = unittest.skipIf(
-    sys.platform == "win32", "docs/limits.md, Native Windows: redaction (b) is off, no digest is kept")
+    sys.platform == "win32", "docs/limits.md, Native Windows: redaction (b) is off for the say-once command, no digest is kept")
 
 
 def data_folder(data, root):
@@ -119,7 +120,6 @@ class Flow(Base):
         self.assertEqual(rule["scope"]["paths"], [self.dir + "/**"])
         self.assertEqual(rule["anchors"], [self.dir + "/notes.txt"])
 
-    @NEEDS_DIGEST
     def test_the_twin_a_folder_gone_and_the_digest_does_not_match_is_redacted(self):
         rid = self.save("--path", self.dir + "/**", "--anchor", self.dir + "/notes.txt")
         self.edit(rid, lambda r: r["scope"].update(paths=["cache/%s/**" % RND2]))
@@ -127,7 +127,8 @@ class Flow(Base):
         self.start()
         rule = self.read_rule(rid)
         self.assertEqual(rule["scope"]["paths"], ["cache/[secret]/**"])
-        self.assertEqual(rule["anchors"], [self.dir + "/notes.txt"])  # this one still matches
+        if sys.platform != "win32":  # with no digest on native Windows the anchor is scrubbed too
+            self.assertEqual(rule["anchors"], [self.dir + "/notes.txt"])  # this one still matches
 
     @NEEDS_DIGEST
     def test_a_rule_that_matches_a_read_after_the_folder_moved_back_and_forth(self):
@@ -188,15 +189,15 @@ class Flow(Base):
         self.assertEqual((rule["scope"]["paths"], rule["anchors"], rule["until"],
                           rule["check"]["glob"]), ([want], [want], {"path_absent": want}, want))
 
-    @NEEDS_DIGEST
     def test_a_token_pasted_beside_a_trusted_path_in_the_same_field_is_redacted(self):
         rid = self.save("--path", self.dir + "/**")
         self.edit(rid, lambda r: r["scope"].update(
             paths=[self.dir + "/**", "cache/%s/**" % gh_token()]))
         self.move_away()
         self.start()
-        self.assertEqual(self.read_rule(rid)["scope"]["paths"],
-                         [self.dir + "/**", "cache/[secret]/**"])
+        # with no digest on native Windows the trusted path is scrubbed as well
+        kept = "cache/[secret]/**" if sys.platform == "win32" else self.dir + "/**"
+        self.assertEqual(self.read_rule(rid)["scope"]["paths"], [kept, "cache/[secret]/**"])
 
     def test_laundering_a_rescan_rewrite_records_no_digest(self):
         # Finding 2: a path edited by hand while its folder exists survives the scrub, and a token
@@ -253,7 +254,7 @@ class Flow(Base):
     # ---- no digest, or a digest from somewhere else: scrubbed as today
     def test_no_digest_file_everything_is_scrubbed_as_today(self):
         rid = self.save("--path", self.dir + "/**")
-        if os.path.exists(self.digest_file()):  # none is kept on native Windows
+        if sys.platform != "win32" or os.path.exists(self.digest_file()):  # none is kept on native Windows
             os.unlink(self.digest_file())
         self.move_away()
         self.start()

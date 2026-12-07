@@ -287,7 +287,7 @@ class H9PruneSessionFiles(ProjectCase):
                 self.touch(d, "session-%s.lock" % UUID, self.OLD),
                 self.touch(d, "session-not-an-id.json", self.OLD),
                 link]
-        if sys.platform != "win32":  # Windows cannot set a link's own time (docs/limits.md, Native Windows: test-only)
+        if sys.platform != "win32":  # Windows cannot set a link's own time (test-only, see plan/s8/win-w7/audit.md)
             os.utime(link, (self.OLD, self.OLD), follow_symlinks=False)
         self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
         for path in gone:

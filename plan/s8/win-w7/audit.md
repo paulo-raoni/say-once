@@ -58,3 +58,12 @@ Independent reviewer (Opus), diff 4e6446f..c117a92 read in full. Verdict: **fix 
    Reverted with `git checkout`; `git status --short` and `git diff --stat` empty.
 7. `python3 -B tests/run_parallel.py`: 62 modules, 1430 tests, 0 failures, 0 errors, 19 skipped. `./check` not
    run by me. Not verified: real Windows (CI not dispatched).
+
+## Fix round
+
+- No-digest test: the guarded unlink is now Windows-only; off Windows it unlinks unconditionally, as on main.
+- Twin and token-beside-a-trusted-path tests now run on Windows (no skip); on Windows the twin asserts only the
+  scope path is redacted, and the second expects both entries scrubbed. Off Windows the asserts are unchanged.
+- docs/limits.md: (b) is off for the command only, hooks still keep a digest; `.say-once/` takes the project
+  folder's access lists; same-size edit worded as Windows reporting another time as change time. Test comments fixed.
+- Forcing win32 on Linux: the twin passes; the beside-path test cannot be simulated there (Linux still writes the digest). Real Windows CI is not run.

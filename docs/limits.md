@@ -209,12 +209,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - Session files in the data folder are pruned only after 7 days.
 
 **Native Windows**
-- Redaction of a path field that say-once wrote itself (the digest that stops a rescan from scrubbing it for
-  looking random) is off: a folder that has since moved or gone has its path scrubbed again on a rescan, as a
-  hand-edited one is.
-- Files in the data folder and the store rely on the user profile's own access lists, not on mode 0600.
-- A same-size edit to a rule file with its modification time put back is not noticed by the rescan:
-  Windows keeps no change time.
+- Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from
+  scrubbing it for looking random) is off for the command: it cannot check a data folder's owner and mode, so it
+  keeps none. A path it wrote whose folder has since moved or gone is scrubbed again on a rescan, as a
+  hand-edited one is. The hooks still keep a digest for a check they derive when a rule strikes.
+- Files in the data folder take the folder's own access lists, not mode 0600; rule files in `.say-once/` take
+  the project folder's access lists.
+- A same-size edit to a rule file with its modification time put back is not noticed by the rescan: Windows
+  reports the creation time, not the change time, as the file's change time.
 
 **Not built**
 - Learning from a failure that is not a command that cannot run is not built.
