@@ -224,7 +224,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0 (`say-once status` alone prints
   one line saying so); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
   "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
-  (above), then start a new session.
+  (above), then start a new session. A Python that is too old is skipped: the entry checks its own
+  version and hands back to the wrapper, which tries the next one. A `python3` that is executable but
+  crashes before the entry runs is not skipped: its error shows and the hook exits 0 anyway
+  ([ADR 0019](adr/0019-one-python-launch-per-call.md)).
 - **`/say-once:rules` never runs:** the plugin may not be enabled; run `claude plugin list`, then
   start a new session.
 - **Git is optional.** Without it the project root is the nearest folder above you that holds

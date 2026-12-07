@@ -71,8 +71,8 @@ network module. `urllib.parse` is used only to URL-encode text when the scrubber
 makes no call. The Python code runs only `git`, read-only, with local commands (`for-each-ref`,
 `rev-list`, `merge-base`, `ls-files`, `status`, `diff`, `log`, `config`, `cat-file`, `rev-parse`,
 `check-ignore`, `blame`). Where a hash is checked for being a commit, git is told never to fetch a
-missing object. The shell wrapper `bin/say-once` runs `uname`, `dirname`, `python3 -c` and, on
-macOS, `xcode-select -p`, to find a Python 3.9+. Every git call runs with `GIT_OPTIONAL_LOCKS=0`.
+missing object. The shell wrapper `bin/say-once` runs `uname`, `dirname` and, on
+macOS, `xcode-select -p`, to find a Python 3.9+; the Python entry checks its own version. Every git call runs with `GIT_OPTIONAL_LOCKS=0`.
 No call writes to the repository.
 
 ## Extensions
