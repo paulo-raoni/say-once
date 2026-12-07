@@ -64,6 +64,11 @@ those find. Only fixes after the freeze, no features.
   every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
   full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
   needed; rerun the macOS jobs on main if wanted.
+- Grading 3 triage closed: items 1-5 and the `--by` hint are fixed (#103-#106); items 6, 9, 10, 11 and
+  the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
+  (`git add && git commit` under a path rule) are not built before the freeze, as the triage
+  advised: 7's effect on the models is unproven, 8 is low value and sits in `scope.py`. Undo: build
+  either after the freeze.
 - W6 review: a Python installed from the Microsoft Store puts its `python`/`python3` aliases in
   WindowsApps, which the wrapper skips (to avoid the Store stub), so such a user gets say-once off.
   Kept the skip (telling the stub from a real Store Python would mean running it, and the stub opens

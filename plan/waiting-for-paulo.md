@@ -273,11 +273,6 @@ Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
   - Python-vs-py lookup and drive-letter paths were never reached.
   - Total about 15-25 h, mostly unknown until the modules import. Yours to decide.
 
-## Small follow-ups from the recordings review (2026-12-07; not blocking, not done)
-
-- README caption says "a real session"; the GIF shows two. Could read "from real sessions".
-- `docs/img/tapes/hero.tape:1-2` says record.sh sets LD_LIBRARY_PATH; it does not (record.sh tells you to).
-- `record.sh` crops a fixed 145 px header; a new Claude Code header height would need a new number.
 
 ## Grading 3: items only you can decide (2026-12-07; details in plan/s8/grading-3-triage.md)
 
