@@ -138,3 +138,45 @@ Not tested: the `reconfigure` call (needs a cp1252 stdout, a Windows case); CI w
 
 Gates: runner 3 runs, exit 0 each, 52 modules, 1186 tests, 2 skipped, 12.9 / 12.8 / 13.7 s; serial
 `unittest discover -s tests` OK (skipped=2); no `tests/__pycache__` left.
+
+## Re-review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that wrote neither the runner, the fix nor the
+landing review. Read `git diff ebf3a66..HEAD` (commit ed3b544).
+
+### The four findings
+1. Fixed. The worker wraps `run_module` in `except Exception` and records a failed result with the
+   traceback ("runner error while running the module"), so the remaining modules still run. After the
+   join, every found module without a result becomes a failed result "found but never reported", so a
+   `BaseException` that kills a worker thread (the test uses `SystemExit`) still gives exit 1 and names
+   the module. Two in-process tests hold the two guards; the executor's mutations of each were matched.
+2. Fixed. The `os._exit(0)` fixture is in `Failing` and asserts a non-zero exit, `FAILED MODULE` and "no
+   unittest summary"; the executor saw it go red with line 86 (now 87 after the import) neutered.
+3. Fixed as worded: `reconfigure(errors="replace")` on stdout and stderr at the start of the run, guarded
+   for streams without it (the in-process tests' `StringIO`). Not exercised on a cp1252 stdout here; CI on
+   Windows will show it.
+4. Fixed: both docs say "about 13 s on a 14-core machine".
+
+Still no path to a green exit with a module unrun, failed, crashed, timed out or at zero tests: each sets a
+reason in `run_module`, a worker death is caught by the count guard, and the exit is 1 whenever any result
+carries a reason. Nothing outside the findings changed: the diff touches only the runner, its tests, the
+two docs lines and this audit. No secret in the diff.
+
+### Mutation (prediction written before the run)
+Line mutated: `tests/run_parallel.py:176`, `return 1 if failed else 0` replaced by `return 0` (the final
+exit decision; not line 86, the `except` or the count guard). Prediction: 9 of 15 fail, every test that
+asserts a non-zero exit (the 7 in `Failing` other than the print-order test, and both `Dropped` tests);
+`Passing` (3), the print-order test and `Usage` (2, which return before that line) stay green.
+Result: exactly those 9 failed, the other 6 passed. Matched. Restored from a saved copy; `cmp` with the
+copy is identical and `git diff --quiet` was clean.
+
+### Gates (this machine, 14 cores, load 2.63 / 4.27 / 4.12 at the start)
+- Runner tests: 15 tests, OK.
+- Runner on the real suite: exit 0, 52 modules of 52 `tests/test*.py`, 1186 tests, 2 skipped, 13.8 s.
+- `tests/run-py39` (docker, Python 3.9): exit 0, 52 modules, 1186 tests, 99 skipped, 0 failed modules,
+  24.4 s; no container left running.
+- No `tests/__pycache__` left.
+
+Minor, not blocking: the edited line in `docs/design.md` now runs past the file's wrap width.
+
+### Verdict: land
