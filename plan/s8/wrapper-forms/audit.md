@@ -371,3 +371,10 @@ the worktree status was empty throughout.
 - `pgrep -af say-once`: two shells in the main checkout, `gh pr checks` and `gh run watch` loops on
   CI runs, from another session (not this lane's executor); left running. `pgrep -af run_parallel`:
   none.
+
+## Revision 4
+
+- Change: `enforce._real` returns `_UNRESOLVED` for any word holding a NUL before `realpath` is called; `guard.resolved` returns the path as written on a NUL, explicitly, instead of relying on `realpath` raising. Merged `origin/main` first.
+- Not changed, same reliance: `guard.Guard._candidates`, `guard` lines using `realpath` on joined words, `enforce._line_guard` Write/Edit `file_path` and `scope.relpath_of`. On 3.9.13 these return a NUL path that matches no protected file (no raise, no false match); only the Bash word path in `_real` fed an allow, so only it needed to fail closed.
+- Check: new test `test_nul_path_refused_when_realpath_does_not_raise` (realpath and islink patched to the 3.9.13 behaviour). With the `_real` check disabled it fails ("allowed: 'rm \x00'"); restored, it passes. Mutation reverted.
+- Gates: suite 1372 tests OK (2 skipped); `./check` all good.

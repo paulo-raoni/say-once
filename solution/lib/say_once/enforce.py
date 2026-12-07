@@ -794,6 +794,8 @@ _UNRESOLVED = "\0unresolved"
 def _real(path, cwd):
     """The real path of a word, or _UNRESOLVED when it cannot be resolved (a NUL byte): the line
     guard treats that as possibly the protected file."""
+    if "\0" in path:  # CPython 3.9.13 and older: realpath does not raise on a NUL, so check first
+        return _UNRESOLVED
     try:
         full = os.path.expanduser(path)
         return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))

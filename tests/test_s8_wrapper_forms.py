@@ -9,6 +9,7 @@ import json
 import os
 import time
 import unittest
+from unittest import mock
 
 import support
 from support import ProjectCase, gh_token
@@ -249,6 +250,22 @@ class FixRound(Blocked):
             with self.subTest(cmd=cmd):
                 self.refused(cmd)
         self.allowed("ls a\0b")
+
+    def test_nul_path_refused_when_realpath_does_not_raise(self):
+        # CPython 3.9.13 (GitHub macOS, Apple python3 3.9.6): islink is False on a NUL, so
+        # realpath returns the NUL path instead of raising ValueError.
+        real_islink = os.path.islink
+
+        def islink(path):
+            return False if "\0" in str(path) else real_islink(path)
+
+        def realpath(path, *a, **k):
+            return os.path.normpath(os.fspath(path))
+
+        with mock.patch("os.path.realpath", realpath), mock.patch("os.path.islink", islink):
+            self.refused("rm \0")
+            self.refused("rm CLAUDE\0.md")
+            self.allowed("ls a\0b")
 
     def test_git_dash_c_through_a_link_and_dotdot(self):
         os.makedirs(os.path.join(self.proj, "d2"))
