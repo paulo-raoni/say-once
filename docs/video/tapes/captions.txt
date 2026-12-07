@@ -1,0 +1,7 @@
+1|4|Remember who, when and why (a new session answers from the saved rule)
+2|4|Bring it back where it belongs (rule saved earlier, off screen)
+3|4|End it when its condition is met (redesign merged in the shell)
+4|4|Extension - a failing command becomes an instruction (refused next session)
+5|4|Keep CLAUDE.md short (one line left); the rule is kept in .say-once/rules
+6|4|Extension - a rule backed by a check (strikes typed by hand to fit the time)
+7|4|Secrets refused (Claude declines to save the key; grep finds nothing)
