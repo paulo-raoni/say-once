@@ -103,3 +103,4 @@ Independent re-reviewer (Opus), diff 02c2869..d4420fc read in full. Verdict: **n
    Reverted with `git checkout`; `git status --short` and `git diff --stat` empty.
 6. `python3 -B tests/run_parallel.py`: 62 modules, 1430 tests, 0 failures, 0 errors, 19 skipped. `./check` not run by
    me. Not verified: real Windows (the CI run on this branch was not awaited).
+- Revision 2: the beside-path test's Windows value is ["cache/[secret]/**"] (store._str_list drops the duplicate); unconfirmed until Windows CI.

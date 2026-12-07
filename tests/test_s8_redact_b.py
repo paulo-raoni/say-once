@@ -195,9 +195,11 @@ class Flow(Base):
             paths=[self.dir + "/**", "cache/%s/**" % gh_token()]))
         self.move_away()
         self.start()
-        # with no digest on native Windows the trusted path is scrubbed as well
-        kept = "cache/[secret]/**" if sys.platform == "win32" else self.dir + "/**"
-        self.assertEqual(self.read_rule(rid)["scope"]["paths"], [kept, "cache/[secret]/**"])
+        # with no digest on native Windows the trusted path is scrubbed as well, and the
+        # duplicate is dropped (store._str_list)
+        want = (["cache/[secret]/**"] if sys.platform == "win32"
+                else [self.dir + "/**", "cache/[secret]/**"])
+        self.assertEqual(self.read_rule(rid)["scope"]["paths"], want)
 
     def test_laundering_a_rescan_rewrite_records_no_digest(self):
         # Finding 2: a path edited by hand while its folder exists survives the scrub, and a token
