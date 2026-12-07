@@ -1072,10 +1072,15 @@ class Bash(object):
         return is_instructions(path, base or self.base, self.targets())
 
     def alias(self):
+        return self.aliases()[0]
+
+    def aliases(self):
         """The command with every word that really is an instruction file written as CLAUDE.md,
-        so each rule that looks for that name sees it. Only a command that could write."""
+        so each rule that looks for that name sees it. Only a command that could write. Two edits
+        never cover the same text: the later one is left out of the first form, and a further form
+        holds the ones that were left out, so each edit is checked on its own."""
         if not self.root or not self.could_write():
-            return self.command
+            return [self.command]
         edits = []
         for raw, start, end in self.parsed.words[:MAX_WORDS]:
             found = _word_path(raw)
@@ -1093,10 +1098,21 @@ class Bash(object):
                 name = unquote(raw)
                 if name != raw and re.match(r"^[\w./+-]+$", name):
                     edits.append((start, end, name))
-        form = self.command
-        for a, b, text in sorted(edits, reverse=True):
-            form = form[:a] + text + form[b:]
-        return form
+        forms = []
+        while edits:
+            kept, rest, last = [], [], -1
+            for edit in sorted(edits):
+                if edit[0] >= last:
+                    kept.append(edit)
+                    last = edit[1]
+                else:
+                    rest.append(edit)
+            form = self.command
+            for a, b, text in sorted(kept, reverse=True):
+                form = form[:a] + text + form[b:]
+            forms.append(form)
+            edits = rest
+        return forms or [self.command]
 
     def instruction_folder(self, path):
         for candidate in (path, resolved(path, self.base)):
@@ -1268,7 +1284,14 @@ def on_PreToolUse(payload, ctx):
 
 
 def _bash_verdict(bash, ctx):
-    form = bash.alias()
+    for form in bash.aliases():
+        verdict = _form_verdict(bash, ctx, form)
+        if verdict:
+            return verdict
+    return None
+
+
+def _form_verdict(bash, ctx, form):
     if any(_NAMES_INSTRUCTIONS.search(c) and bash_writes_secret_source(c)
            for c in inner_commands(form)):
         return {"deny": _INSTRUCTION_SECRET_REFUSAL}

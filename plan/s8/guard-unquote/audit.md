@@ -106,3 +106,16 @@ Result: exactly that one test failed (81 run). Reverted with `git checkout`; `gi
 ### Gate
 
 `python3 -B tests/run_parallel.py`: 57 modules, 1298 tests, 0 failures, 0 errors, 2 skipped.
+
+## Fix round
+
+Finding 1 fixed. `Bash.alias` is now `Bash.aliases`: two edits never cover the same text. The
+later edit is left out of the first form and goes into a further form, so each edit is checked on
+its own; `_bash_verdict` runs the checks on every form and a refusal of any stands (`alias()`
+stays, returning the first form). New test
+`test_a_quoted_command_name_that_is_the_instruction_file_still_checks_the_copy` holds both
+commands from the finding, fake secret built at run time. Watched allowed with the fix reverted
+(`CL"AUDE".md;cp secret.txt CLAUDE.md` allowed), refused with it. Finding 3's holes are left for
+the follow-up slice, as the task says.
+Gates: see the commit; `tests/run_parallel.py`, `SAY_ONCE_TEST_NO_GIT=1`, `tests/run-py39` and
+`./check` run green after the fix.

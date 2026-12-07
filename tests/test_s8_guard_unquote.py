@@ -164,6 +164,11 @@ class HookRefusesTheEscapes(ProjectCase):
         self.refused("cp 'a b.txt' CLAUDE.md")
         self.refused('cp "a b.txt" CL"AUDE".md')
 
+    def test_a_quoted_command_name_that_is_the_instruction_file_still_checks_the_copy(self):
+        self.make("secret.txt")
+        self.refused('CL"AUDE".md;cp secret.txt CLAUDE.md')
+        self.refused("C''L''A''U''D''E.md; cp secret.txt CLAUDE.md")
+
     def test_a_clean_copy_is_still_allowed(self):
         self.write("a b.txt", "nothing secret here\n")
         r = self.hook("PreToolUse", {"tool_name": "Bash",
