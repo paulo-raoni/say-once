@@ -64,6 +64,10 @@ those find. Only fixes after the freeze, no features.
   every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
   full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
   needed; rerun the macOS jobs on main if wanted.
+- Grading 3 scratchpad wipe (14:48:32 UTC): not say-once. The plugin deletes only inside its data
+  folder and `.say-once/`, the tests only their own temp folders, and no session ran a deleting
+  command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
+  scratchpad. Nested sessions now run in their own `mktemp -d` outside it.
 - Grading 3 triage closed: items 1-5 and the `--by` hint are fixed (#103-#106); items 6, 9, 10, 11 and
   the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
   (`git add && git commit` under a path rule) are not built before the freeze, as the triage
