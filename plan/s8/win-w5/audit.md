@@ -96,3 +96,62 @@ no python or bash process left on Windows, none on Linux. One failure of my own 
 - Product, `test_s8_redteam.BL3.test_link_target_outside_the_project`: `guard.unquote` removes backslashes in quoted native paths (guard is outside this lane).
 - Test, cannot be fixed without loosening: `test_hardening_1.H9PruneSessionFiles.test_session_start_prunes_old_files_only` (a link's own mtime cannot be set on Windows);
   `test_s8_said_by.SaidBy.test_non_printable_characters_are_refused` subtest `[cr]` (MSYS splits the argument at CR before Python sees it).
+
+## Landing review
+
+Reviewer: Opus 5.5, a fresh context that wrote neither the task, the critique nor the code. Read: TASK.md (Revision 1),
+the critique, this audit, and `git diff 25f0d37..HEAD` in full (product and every touched test file). Linux only;
+nothing run on Windows.
+
+**Verdict: land on the branch.** POSIX behaviour is unchanged, no assertion is loosened, removed or skipped, and nothing
+weakens secret handling. One product gap is worth a small fix before the decision point (finding 3).
+
+Checked against the diff:
+- `paths.from_bash` and `paths.data_root` return their input at the first `if` unless `flavour is ntpath`. On Linux
+  `os.path` is `posixpath`, so `/c/...` cannot be misread there (pinned by `BashWordsOnPosix` and `FromBash`). The
+  `data_root` regex matches only `[a-z]` before `:`, so a root with an upper-case drive keeps its digest, and a POSIX
+  root keeps `sha256(raw)[:16]` (pinned by `DataRoot`).
+- #92: `_cli_data_dir` is not in the diff. The digest is still computed once in `build_ctx` for both sides.
+- Tests: the symlink `os.sep` and `target_is_directory` changes are no-ops on POSIX, and every assert is the same (the
+  `endswith(os.path.join("docs","a.md"))` is the same string on POSIX). In `store_redteam.age` both callers pass regular
+  files, so the change gives the same `utime` on POSIX and never drops a link's own time. `run_parallel`: the stamps are
+  split per module and read into the same dict, and the same order asserts follow. `macos_links` and redteam BL3 add
+  `shlex.quote`, which leaves a temp path as it is. `packaging` adds `encoding="utf-8"` only.
+- `--said-by` refusal: the product check is `remember.py` `if not said_by_name.isprintable()`. `SaidByInProcess` tests
+  it in process.
+- Secret handling: no change under `secrets`, `guard` or `backstop`. The `enforce._segments` cd mapping (nt only) moves
+  a `/c/...` cwd inside the root, which makes the write check stricter, not looser.
+- `python3 -B tests/run_parallel.py`: 59 modules, 1359 tests, 0 failures, 0 errors, 19 skipped.
+
+Mutations (predictions written before each run; both on lines the executor did not mutate):
+- M-A: `scope.bash_touches` path words without `paths.from_bash`. Predicted: nothing fails on Linux. Result:
+  `test_s8_win_paths test_scope test_s8_macos_links test_hooks` ran 127 tests, OK, 17 skipped. As predicted (finding 2).
+- M-B: the `isprintable()` refusal in `remember.cmd_add` replaced by `if False:`. Predicted: the 4 subtests of
+  `SaidByInProcess` and `SaidBy.test_non_printable_characters_are_refused` fail, and nothing else in the module.
+  Result: those, 11 failure entries, the other tests green. This shows the new test hangs on the product check (with
+  the check gone, `cmd_add` returns 0), not on an incidental error.
+- Each was reverted with `git checkout` of the file. `git status --short` and `git diff --stat` were empty afterwards.
+
+Findings:
+1. **Nothing blocks landing on `feat/win-native`.** Fix wanted: none.
+2. **The new call sites are tested only on Windows.** On Linux, removing `from_bash` from `bash_touches` (M-A), or from
+   either `cd` line, fails nothing, because `BashWordsOnWindows` and `BashHookOnWindows` are nt-only. Fix wanted: none
+   in W5. The Windows CI column must run `test_s8_win_paths` and be seen green on those classes before the branch
+   reaches main, and the decision point should state that this guard exists on Windows only.
+3. **Product gap worth a small fix before the decision point (secret pre-check, not a regression):**
+   `guard.unquote` deletes every `'`, `"` and `\`. A quoted native path, `cp 'C:\...\outside.txt' CLAUDE.md`, then names
+   a file that does not exist, and guard's pre-check misses the secret (`BL3.test_link_target_outside_the_project`,
+   still failing on Windows). Fix wanted: a slice with `guard.py` in its boundary that makes `unquote` quote-aware (text
+   inside `'...'` is literal; inside `"..."` a `\` is kept unless it comes before `` $ ` " \ ``; outside quotes a `\`
+   escapes the next character). On POSIX this changes only words holding a `\` inside quotes, and it then names the
+   real file, so the check is stricter. Pin unchanged POSIX answers for words without a backslash, and give the slice a
+   C-70-style attack list. Whether it goes in before Tuesday is the author's call (it widens the boundary).
+4. **`store_redteam.FixRound.test_same_size_edit_with_mtime_put_back_is_rescanned` is an owner question.** On Windows,
+   `st_ctime` is the creation time. Fix wanted: add it to `plan/waiting-for-paulo.md` beside the 0600 and redact_b items
+   with one plain line: on Windows, a same-size edit with its mtime put back is not rescanned.
+5. **These failures are rightly left failing:** `test_hardening_1...prunes_old_files_only` (a link's own mtime cannot be
+   set on Windows, and dropping the call would loosen the test) and `SaidBy...[cr]` (MSYS splits at CR before Python;
+   the refusal itself is proven by `SaidByInProcess` and M-B). Fix wanted: none. The audit's own "not verified" line
+   stands: a CR inside a quoted word of a real Claude Code Bash string was not checked.
+6. **Minor:** `enforce._segments` calls `scope.paths.from_bash`, reaching through `scope`'s import. Fix wanted, next
+   time `enforce.py` is touched: import `paths` in `enforce` directly. Not blocking.
