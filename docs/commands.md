@@ -2,12 +2,10 @@
 
 Back to the [README](../README.md).
 
-## Commands
-
 | Command | What it does |
 |---|---|
 | `say-once add` | Save a rule, with `--text`, `--quote`, `--by`, and optional `--why`, scope, `--fails`, `--until-*`, `--anchor`, `--supersedes`, `--forbid`, `--said-by` |
-| `say-once list [--all]` | List the rules; `--all` adds retired, expired and superseded ones |
+| `say-once list [--all]` | List the rules; `--all` adds retired, expired, stale and superseded ones |
 | `say-once why <id> <reason>` | Set the reason of a saved rule; nothing else changes |
 | `say-once forget <id> [--why]` | Retire a rule; a rule that already ended is left as it is |
 | `say-once supersede <old> --by <new>` | Mark a rule as replaced, and print the CLAUDE.md block |

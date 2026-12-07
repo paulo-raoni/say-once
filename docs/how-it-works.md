@@ -26,7 +26,7 @@ flowchart TD
     strike1 -->|"broken again"| block["Block: every matching call is refused"]
     block -->|"you type /say-once:unblock"| shown
     saved -->|"condition met: date, branch merged or deleted, path appears or goes, PR merge said"| expired["Expired"]
-    saved -->|"an anchor path is gone"| stale["Stale"]
+    saved -->|"an anchor path is gone from the default branch"| stale["Stale"]
     stale -->|"the path is back"| saved
     saved -->|"forget"| retired["Retired"]
     saved -->|"supersede, or add --supersedes"| superseded["Superseded"]
@@ -96,7 +96,8 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   fast-forward, or when a branch that had commits of its own is deleted locally and on origin; a squash or rebase merge alone does not end it while the branch still exists.
 - **Plugin:** SessionStart, and UserPromptSubmit when git HEAD moved, check each rule's condition.
   A rule that has ended is marked `expired` and stops coming back. A rule whose `anchors` path is
-  gone is marked `stale`. A rule saved without `--anchor` anchors up to 3 existing files its text
+  gone from the default branch is marked `stale`, unless the path is ignored by git or the rule is
+  enforced; otherwise Claude is asked whether to update or retire it. A rule saved without `--anchor` anchors up to 3 existing files its text
   names (see "Anchors" under [the limits](limits.md#known-limits)). SessionStart also reads your hand-written CLAUDE.md and tells Claude to
   propose edits for paths in it that no longer exist (up to 5). A condition only you can judge
   (`--until-text`) is raised once per session until you retire the rule. Text like "until the
@@ -109,8 +110,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
   released", "is shipped" or "ships". The end shows at the next session start or commit, as "tag
   v2.3.0 exists".
 - **A pull request:** a rule held until "PR #42 is merged" ends when you say "PR #42 was merged" in a
-  message that is not a question and does not say "not yet" or put the merge behind "when", "if",
-  "once", "until" or "before".
+  message that is not a question and, in the sentence that says it, has no word such as "not",
+  "never", "yet", "will", "should", "may" or "revert" and no merge put behind "when", "if", "once",
+  "until" or "before".
 - **You see:** one line saying which rule ended and why, and a block change for CLAUDE.md.
   `say-once forget` on a rule that already ended changes nothing and says so, so the recorded reason
   of the end stays.
@@ -119,8 +121,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 
 - **You:** nothing. Claude runs `npm run lint` and the script does not exist.
 - **Plugin:** PostToolUseFailure and PostToolUse notice a command that cannot run here, and ask
-  Claude to save what works with `say-once add --fails "npm run lint"`. A failing test run that is
-  piped to `tail` or similar still exits 0, so its output is read for the failure instead. In a
+  Claude to save what works with `say-once add --fails "npm run lint"`. A failing test run
+  that is piped to `tail` or similar still exits 0; its test-runner result is not read as a
+  failure, only a cannot-run marker in the output (such as "Missing script") is. In a
   later session, PreToolUse refuses a command matching that prefix once, with the lesson. Only the
   command's leading words are kept. The error text is never stored. A Python run that dies with
   "attempted relative import with no known parent package" counts as a command that does not work

@@ -97,8 +97,8 @@ Every hook runs a program on every tool call, on machines the plugin does not co
 runtime has to be there already and need no install step. say-once is Python 3.9 or later, standard
 library only: no packages to install, nothing to download. Claude Code ships as a native binary, so
 Node is not guaranteed, and on macOS the Command Line Tools that git needs also bring Python 3. The
-wrapper `bin/say-once` finds a Python 3.9+, and without one every hook exits 0 and says
-"say-once is off". The record of this choice is
+wrapper `bin/say-once` finds a Python 3.9+, and without one every hook exits 0 and prints
+nothing, except SessionStart, which says "say-once is off". The record of this choice is
 [ADR 0002](adr/0002-python-stdlib-runtime.md).
 
 ## Hook timings
@@ -124,5 +124,5 @@ runs, in milliseconds. "Before" is main at 78cda12; "after" is the PR's branch (
   Every other row was under 200 ms in that run.
 - The noise on this machine is large: the same row varied between 100 and 190 ms. Read the table
   for the direction, not for a single number.
-- The numbers predate the later refactors and fixes (PRs #50 to #57); nobody measured again.
+- The numbers predate the later refactors and fixes (PRs #50 to #57 and others since); nobody measured again.
   Source: `plan/s8/perf/audit.md`.

@@ -22,9 +22,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 **Reminders and blocks**
 - A rule scoped to a command refuses that exact command once per session, unless the rule plainly
   recommends it: a rule on `npm test` whose whole text is "Use `npm test`" (or "Use `npm test`, not
-  `yarn test`") lets the first bare `npm test` through, with the rule shown as context. Any other
-  wording of a rule on `npm test` that says "use npm test" still refuses it once. A longer command
-  that the rule's text names runs at once.
+  `yarn test`") lets the first bare `npm test` through, with the rule shown as context. Any wording
+  outside the plain shapes (listed in [How it works](how-it-works.md#2-bring-it-back-where-it-belongs))
+  still refuses it once. A longer command that the rule's text names and recommends runs at once; one
+  it forbids does not ("Never run `npm test -- --ci`" still refuses it).
 - A recommendation followed by one bare word that is really a condition, such as "Use `npm test`,
   not yet" or "Use `npm test`, not locally", is read as "use it, not <that word>" and goes through
   on first use.
@@ -131,8 +132,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 **Secrets**
 - Plain-language phrasings are best effort: `user:X@host` without a scheme and "api key (X)" are
-  not caught. A `Bearer` token of 8 to 19 letters in one case with no digit is read as prose and
-  kept, as are a quoted token, `BEARER` in capitals and `Bearer: tok`; a token of 20 or more
+  not caught. A `Bearer` token of 8 to 19 letters in lower case or Capitalized, with no digit, is read as prose
+  and kept, as are a quoted token, `BEARER` in capitals and `Bearer: tok`; a token of 20 or more
   characters is always scrubbed. Prose with a digit after `Bearer` is scrubbed too, which
   over-scrubs.
 - A secret behind another name is scrubbed: `config: DB_PASSWORD=...`, `env:GITHUB_TOKEN=...` and a
@@ -177,7 +178,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   `! rm -rf .say-once`, `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's
   `${ cmd; }`.
 - The guard reads a file that a command copies or links into an instruction file only when the
-  command names it plainly: not through a glob, a variable or after `cd`, not what a program prints,
+  command names it plainly: not through a glob or after `cd` (a command that names the file through a variable is
+  refused instead), not what a program prints,
   not through grouping or `bash -c` (`(cat notes.txt) >> CLAUDE.md`, `bash -c 'cp notes.txt
   CLAUDE.md'`), and only up to 256 KiB of each file. The forms `sort --o=CLAUDE.md a.txt`,
   `sed s/a/b/ CLAUDE.md --in-pl` and `ls >&1/../CLAUDE.md` also get past it. The backstop catches
@@ -201,7 +203,8 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - `say-once status` does not say when the project root does not exist, and does not count rule files
   it could not read; "Hooks ran this session: yes" only means `SAY_ONCE_PROJECT` is set, which a
   person can also set by hand. Written rules (from CLAUDE.md) are not in its counts.
-- Without Python 3.9+, `say-once` exits 0 silently; the planned one-line message and exit 1 for the
+- Without Python 3.9+, `say-once` exits 0 silently, except `say-once status`, which prints one line
+  saying so; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
 
@@ -210,7 +213,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - Stale detection for learned rules is partly built: a learned rule (`--fails`) is anchored to the
   files its text names, so a rename can mark it stale. A rule whose text names no existing file has no anchor and is never
   marked stale. A rule that gets a stored check or a block is not marked stale either; it stays
-  enforced. Nothing in this README describes the rest as working.
+  enforced. Nothing on this page describes the rest as working.
 
 ## Troubleshooting
 

@@ -32,8 +32,8 @@ say-once@say-once (scope: user)", and `claude plugin list` showed it enabled.
 
 Not verified yet: the in-session `/plugin` forms (`/plugin marketplace add paulo-raoni/say-once`,
 then `/plugin install say-once@say-once`, and `/plugin install say-once --marketplace
-paulo-raoni/say-once`). They need a signed-in interactive session, so the owner tests them on
-Monday; use the shell forms until then.
+paulo-raoni/say-once`). They need a signed-in interactive session and were not run; use the shell
+forms.
 
 **Native Windows: not yet. On Windows, use WSL2, where it works.** On native Windows without Git
 Bash, every hook exits 0 and prints nothing, so no tool call is blocked and say-once is off; this
@@ -41,7 +41,7 @@ was run in real PowerShell 5.1 and 7, not yet inside Claude Code
 ([ADR 0018](docs/adr/0018-hooks-polyglot-line.md)). With Git Bash it is not supported (it needs
 `fcntl`). Native Windows support is planned on its own branch, `feat/win-native`.
 
-Start a new session after installing. Built for macOS and Linux; the tests run on both in CI, and live runs were on Linux (WSL2). It needs
+Built for macOS and Linux; the tests run on both in CI, and live runs were on Linux (WSL2). It needs
 Python 3.9 or later; details and the other requirements are in [Troubleshooting](#troubleshooting).
 
 To try it without installing, clone this repo and run `./try-plugin <folder>`: Claude starts in that

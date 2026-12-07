@@ -225,3 +225,38 @@ fixing them in a follow-up docs slice rather than widening this one. That is the
 ### Verdict: fix
 Fix findings 1 and 2, two one-line changes in docs/limits.md, then land. Findings 3 to 13 were
 already false on main. They go to a follow-up docs slice unless the planner chooses to fold them in.
+
+## Fix round (Revision 2)
+
+Executor: Sonnet 5.5 (`claude-sonnet-5-5`). README and docs pages only; each sentence checked against the
+code named in the review (`scope.py`, `expire.py` `_NOT_DONE` and the stale branch near line 778,
+`failures.py` `_RUNNER_RESULT`, `bin/say-once`, `secrets.scrub` run on a 20-character hash and on an
+all-capitals `Bearer` token).
+
+| Finding | Fix |
+|---|---|
+| 1 | limits.md: "any wording outside the plain shapes" (linked to How it works) |
+| 2 | limits.md: "on this page" |
+| 3 | how-it-works.md: the PR end names the per-sentence blocking words (not, never, yet, will, should, may, revert) |
+| 4 | how-it-works.md and the diagram edge: stale only when the path is gone from the default branch, not ignored and the rule not enforced; else Claude asks |
+| 5 | how-it-works.md: a piped failing test run is not read; only a cannot-run marker is |
+| 6 | storage.md: only SessionStart says "say-once is off"; other hooks print nothing |
+| 7 | storage.md: "PRs #50 to #57 and others since" |
+| 8 | secrets.md: without git, up to 20 hex characters stay readable, 24 or more are redacted |
+| 9 | commands.md: `--all` adds stale too |
+| 10 | limits.md: a longer command runs at once only when the text recommends it |
+| 11 | limits.md: `say-once status` prints the off line |
+| 12 | limits.md: the kept Bearer case is lower case or Capitalized |
+| 13 | limits.md: a variable is refused, not let through |
+| minor | duplicate H2 removed from secrets.md and commands.md; "Start a new session" said once; "owner tests them on Monday" now "were not run"; line counts below |
+
+Follow-up (product text, not changed): `solution/commands/rules.md` and the `say-once --help` text give the
+same incomplete `--all` list (stale is missing).
+
+Line counts now: README 154, how-it-works 164, commands 24, secrets 43, storage 128, permissions 19,
+verified 29, limits 235, design 25 (the first table above is a few lines low).
+
+Re-run: nothing-lost 145 units, 123 matched, 22 unmatched: the original 9 plus the rewrites in this table
+(Install not-verified paragraph, "Start a new session" paragraph, Mermaid edge, jobs 3 and 4, the commands
+`list` row, Secrets bullets, Why Python, the timings note, and the limits groups that carry a fixed sentence);
+none is a dropped paragraph. Links: 52 checked, 0 bad. `./check` all PASS; `git merge-tree` clean.
