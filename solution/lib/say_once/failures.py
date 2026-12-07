@@ -595,8 +595,8 @@ def on_PostToolUseFailure(payload, ctx):
 def _failed_segment(segs, error):
     """The segment of a failed command that did not work here, or None.
 
-    A segment the error names (`attribute`'s markers) wins; several that run the same command
-    are the first of them, where the shell stopped. A name that points at a read-only or
+    A segment the error names (`attribute`'s markers) wins; several named are the first one
+    that is not read-only. A name that points at a read-only or
     ambiguous segment guesses nothing else. When the error names none, a line that starts with
     the word of a read-only, skip or helper segment and a colon (`ls: cannot access`,
     `bash: line 1: cd: x`) says that segment failed, and nothing else is guessed. Else it is the
@@ -607,9 +607,7 @@ def _failed_segment(segs, error):
     names = _names(text)
     hits = [w for w in segs if any(_names_segment(k, n, w) for k, n in names)]
     if hits:
-        if len({_first_word(w) for w in hits}) != 1 or is_read_only(hits[0]):
-            return None
-        return hits[0]
+        return next((w for w in hits if not is_read_only(w)), None)
     real = [w for w in segs if _strip_env(w) and _first_word(w) not in _SKIP_SEGMENT
             and _first_word(w) != "say-once"]
     candidates = [w for w in real if not is_read_only(w) and _first_word(w) not in _HELPERS]

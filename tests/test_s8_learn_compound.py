@@ -119,6 +119,16 @@ SAME_AS_MAIN = (
     ("python3 app.py | cut -d, -f1", IMPORT_ERROR),
     ("python3 app.py | xargs echo", IMPORT_ERROR),
     ("npm test", _bash("npm")),
+    ("uv run pytest || python3 -m pytest",
+     "Exit code 127\nbash: line 1: uv: command not found\n"
+     "/usr/bin/python3: No module named pytest"),
+    ("npm test || yarn test",
+     "Exit code 127\nbash: line 1: npm: command not found\nbash: line 1: yarn: command not found"),
+    ("python3 -m pytest || pytest",
+     "Exit code 127\n/usr/bin/python3: No module named pytest\n"
+     "bash: line 1: pytest: command not found"),
+    ("pnpm test || npm test",
+     "Exit code 127\nbash: line 1: pnpm: command not found\nbash: line 1: npm: command not found"),
     ("npm run lint; python3 app/cli.py hello", IMPORT_ERROR),
 )
 
@@ -151,8 +161,11 @@ class ShellBuiltinFailed(HookCase):
                  "Exit code 1\nbash: line 1: source: .venv/bin/activate: No such file or "
                  "directory"),
                 (". .venv/bin/activate && pytest",
-                 "Exit code 1\nbash: line 1: .: .venv/bin/activate: No such file or directory")):
+                 "Exit code 1\nbash: line 1: .: .venv/bin/activate: No such file or directory"),
+                ("cd nope && npm test",
+                 "Exit code 1\nbash: line 1: cd: nope: No such file or directory")):
             with self.subTest(command=command, error=error):
+                self.setUp()  # a signature is nudged once per session: dedup hides nothing
                 self.assertIsNone(self.failed(command, error))
 
 

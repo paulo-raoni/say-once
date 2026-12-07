@@ -102,7 +102,7 @@ npm test`, `pip install ... && python3`, `./gradlew build && ./gradlew test`, `n
 python3`) and leave the same-tool shapes green; result matched, 5 failures. Reverted; `git diff`
 against the working copy shows nothing left. Replaced my own round-one test
 `test_two_runners_stay_ambiguous` (it pinned the silence the decision removes); no existing test
-changed. Gates: see the commit.
+changed. Gates (fix round, first commit): 1349 tests, 0 failures, `./check` All good.
 
 ## Re-review
 
@@ -156,3 +156,10 @@ better, but one common shape is still quieter than main: a fallback chain where 
 9. **Gates.** `python3 -B tests/run_parallel.py` on the clean branch: 59 modules, 1349 tests,
    0 failures, 2 skipped. `./check` not run by the reviewer. The fix round says "Gates: see the
    commit", but the commit message records no gate results.
+
+Revision 3: several different commands named by the error now give the first one that is not
+read-only (never None), so `uv run pytest || python3 -m pytest`, `npm test || yarn test`,
+`python3 -m pytest || pytest`, `pnpm test || npm test` match main (4 shapes added to the same-as-main
+helper, failing on the previous commit); the `cd`/`source` test resets state per subtest (5 subtests)
+and the shell-prefix-strip mutation fails all five. Gates: `run_parallel` 59 modules, 1349 tests, 0
+failures, 2 skipped; `./check` All good.
