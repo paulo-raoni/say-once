@@ -223,7 +223,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
 - **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0 (`say-once status` alone prints
-  one line saying so); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
+  one line saying so, "say-once is off: Python 3.9+ not found. See Troubleshooting in the README"); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
   "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session. A Python that is too old is skipped: the entry checks its own
   version and hands back to the wrapper, which tries the next one. A `python3` that is executable but

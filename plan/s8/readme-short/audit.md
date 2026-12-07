@@ -1,6 +1,6 @@
 # Audit: README short
 
-README: 172 lines / 1,609 words before; 91 lines / 708 words after. Merge of origin/main: already up to
+README: 172 lines / 1,609 words before; see Revision 2 below for the final count. Merge of origin/main: already up to
 date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (was 1,339).
 
 ## Facts: old README line, new home
@@ -33,7 +33,7 @@ date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (w
 | Hooks state in data folder; `rulepaths.json` (108-109) | README (data folder); docs/storage.md table (existing) |
 | `.say-once/written/` holds id, mode, strikes (109-110) | docs/storage.md table (existing) |
 | Two lines to `CLAUDE_ENV_FILE` (110-111) | docs/storage.md table (existing) |
-| Never writes CLAUDE.md; Edit or Write (111-112) | README (never edits; Claude proposes); docs/storage.md line 15 and how-it-works |
+| Never writes CLAUDE.md; Edit or Write (111-112) | README (never edits; Claude proposes); "Edit (or Write, if there is no CLAUDE.md yet)" added at docs/storage.md:38 |
 | What it writes link (112-113) | README What it writes |
 | No network, no model calls (115-116) | README; docs/storage.md#network |
 | Secrets scrubbed (116) | README; docs/secrets.md |
@@ -71,3 +71,11 @@ date (88ae0c0). Test count measured fresh: 1,353 tests, 60 modules, 2 skipped (w
 - feat/win-native: its Windows text belongs in docs/verified.md (Operating system row) and docs/limits.md Troubleshooting "Needs".
 - The README is 91 lines, not 70: the six-jobs table (8 lines) and badges alone are 15.
 - Not verified by me: the "Claude usually declines" behaviour (moved as written, a hedged claim).
+
+## Revision 2
+
+- Fixed the lost fact: docs/storage.md:38 now says Edit (or Write, if there is no CLAUDE.md yet).
+- docs/limits.md Troubleshooting now quotes the exact "say-once is off: Python 3.9+ not found. See Troubleshooting in the README" line.
+- README secrets line now says "scrubbed before anything is stored, and from what it shows" (docs/secrets.md: scrubbed before storing, and again before most output).
+- Cuts: the "each job links" line, the permissions pointer in Try it, the lines after the table (now two), More folded to one paragraph (storage and secrets links kept inline only), "on purpose" folded into the limit line.
+- Clarity: data folder named (`~/.claude/plugins/data/`, as docs/storage.md:42); "strikes" and "superseded" and "backticked" removed from the README (table rows 1, 5, 6 reworded: row 1 no longer uses pnpm, row 5 says "after an npm rule ... replaced"); pnpm now appears twice.

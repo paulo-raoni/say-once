@@ -26,8 +26,7 @@ and was not verified is in [Verified](docs/verified.md).
 ## Try it
 
 1. Start a new session in a project and run `/say-once:status`. It shows the Python it uses, the
-   project folder and the rule counts. Before you save the first rule, read
-   [what Claude Code asks you](docs/permissions.md).
+   project folder and the rule counts.
 2. Say: "From now on we use pnpm, because the lockfile is shared." Claude saves it with `say-once add`
    through Bash.
 3. Run `/say-once:rules` to see the rule, who said it, when and why.
@@ -36,38 +35,35 @@ and was not verified is in [Verified](docs/verified.md).
 
 ## The six jobs
 
-Each job links to its full section in [How it works](docs/how-it-works.md).
-
 | Job | One example |
 |---|---|
-| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on we use pnpm, the lockfile is shared"; later, "what did we agree?" names who said it, when and why. |
+| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on tests go next to the code, it is the team style"; later, "what did we agree?" names who said it, when and why. |
 | [2. Bring it back where it belongs](docs/how-it-works.md#2-bring-it-back-where-it-belongs) | A rule saved for `generated/**` joins Claude's context when it reads or edits a file there, and does not appear for work in `server/`. |
 | [3. End it when its condition is met](docs/how-it-works.md#3-end-it-when-its-condition-is-met) | "Until the redesign branch is merged, keep the old layout" ends when that branch is merged. |
 | [4. Learn from failures](docs/how-it-works.md#4-learn-from-failures) | Claude runs `npm run lint`, the script does not exist, and it is asked to save what works; next week the same command is refused once with the lesson. |
-| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
-| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
+| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after an npm rule: say-once points at the contradiction and the old rule is replaced, so CLAUDE.md holds one line, not two. |
+| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn count as two breaks, and the third edit is refused until you lift the block. |
 
-Rules move through saving, recalling, strikes, blocks and endings: see the
-[diagram](docs/how-it-works.md#a-rules-life). Lines you already wrote in CLAUDE.md that forbid a
-backticked command or path are enforced too, without saving them again.
+How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-rules-life). Lines you
+already wrote in CLAUDE.md that forbid a command or path in backquotes are enforced too.
 
 ## What it writes
 
 - Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them.
-- Its own state goes to the plugin data folder.
+- Its own state goes to the plugin data folder, under `~/.claude/plugins/data/`.
 - It never edits `CLAUDE.md` itself: Claude proposes the change and you accept it.
 
-It makes no network calls and no model calls. Secrets are scrubbed before anything is stored or
-printed. More: [What it writes](docs/storage.md#what-it-writes-and-where),
-[Network](docs/storage.md#network), [Secrets](docs/secrets.md).
+It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from
+what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where),
+[Network](docs/storage.md#network) and [Secrets](docs/secrets.md).
 
 ## Limits
 
 - A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
 - A rule held until anything other than a branch, a date, a path, a pull request or a git tag is not
   ended by the plugin; it asks you once per session.
-- A command rule that Claude always obeys never reaches a block: a refused attempt is not a break.
-  This is on purpose.
+- A command rule that Claude always obeys never reaches a block, on purpose: a refused attempt is
+  not a break.
 
 Keep only rules in `.say-once/`. All the limits are in [Known limits](docs/limits.md#known-limits).
 
@@ -79,12 +75,9 @@ off" at session start. Install Python 3.9 or later, then start a new session. Ev
 
 ## More
 
-- [How it works](docs/how-it-works.md), with the diagram and the six jobs in full
-- [Commands](docs/commands.md) and [permission prompts](docs/permissions.md)
-- [Secrets](docs/secrets.md) and [what it writes, network, hook timings](docs/storage.md)
-- [Known limits and troubleshooting](docs/limits.md) and [what was verified](docs/verified.md)
-- [Design decisions, uninstall, how it is built](docs/design.md); the decision records are in
-  [`docs/adr/`](docs/adr/README.md)
+[How it works](docs/how-it-works.md), [commands](docs/commands.md) and
+[permission prompts](docs/permissions.md), [known limits and troubleshooting](docs/limits.md), [design
+decisions, uninstall, how it is built](docs/design.md) and the [decision records](docs/adr/README.md).
 
 ## License
 
