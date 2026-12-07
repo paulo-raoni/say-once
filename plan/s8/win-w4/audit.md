@@ -123,3 +123,54 @@ the timing flake; `test_macos_links...test_bash_through_the_link`: a Bash comman
 commands are not mapped to `C:/...`, so a scoped rule is not shown for such a Bash call (a Read/Write/Edit/Glob/Grep
 call is). Digest of the raw root (above). Owner: the data-folder question (section 1).
 Not verified: CI's Windows column, macOS, Python 3.9 on Windows, a hook run by real Claude Code.
+
+## Landing review
+
+Reviewer model: Opus 5.5, a fresh context that did not write W4 (C-04). Read TASK.md (Revision 1 wins), the
+critique, this audit (as a claim), and `git diff 126148f..HEAD` in full. Nothing run on Windows.
+
+**Verdict: fix round** (one secret-handling divergence, small and local; everything else may land as it is).
+
+Checked and true:
+- POSIX `relpath_of`: `_relpath_posix` is the old body byte for byte; `paths._clean` equals `scope._clean`;
+  `_bases` defaults to `os.path`, as before; the nt branch is reachable on Linux only through `flavour=ntpath`,
+  which only `test_s8_win_paths` passes. backstop `_shown`, expire `_index`/`path_token`, remember: identity on
+  POSIX (`to_rule_form` returns its input, `fold` is the identity, `nt` branches skipped). guard, written, main
+  untouched. Scrubber: `_is_nt()` is evaluated first, so on POSIX no new `_kept_path` call and no new stat.
+- Tests: no assertion removed, loosened or method-changed. The 4 changed expected values keep POSIX byte-identical
+  (`^/x/[0-9a-f]{16}$`; `^Python: /\S+ 3\.\d+\.\d+$`; `shlex.quote` of a safe temp path is the path itself), and
+  none calls the code under test (`os.path.join`, `re.escape`, stdlib `shlex.quote`). The Windows status regex
+  (`.+` for a path that may hold spaces) applies on nt only. New skips sit on new classes only, as finding 8 asked.
+- `CLAUDE_PROJECT_DIR` clearing: `main.project_root` reads it before `SAY_ONCE_PROJECT`; in a real session both
+  name the same project, so the precedence is not a product bug and clearing it in `ProjectCase.setUp` hides
+  none. Shown: the full suite with `CLAUDE_PROJECT_DIR` set to an empty outside folder, green, folder still empty.
+- `MSYS=noglob` (question 4): not a W4 finding. The extra MSYS glob only happens when a native program starts
+  Git Bash with an argument list (the tests' `subprocess`); Claude Code hands Git Bash one `-c` command string,
+  and the wrapper starts native Python, which MSYS never globs. Separately, and on every OS, Bash itself expands an
+  unquoted `--path web/**` before say-once sees it; README quotes its examples, SKILL.md shows `--path <glob>`
+  without saying to quote. That is older than W4 and outside it: an owner item (below), not a reason to block.
+- Gate run once: `python3 -B tests/run_parallel.py` (with the outer `CLAUDE_PROJECT_DIR` above): 59 modules,
+  1341 tests, 0 failures, 0 errors, 14 skipped.
+
+Mutation (a line the executor did not touch), prediction written first: in `paths._relpath_nt`,
+`folded.startswith(fbase.rstrip("/") + "/")` loses its `+ "/"` (the root's prefix trap). Predicted: on Linux
+exactly one failure, `NtRelpath.test_outside_the_root_is_none`, subtest `C:\projx\a.py`; everything else green
+(nothing else reaches the nt branch on Linux). Result on `test_s8_win_paths`, `test_scope`,
+`test_s8_macos_links`: exactly that one failure (93 tests). Reverted from a copy; `git status` and `git diff`
+of the file empty; module green again.
+
+Findings:
+1. **Secret kept on Windows that POSIX redacts for the same `/` path (fix wanted).** The nt branch of
+   `_entropic_run` calls `_kept_path(prefix, [run], 0)`; when the run holds `=`, `_kept_path` drops the prefix and
+   asks only about the part after `=` at the project root. So with a folder `<root>/<RND>` and no
+   `cache\v=<RND>`, the text `cache\v=<RND>` (and `cache\v=<RND>\x`) is kept on nt, while `cache/v=<RND>` is
+   `cache/[secret]` on POSIX. Reproduced on Linux with `secrets._is_nt` patched to True (the `=` branch never
+   uses the `\` path, so no Windows needed). It breaks Revision 1's "the path as written" and finding 2 (ii).
+   Fix: the nt keep does not apply to a run holding `=` (fail closed), or asks about the path as written with the
+   prefix kept; plus a test that runs on every OS with `_is_nt` patched: `cache\v=<RND>` with `<root>/<RND>`
+   existing is redacted, watched failing against today's code.
+2. **The executor's mutation 1 was not watched on Windows (to do in W5's Windows loop).** On Linux only
+   `RuleForm.test_on_windows_a_backslash_becomes_a_slash` catches it; the predicted Windows failures (auto_anchor 6,
+   backstop and expire hints) are claims. Fix: run that mutation once in the next Windows loop and record it.
+3. **Owner item, not W4: say to quote the glob.** SKILL.md's `--path <glob>` gives no quoting; Bash on any OS
+   expands `web/**` when the folder exists. Fix: one line in SKILL.md (`--path 'web/**'`, quoted), its own slice.
