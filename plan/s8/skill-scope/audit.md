@@ -13,3 +13,41 @@ strings, so secrets.own_text does not grow (this check failed on my first wordin
 
 Gates: tests/run_parallel.py green (1343 tests, 0 failures); ./check "All good".
 Only a live run shows whether models follow the new SKILL.md text.
+
+## Landing review
+
+Reviewer: Opus 5.5, independent of the executor, 2026-12-07. Read TASK.md (Revision 1), the
+critique's "skill-scope" section and `git diff origin/main..HEAD` (base 484691c, still origin/main).
+
+Verdict: **land.** Findings 3 and 4 are test gaps worth a later fix, not blockers.
+
+1. SKILL.md: the convention text extends the existing unscoped line (critique 1) and carries the
+   keyword clause (critique 2). It matches the code: `keyword_in` is checked against the prompt
+   only (`scope.py:636`), whole word, case-insensitive; "exact word" is close enough. No other
+   SKILL.md line or `docs/how-it-works.md` says otherwise. Plain and correct.
+2. Error text: only for `prog == "say-once add"` and `--by`; it names the option and the two
+   choices (`person`, `claude`, as in `remember.py:236`), never the rejected value, no secret.
+   `supersede --by` (`tidy.py:416`) is untouched and prints no hint (checked by test and by M1).
+3. `own_text` is not literally unchanged, and the test does not prove that it is. Compared
+   main's and this branch's `own_text` (all modules loaded): every word of the hint was already
+   present, but 13 new minimal substrings of 24 chars or less appear, all spanning a space or a
+   `;` (e.g. " the na", "oes i", "d it g"). A short `.env` value holding one of those (say, the
+   literal "the name") was scrubbed on main and now passes. No space-free substring is new, so
+   no token-shaped secret is affected; the risk is negligible, but the audit's "does not grow"
+   is a word-level claim, not a substring one.
+4. `test_hint_adds_no_word_to_own_text` checks the test's own `HINT` constant, not the string in
+   `cli.py`. Mutation M2 below changed the hint in `cli.py` to "the name of someone who decided
+   it" ("someone" is not in the plugin's words, per the critique): all four new tests stayed
+   green. The check cannot fail on a change to the code it guards. Fix later: read the hint from
+   the real stderr of `add --by x` and check it against `own_text` of the other modules.
+5. Every other new test can fail: the SKILL.md test needs text main lacks; the add test needs the
+   hint; the supersede test failed under M1.
+6. Mutations, predictions written first (scratch, now removed).
+   M1: dropped `self.prog == "say-once add" and` from the condition. Predicted: only
+   `test_supersede_by_has_no_hint` fails. Result: exactly that one failed.
+   M2: as in finding 4. Predicted: all four green (the gap). Result: all four green.
+   Both reverted with `git checkout -- solution/lib/say_once/cli.py`; `git status --short` empty
+   and `git diff origin/main..HEAD --stat` unchanged (4 files, 79+/1-).
+7. `python3 -B tests/run_parallel.py`: 59 modules, 1343 tests, 0 failures, 0 errors, 2 skipped
+   (none in the new file). `./check` not run by me. The diff holds no secret.
+8. Only a live run shows whether models follow the new SKILL.md text; not checked here.
