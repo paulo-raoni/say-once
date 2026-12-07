@@ -141,3 +141,63 @@ refused once as on main, for example "Use `npm publish` for releases" (pinned as
 
 Gates: suite 1167 tests, 58.5 s (under 60 s, thin margin; the review measured 54 s on a quieter
 machine), see the report for the other gates.
+
+## Re-review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), the landing reviewer above, on the fix round e93cfdc and
+bac5452 against origin/main 97ffd23. Method: `scope.recommends` of origin/main and of this branch
+side by side on 232 texts (the landing review's 188, rebuilt, plus 44 aimed at the allow-list), the
+same 226 texts again with a command longer than the prefix, and the real `solution/bin/say-once
+hook PreToolUse` on throwaway projects with a scratch `CLAUDE_PLUGIN_DATA` for six of them.
+
+1. **Every text of the landing review now refuses once, as on main.** Of the 188 earlier texts,
+   none that main refuses goes through here (findings 1 to 4 of the landing review are closed);
+   real hook: "Use `npm publish`, not `yarn publish` (only after approval)" denied once.
+2. **The bare-word alternative slot lets a condition through.** `_ALT` accepts any one word after
+   "not" / "instead of" / "rather than", so the word can be a time, a place or a manner. Refused
+   once on main, allowed on first use here: "Use `npm publish` not yet" (also "not yet.", ", not
+   yet"), "not now", "not today", "not anymore", "not ever", "not again", "not here", "Run `npm
+   publish` not locally", "not manually", "Run `git push`, not unreviewed", "Run `git push` not
+   to-main", "not on-fridays", "Prefer `npm publish` not yet". Real hook, denied on main and
+   context only here: "Run `npm publish` not locally", "Use `npm publish`, not yet", "Run `git
+   push`, not unreviewed". The backticked slot also carries words: "Use `npm publish` not `before
+   approval`" and "Use `npm publish`, not `yarn publish, and only after approval`" go through
+   (contrived, low risk). This follows Revision 2's own spec (a bare word of letters, digits, `.`,
+   `-`, `_`), so it is the task's gap, not the executor's. No closed form keeps the grading case
+   "not Jest": a capital letter does not help ("not Friday"). The choice is the task author's (and,
+   for the risk, the owner's): a small stop-list for the bare word (yet, now, today, tomorrow,
+   anymore, ever, again, here, there, words ending in -ly or starting with un-, hyphenated words,
+   weekdays), or accept and name it as the known limit. Harmless and allowed: "instead of asking",
+   "rather than wait", "not `--force`".
+3. **The wanted texts go through.** "Run them with `npm test`, not Jest" (with or without the
+   period), "Run it with `npm test`", "Use `npm publish`", "Use `npm publish`, not `yarn publish`",
+   "Instead of yarn, use `npm publish`", "Use `git push --force-with-lease`, not `git push
+   --force`"; real hook: the grading case and "Use `npm publish`" give context, no deny. Refused
+   once now that round 1 allowed (safe, possibly annoying, per Revision 2): an unquoted or
+   double-quoted command ("Use npm publish", "Use \"npm publish\""), "(not Jest)", "- not Jest",
+   "; not Jest", "not jest or mocha".
+4. **The longer-than-prefix path did not regress.** The same 226 texts with a command longer than
+   the prefix give the same answer on main and here, every one. The equal-length early return is
+   the only change on that path.
+5. **No dead code left.** `_CONDITION_WORDS`, `_CONDITION_PHRASES`, `_CONDITION_AFTER`,
+   `_ALTERNATIVE` and `_plain_recommendation` are gone with no reference in `solution/` or
+   `tests/`; `_POSITIVE`, `_BEFORE_BAN`, `_AFTER_BAN`, `_OPENERS`, `_NEAREST`, `_words_of` and
+   `_recommended_at` are still used by the longer path. One stale text: the `recommends` docstring
+   still describes the nearest-word and ban-word checks as applying to every length; at equal
+   length only `_plain_shape` decides. Minor.
+6. **Reviewer mutation R2** (not the executor's trailing `.*` nor the alternative guard): the
+   optional "(them|it) with " group removed from `core`. Prediction written first: exactly 3
+   failures, `test_the_allowed_shapes`, `test_run_them_with_npm_test_not_jest`,
+   `test_the_recommended_command_equal_to_the_prefix`. Result: exactly those 3 of 1167. Reverted;
+   `git status` clean, `git diff` empty.
+7. **Gates.** Suite, `time python3 -B -m unittest discover -s tests`, scratch data, load average
+   0.9 to 1.9: 1167 tests OK (2 skipped), 52.6 s wall twice, under 60 s. `./check`: all good.
+   `git merge-tree --write-tree origin/main HEAD`: exit 0, tree 7f9862c, no conflict. Secret search
+   of the diff: nothing (one hit is the words "Secret search" in this audit). Not re-run by me:
+   `tests/run-py39`, `SAY_ONCE_TEST_NO_GIT=1`.
+
+**Verdict: do not land as it is.** Finding 2 lets "Run `npm publish` not locally" and "Use `npm
+publish`, not yet" through on first use where main refused them, and the owner ruled that a
+conditional or forbidding rule still refuses once. It is a gap in Revision 2's spec: the task author
+either adds a stop-list for the bare word (small, then land) or the owner accepts it as a named known
+limit (then land as it is, with the audit's limit rewritten to say so).
