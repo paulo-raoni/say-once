@@ -52,3 +52,30 @@ report; never stage output.
 - Size: report it. Over 100 MB: stop before committing and report.
 - Gates: `./check`; the suite. Commit `docs: a three-minute demo video from real sessions`. Clean
   tree; no push.
+
+---
+
+## Revision 1 (author, after `critique.md`, verdict accept with changes; this section wins)
+
+Read `/home/raoni/projects/say-once/plan/s8/demo-video/critique.md` (main checkout, read-only) and
+apply every finding, with its corrected scene rows and setup. Decisions:
+- One demo project per scene (scene 5 continues scene 1), each `git init -b main` in a `mktemp -d`
+  outside the shared scratchpad. Default permission mode only in scene 1; after that acceptEdits
+  plus an allow list, so the prompts are the same in every take.
+- What a viewer can see is prompts, tool calls, refusals and Claude's words; hook context is not on
+  screen. Scenes show the effect (Claude citing or declining), as the critique rewrites them.
+- Scene 3: ask Claude "Is the old-layout rule still in force?" in a new session after the merge.
+- Scene 4: `npm_config_logs_max=0` so no npm log path appears; the next-session prompt is "Run `npm
+  run lint` exactly as written"; caption whatever happens.
+- Scene 5: reworded as the critique says ("Actually, use yarn, because ..."), showing what really
+  happens (a replaced rule and one line in CLAUDE.md).
+- Scene 6: two `say-once strike` commands typed in the shell, on screen, with a caption "two strikes
+  recorded by hand to fit the time"; then the refusal; then `/say-once:unblock` with the id filled
+  in by `record.sh` from a template.
+- Scene 7: the made-up key `PAYKEY-7Hq2Lm9Xv4Rt8Zp1Wn6Ks3Jd`; the grep line prints "not stored"
+  when nothing is found.
+- mp4 (H.264); crop 146 px (an even height); captions with ffmpeg `drawtext` after the crop; the
+  close uses the install command from docs/verified.md.
+- Personal data: also no npm log path; `LD_LIBRARY_PATH` set by the person, never written into the
+  committed tapes; a text search of tapes, scripts and audit for personal data.
+- Time: 2:45 to 3:30.
