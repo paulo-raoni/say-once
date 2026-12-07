@@ -51,3 +51,20 @@ Verdict: **land.** Findings 3 and 4 are test gaps worth a later fix, not blocker
 7. `python3 -B tests/run_parallel.py`: 59 modules, 1343 tests, 0 failures, 0 errors, 2 skipped
    (none in the new file). `./check` not run by me. The diff holds no secret.
 8. Only a live run shows whether models follow the new SKILL.md text; not checked here.
+
+## Fix round
+
+Cause: the hint was a new string constant in `cli.py`, and `secrets.own_text` collects string
+constants, so it grew. Fix: the hint is now a tuple of words in `cli.py`, joined when printed.
+`own_text` reads string constants only (a tuple is skipped), so the hint adds nothing to it. The
+`--by` check no longer compares against a new literal either (it uses the matched option name);
+the printed error text is unchanged.
+
+Test: `own_text` is built in a subprocess from every real module on this branch and compared with a
+fixed snapshot of main at 484691c (`tests/fixtures/s8_skill_scope_own_text.json`, one string per line,
+`__file__` paths dropped); nothing may be new. It also reads the hint from the real stderr of
+`add --by x`. Watched failing on the previous wording (it reported the new string) and on the
+literal `a bad value for --by`; green now. Caveat: the snapshot is main's at 484691c, so a later
+change to any module's strings needs the snapshot regenerated.
+
+Gates: run_parallel and ./check, see the commit.

@@ -5,6 +5,11 @@ import argparse
 import re
 import sys
 
+# A tuple of words, joined when printed: secrets.own_text collects string constants, not the
+# words of a tuple, so this hint adds nothing to what the scrubber treats as the plugin's own text.
+_ADD_BY_HINT = ("--by", "is", "person", "or", "claude;", "the", "name", "of", "who", "decided", "it",
+                "goes", "in", "--said-by")
+
 
 class Parser(argparse.ArgumentParser):
     """An ArgumentParser that never echoes a rejected value: it names the option only."""
@@ -21,7 +26,7 @@ class Parser(argparse.ArgumentParser):
             what = "missing " + ", ".join(n for n in names if re.match(r"^-{0,2}[A-Za-z_-]+$", n))
         else:
             what = "invalid arguments"
-        if self.prog == "say-once add" and what == "a bad value for --by":
-            what += "; --by is person or claude; the name of who decided it goes in --said-by"
+        if self.prog == "say-once add" and m and m.group(1).split("/")[0] == "--by":
+            what += "; " + " ".join(_ADD_BY_HINT)
         sys.stderr.write("%s: %s (see %s --help)\n" % (self.prog, what, self.prog))
         raise SystemExit(2)

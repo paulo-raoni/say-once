@@ -1,7 +1,7 @@
 """S8 lane skill-scope: data conventions are saved unscoped; add --by names --said-by."""
 
+import json
 import os
-import re
 import subprocess
 import sys
 import unittest
@@ -9,7 +9,6 @@ import unittest
 from support import BIN, SOLUTION, LIB
 
 SKILL = os.path.join(SOLUTION, "skills", "say-once", "SKILL.md")
-HINT = "--by is person or claude; the name of who decided it goes in --said-by"
 
 
 def run(*args):
@@ -35,24 +34,25 @@ class ByHint(unittest.TestCase):
         r = run("supersede", "x", "--by")
         self.assertNotIn("--said-by", r.stderr)
 
-    def test_hint_adds_no_word_to_own_text(self):
+    def test_hint_in_cli_is_printed_and_own_text_is_main_snapshot(self):
+        # The hint is read from the real stderr, and own_text of the real modules is compared with
+        # a snapshot of main's (tests/fixtures/s8_skill_scope_own_text.json, one string per line).
+        r = run("add", "--by", "x", "--text", "x")
+        self.assertIn("goes in --said-by", r.stderr)
         code = (
-            "import sys; sys.path.insert(0, %r)\n"
-            "import glob, importlib, os\n"
-            "for f in glob.glob(os.path.join(%r, 'say_once', '*.py')):\n"
+            "import sys, glob, importlib, os, json\n"
+            "sys.path.insert(0, %r)\n"
+            "for f in sorted(glob.glob(os.path.join(%r, 'say_once', '*.py'))):\n"
             "    importlib.import_module('say_once.' + os.path.basename(f)[:-3])\n"
             "import say_once.secrets as s\n"
-            "import say_once.cli as c\n"
-            "t = s.own_text()\n"
-            "hint = %r\n"
-            "other = '\\n'.join(x for n, m in list(sys.modules.items())\n"
-            "    if n.startswith('say_once.') and m is not c for x in s._module_strings(m)).lower()\n"
-            "import re\n"
-            "bad = [w for w in re.findall(r'[a-z-]+', hint) if w not in other]\n"
-            "print(bad)\n" % (LIB, LIB, HINT)
+            "print(json.dumps(sorted(set(s.own_text().split(chr(10))))))\n" % (LIB, LIB)
         )
-        r = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
-        self.assertEqual(r.stdout.strip(), "[]", r.stdout + r.stderr)
+        out = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True)
+        now = {x for x in json.loads(out.stdout) if not x.startswith('/')}  # __file__ paths
+        with open(os.path.join(os.path.dirname(__file__), "fixtures",
+                               "s8_skill_scope_own_text.json"), encoding="utf-8") as f:
+            main = set(json.load(f))
+        self.assertEqual(sorted(now - main), [])
 
 
 if __name__ == "__main__":
