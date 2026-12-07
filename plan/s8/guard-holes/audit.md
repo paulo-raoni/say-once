@@ -63,3 +63,62 @@ operators 20 and 34 ms. No noticeable slowdown.
 ## Not verified
 Real shells were not run against each form; the decoder follows bash's documented `$'...'` rules
 and the critique's reproductions. Only the owner can confirm behaviour on macOS.
+
+## Landing review (reviewer model: Opus 5.5, fresh context)
+
+Verdict: **fix round** (two small holes in the forms this slice covers; everything else holds).
+
+What I checked myself, on a `git archive` of origin/main next to this branch, one fresh project per
+command, a fake token built at run time, the real `bin/say-once hook PreToolUse`, then the same
+command in a real `bash -c` to see whether the token reached CLAUDE.md:
+- All seven cases (32 commands, the critique's table included) are refused on the branch, allowed on
+  main, and each one really leaks in bash, so no refusal is a false positive. Case 5 is refused on
+  both and writes nothing, as its docstring says.
+- No command found that main refuses and the branch allows (tried `$$'a\'; cp ...`,
+  `x\$'a\'; cp ...` against the new `$'...'` token, wrappers, `bash -o pipefail -c`, `/bin/bash -c`).
+- The `$'...'` decoder matches bash byte for byte on 26 escape forms, out of range ones included;
+  only `\cX` and bytes above 0x7F differ, and those are the ones marked unreadable.
+- Mutation (a different line from the executor's): drop `or bash.writes_instruction()` from the
+  `_copied_secret` gate. Predicted in writing first: exactly the three case 4 attack tests fail,
+  everything else in the new file, test_guard, test_backstop and test_s8_guard_unquote stays green.
+  Result: exactly those three failed (116 run). Reverted with `git checkout`; `git status` and
+  `git diff HEAD` empty afterwards.
+- `python3 -B tests/run_parallel.py`: 1333 tests, 0 failures, 2 skipped.
+
+Findings:
+1. **Hole, case 3: an unreadable `$'...'` in the destination is not refused.** With `é.md` a symlink
+   to CLAUDE.md, `cp secret.txt $'é.md'`, `cp secret.txt $'\xc3\xa9.md'` and
+   `cat secret.txt >> $'é.md'` are allowed and leak in bash. `self.unread` is only set from
+   source words. Fix wanted: decode the escapes above 0x7F exactly instead of marking them unread
+   (`\u`/`\U` as the character, `\x`/octal as bytes, the whole word through `os.fsdecode`), which
+   also removes the false positive of finding 3; or, at least, refuse when a destination word is
+   unreadable and a source holds a secret. A hook test for the symlink form, POSIX-only.
+2. **Hole, case 6: `bash -c -- 'cp secret.txt CLAUDE.md'` is allowed and leaks.** `_nested_commands`
+   takes the word after `-c`, which is `--`. Fix wanted: skip a `--` after the `-c` option; a hook
+   test and its benign twin.
+3. **The 0x7F rule: keep it only until finding 1 is fixed.** Newly refused benign commands, of all I
+   tried: `cp $'café.txt' CLAUDE.md` and `cat $'café.txt' >> CLAUDE.md` (clean file), and
+   by design `echo safe > notes.txt; cp notes.txt CLAUDE.md` when notes.txt held a secret before.
+   Still allowed: appending a dated line (refused on main already, by the `$(...)` rule, unchanged),
+   `printf`/`echo $'— ...' >> CLAUDE.md`, template rule copies with globs, `bash -c 'npm test'`,
+   `bash -lc`, `sh -c 'echo ... >> CLAUDE.md'`, `eval "$(ssh-agent -s)"`, `eval "$(pyenv init -)"`,
+   continued lines and `'a;b'` names with clean files. The cost is small, but exact decoding (finding
+   1) makes the rule unnecessary. Audit correction (C-13): the audit says the literal
+   `cp $'café.txt' CLAUDE.md` is refused; it is allowed, only the escaped `é` form is refused.
+4. **`test_backstop.test_b1_glob_forms` is an author question, not a fix here.** It asserts that the
+   backstop catches `cat .e* | sed ... >> CLAUDE.md` after the write, and that the guard let at least
+   two of its three glob forms through (`seen_allowed >= 2`). That second assertion is a precondition
+   of a backstop test, not a policy, but it pins a real prevention hole: setUp writes a `.env` with a
+   token, so the command really leaks. Expanding globs for readers would refuse it correctly and
+   fail that line. Wanted from the author: decide whether the test may get forms the guard cannot
+   read (keeping the backstop assertions), then a slice for `cat secr*.txt >> CLAUDE.md`.
+5. **Timing: one worst case is slower.** 10 KB, main vs branch: `$'...'` words 124/157 ms, `bash -c`
+   three deep 117/166, continued lines 155/194, escaped operators 161/182, segments 175/186; 1100
+   glob words over a folder of 300 files 140/534 ms. Fix wanted (small): expand each distinct glob
+   text once per command, or cap the glob work, not only the words read.
+6. **Audit corrections and follow-ups to record in plan/status.md (not this slice).** "Real shells
+   were not run" is now done (above). Still allowed on both main and branch, each leaks in bash: a
+   `#` comment holding a quote that hides the next line (`# it's`+newline+`cp secret.txt CLAUDE.md # '`),
+   `echo '...' | sh`, `bash <<< '...'`, a heredoc fed to `bash`, `find ... -exec cp {} CLAUDE.md \;`,
+   `timeout 5 bash -c '...'`, `bash -c` nested four deep (past the cap, nothing refused), a glob in
+   the destination (`CLAUDE.m?`). The backstop still reports these after the write.
