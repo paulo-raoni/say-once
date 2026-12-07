@@ -5,7 +5,7 @@ import os
 import re
 import shlex
 
-from say_once import secrets
+from say_once import scope, secrets
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -56,7 +56,11 @@ _SCRIPT_FLAG = re.compile(r"(?:^|\s)-[A-Za-z]*[ce](?=\s|$|['\"])")
 _STORE_ONE_LINER = re.compile(
     r"(?:^|[\s;|&(`])(?:[^\s;|&()`]*/)?(?:python[0-9.]*|node|nodejs|perl|ruby)\s+(?:\S+\s+)*?"
     r"-[A-Za-z]*[ce](?=$|\s|['\"])")
-_PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice"}
+MAX_NESTING = 3
+_PREFIX_WORDS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout"}
+# The options of a prefix that take a value in the next word (`nice -n 5`, `timeout -s KILL 5`).
+_PREFIX_VALUED = {"sudo": _SUDO_ARG_OPTIONS, "env": {"-u", "-C", "-S", "--unset", "--chdir"},
+                  "nice": {"-n", "--adjustment"}, "timeout": {"-s", "-k", "--signal", "--kill-after"}}
 
 _INSTRUCTION = r"""['"]?[^\s'"|;&<>]*(?:CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules/[^\s'"|;&<>]*)"""
 _WRITE_INSTRUCTION = re.compile(
@@ -271,9 +275,11 @@ def _secret_refusal(kinds, where):
             % (", ".join(kinds), where))
 
 
-def _command_words(segment):
-    """The words of one command segment, without leading VAR=value, wrappers such as sudo,
-    env or command (with their options), and a leading backslash (\\rm)."""
+def _command_words(segment, xargs=False):
+    """The words of one command segment, without leading VAR=value, wrappers such as sudo, env,
+    nice, timeout or command (with their options and the values of those), and a leading backslash
+    (\\rm). With xargs, `xargs [options]` goes too: the fixed arguments that follow are the
+    command it runs."""
     words = [w[1:] if w.startswith("\\") else w
              for w in (segment.split() if isinstance(segment, str) else segment)]
     while words:
@@ -282,12 +288,94 @@ def _command_words(segment):
             words = words[1:]
         elif first in _PREFIX_WORDS:
             words = words[1:]
+            valued = _PREFIX_VALUED.get(first, ())
             while words and words[0].startswith("-"):
                 option = words[0]
-                words = words[2:] if first == "sudo" and option in _SUDO_ARG_OPTIONS else words[1:]
+                words = words[2:] if option in valued else words[1:]
+            if first == "timeout" and words:
+                words = words[1:]  # the duration
+        elif xargs and first == "xargs":
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                option = words[0]
+                words = words[2:] if option in ["-" + c for c in _XARGS_VALUED] else words[1:]
         else:
             break
     return words
+
+
+def strip_prefixes(words):
+    """The command a word list runs: _command_words, xargs included. Shared by the secret, store
+    and written-line checks."""
+    return _command_words(list(words), xargs=True)
+
+
+def shell_texts(words):
+    """The command texts a word list hands to a shell: `bash|sh|zsh|dash|ksh [options] -c [--]
+    TEXT` (any options before -c, `-e`, `+e`, `-o pipefail`, `-lc`) and `eval ARGS`. `words` are
+    unquoted; prefixes in front are stripped first."""
+    words = strip_prefixes(words)
+    if not words:
+        return []
+    prog = os.path.basename(words[0])
+    if prog == "eval" and len(words) > 1:
+        return [" ".join(words[1:])]
+    if prog in _SHELLS:
+        for k, word in enumerate(words[1:-1], 1):
+            if _SHELL_C.match(word):
+                j = k + 1
+                if words[j] == "--" and j + 1 < len(words):
+                    j += 1  # `bash -c -- 'cmd'`: the -- ends the options
+                return [words[j]]
+    return []
+
+
+_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
+_FEED_HINT = re.compile(r"<<|\|")
+_HEREDOC_TOKEN = re.compile(r"^<<-?$")
+
+
+def _is_shell(words):
+    words = strip_prefixes(words)
+    return bool(words) and os.path.basename(words[0]) in _SHELLS and not any(
+        _SHELL_C.match(w) for w in words[1:])
+
+
+def fed_texts(command):
+    """The texts a command feeds a shell on its standard input, read as further commands: a
+    here-string (`bash <<< TEXT`), a heredoc (`bash <<E ... E`, also `cat <<E | bash`), and the
+    literal text of `echo`/`printf` piped into a shell. A pipe from any other producer
+    (`curl ... | sh`) is not read."""
+    if not _FEED_HINT.search(command):
+        return []
+    found = []
+    lines = command.split("\n")
+    for index, line in enumerate(lines):
+        if "<<" not in line and "|" not in line:
+            continue
+        segments = scope.split_pipeline(line)
+        for i, (toks, _sep) in enumerate(segments):
+            nxt = segments[i + 1][0] if i + 1 < len(segments) and segments[i][1] == "|" else None
+            into_shell = nxt is not None and _is_shell(nxt)
+            for k, tok in enumerate(toks):
+                if tok == "<<<" and k + 1 < len(toks) and _is_shell(toks[:k]):
+                    found.append(toks[k + 1])
+                elif _HEREDOC_TOKEN.match(tok) and k + 1 < len(toks):
+                    delim = toks[k + 1]
+                    prog = strip_prefixes(toks[:k])
+                    if _is_shell(toks[:k]) or (into_shell and prog and
+                                                os.path.basename(prog[0]) == "cat"):
+                        body = []
+                        for later in lines[index + 1:]:
+                            if (later.strip() if tok == "<<-" else later) == delim:
+                                break
+                            body.append(later.strip() if tok == "<<-" else later)
+                        found.append("\n".join(body))
+            prog = strip_prefixes(toks)
+            if into_shell and prog and os.path.basename(prog[0]) in _PRINTERS:
+                args = [t for t in prog[1:] if not re.match(r"^-[neE]+$", t)]
+                found.append(" ".join(args).replace("\\n", "\n").replace("\\t", " "))
+    return list(dict.fromkeys(found))
 
 
 def _segment_writes_store(segment, whole):
@@ -785,7 +873,25 @@ def inner_commands(command):
 def bash_writes_store(command):
     """True when a Bash command, or anything inside a substitution or subshell of it, could
     write, move or delete anything under .say-once/."""
-    return _writes_store(command) or any(_writes_store(inner) for inner in _substitutions(command))
+    return _writes_store(command) or any(_writes_store(inner) for inner in _substitutions(command)) \
+        or _wrapped_writes_store(command, 0)
+
+
+def wrapped_texts(command):
+    """Every command text a command hands to a shell: `bash -c`, `eval`, a here-string, a heredoc,
+    literal `echo` piped into a shell (the one reader the written-line, store and secret checks
+    share)."""
+    found = []
+    for tokens in scope.split_segments(command):
+        found += shell_texts(tokens)
+    return list(dict.fromkeys(found + fed_texts(command)))
+
+
+def _wrapped_writes_store(command, depth):
+    if depth >= MAX_NESTING or not _STORE_ANYWHERE.search(command):
+        return False
+    return any(_writes_store(t) or any(_writes_store(i) for i in _substitutions(t))
+               or _wrapped_writes_store(t, depth + 1) for t in wrapped_texts(command))
 
 
 def _writes_store(command):
@@ -1420,9 +1526,6 @@ def on_PreToolUse(payload, ctx):
     return None
 
 
-MAX_NESTING = 3
-
-
 def _reading_verdict(command, ctx, cwd, depth):
     """The verdict on a command, read every way the shell could: as written, with each
     backslash-newline joined, with an escaped space or quote keeping a word whole, and with any
@@ -1440,14 +1543,11 @@ def _reading_verdict(command, ctx, cwd, depth):
             if verdict:
                 return verdict
         if depth < MAX_NESTING:
-            for inner in _nested_commands(bashes):
+            for inner in _nested_commands(bashes) + fed_texts(text):
                 verdict = _reading_verdict(inner, ctx, cwd, depth + 1)
                 if verdict:
                     return verdict
     return None
-
-
-_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
 
 
 def _nested_commands(bashes):
@@ -1456,20 +1556,7 @@ def _nested_commands(bashes):
     found = []
     for bash in bashes:
         for seg in bash.parsed.segments:
-            words = _command_words([unquote(w[0]) for w in seg.words])
-            if not words:
-                continue
-            prog = os.path.basename(words[0])
-            if prog == "eval" and len(words) > 1:
-                found.append(" ".join(words[1:]))
-            elif prog in _SHELLS | {"zsh"}:
-                for k, word in enumerate(words[1:-1], 1):
-                    if _SHELL_C.match(word):
-                        j = k + 1
-                        if words[j] == "--" and j + 1 < len(words):
-                            j += 1  # `bash -c -- 'cmd'`: the -- ends the options
-                        found.append(words[j])
-                        break
+            found += shell_texts([unquote(w[0]) for w in seg.words])
     return list(dict.fromkeys(found))
 
 
