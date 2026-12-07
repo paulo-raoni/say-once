@@ -1,5 +1,6 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
+import glob
 import os
 import re
 import shlex
@@ -856,13 +857,25 @@ _COPY_REFUSAL = (
     "say-once: %s holds what looks like a secret (%s), and this command would put it into an "
     "instruction file. Leave the value out and write where it lives instead (for example: \"the "
     "token is in .env as API_TOKEN\").")
+_UNREAD_REFUSAL = (
+    "say-once: this command writes an instruction file from %s, and that word could not be read: "
+    "it holds a $'...' escape (\\c, or a character above 0x7F) that the guard does not decode, so "
+    "it cannot tell what the file holds. Write the file name plainly, or edit the instruction "
+    "file with the Edit tool.")
 # A word keeps a quoted run whole: an operator inside quotes never splits it.
-_TOKENS = re.compile(r"""\n|[|;&<>()`]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s|;&<>()`'"])+|['"]""")
+_TOKENS = re.compile(
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|[^\s|;&<>()`'"])+|['"]""")
 # The same, where a backslash before a space, a tab, a quote or a backslash keeps the word whole,
 # as the shell does. A backslash before an operator still ends the word, as in _TOKENS (stricter:
 # both readings are checked).
 _TOKENS_ESC = re.compile(
-    r"""\n|[|;&<>()`]+|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\[\\ \t'"]|[^\s|;&<>()`'"])+|['"]""")
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[\\ \t'"]"""
+    r"""|[^\s|;&<>()`'"])+|['"]""")
+# The third reading: a backslash keeps whatever follows it in the word, an operator too (`a\;b.txt`),
+# as the shell does. A backslash-newline is joined before this reading (see _reading_verdict).
+_TOKENS_ALL = re.compile(
+    r"""\n|[|;&<>()`]+|(?:\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]"""
+    r"""|[^\s|;&<>()`'"])+|['"]""")
 _HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 _KEY_VALUE = re.compile(r"^(-{0,2}[A-Za-z][-\w]*)=(.*)$")
 _UNRESOLVED = re.compile(r"[$`*?\[]")
@@ -873,26 +886,89 @@ _NO_TARGET_DIR = re.compile(r"^-[A-Za-z]*[Tn]|^--no-target-directory$")
 MAX_WORDS = 200
 
 
+_ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
+                "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+_OCTAL = re.compile(r"[0-7]{1,3}")
+_HEX = {"x": re.compile(r"[0-9A-Fa-f]{1,2}"), "u": re.compile(r"[0-9A-Fa-f]{1,4}"),
+        "U": re.compile(r"[0-9A-Fa-f]{1,8}")}
+
+
+def _ansi_c(body):
+    """(text, readable) for the inside of $'...', as bash decodes it: \\a \\b \\e \\E \\f \\n \\r \\t \\v
+    \\\\ \\' \\" \\?, \\nnn, \\xHH, \\uHHHH and \\UHHHHHHHH, an unknown escape keeping its
+    backslash, and a NUL ending the string. Not read, so readable is False: \\cX, and any escape
+    that makes a character above 0x7F (it is bytes or a locale's character, not a plain name)."""
+    out, i, n, readable = [], 0, len(body), True
+    while i < n:
+        c = body[i]
+        if c != "\\" or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        e = body[i + 1]
+        if e in _ANSI_SIMPLE:
+            out.append(_ANSI_SIMPLE[e])
+            i += 2
+            continue
+        m = _OCTAL.match(body, i + 1) if e in "01234567" else (
+            _HEX[e].match(body, i + 2) if e in _HEX else None)
+        if m:
+            code = int(m.group(0), 8 if e in "01234567" else 16)
+            if e in "01234567":
+                code &= 0xFF
+            if code == 0:
+                break
+            if code > 0x7F:
+                readable = False
+                out.append(body[i:m.end()])
+            else:
+                out.append(chr(code))
+            i = m.end()
+            continue
+        if e == "c":
+            readable = False
+        out.append(body[i:i + 2])
+        i += 2
+    return "".join(out), readable
+
+
 def unquote(word):
     """The word as the shell reads it. Inside single quotes everything is literal. Inside double
     quotes a backslash escapes only $, a backquote, ", a backslash and a newline (the newline is
-    removed). Outside quotes a backslash escapes the next character (a newline is removed). A
-    word the shell would not accept as one (an unclosed quote, or a lone backslash at the end)
-    has every quote and backslash removed instead, so nothing checked before stops being checked."""
-    out, i, n = [], 0, len(word)
+    removed). Outside quotes a backslash escapes the next character (a newline is removed). $'...'
+    is decoded as bash does (_ansi_c) and $"..." is a double-quoted string. A word the shell would
+    not accept as one (an unclosed quote, or a lone backslash at the end) has every quote and
+    backslash removed instead, so nothing checked before stops being checked."""
+    return unquote_checked(word)[0]
+
+
+def unquote_checked(word):
+    """(text, readable): `unquote`, and False when a $'...' in it holds an escape that is not
+    decoded (see _ansi_c)."""
+    out, i, n, readable = [], 0, len(word), True
     while i < n:
         c = word[i]
-        if c == "'":
+        if c == "$" and i + 1 < n and word[i + 1] == "'":
+            j = i + 2
+            while j < n and word[j] != "'":
+                j += 2 if word[j] == "\\" else 1
+            if j >= n:
+                return _strip_quotes(word), readable
+            text, ok = _ansi_c(word[i + 2:j])
+            out.append(text)
+            readable = readable and ok
+            i = j + 1
+        elif c == "'":
             j = word.find("'", i + 1)
             if j < 0:
-                return _strip_quotes(word)
+                return _strip_quotes(word), readable
             out.append(word[i + 1:j])
             i = j + 1
-        elif c == '"':
-            i += 1
+        elif c == '"' or (c == "$" and i + 1 < n and word[i + 1] == '"'):
+            i += 2 if c == "$" else 1
             while True:
                 if i >= n:
-                    return _strip_quotes(word)
+                    return _strip_quotes(word), readable
                 c = word[i]
                 if c == '"':
                     i += 1
@@ -906,14 +982,14 @@ def unquote(word):
                     i += 1
         elif c == "\\":
             if i + 1 >= n:
-                return _strip_quotes(word)
+                return _strip_quotes(word), readable
             if word[i + 1] != "\n":
                 out.append(word[i + 1])
             i += 2
         else:
             out.append(c)
             i += 1
-    return "".join(out)
+    return "".join(out), readable
 
 
 def _strip_quotes(word):
@@ -958,7 +1034,8 @@ class Parsed(object):
         self.words, self.segments = [], []
         masks = _masked_spans(command)
         seg, pending = _Segment(), None
-        for m in (_TOKENS_ESC if escapes else _TOKENS).finditer(command):
+        pattern = _TOKENS_ALL if escapes == "all" else _TOKENS_ESC if escapes else _TOKENS
+        for m in pattern.finditer(command):
             if any(a <= m.start() < b for a, b in masks):
                 continue
             tok = m.group(0)
@@ -1053,6 +1130,7 @@ class Bash(object):
         self.parsed = Parsed(command, escapes)
         self.infos = [_Info(seg) for seg in self.parsed.segments]
         self._targets = None
+        self.unread = None
 
     def targets(self):
         if self._targets is None:
@@ -1123,7 +1201,7 @@ class Bash(object):
                 return True
         return _under(resolved(path, self.base), self.targets()[1])
 
-    def _candidates(self, path, info):
+    def _bases(self, info):
         bases = [self.base]
         if info.prog == "ln" and info.dest:
             dest = _word_path(info.dest[0])
@@ -1131,17 +1209,54 @@ class Bash(object):
                 joined = os.path.join(self.base, dest[0])
                 bases.append(joined if os.path.isdir(joined) and not info.no_dir
                              else os.path.dirname(joined))
-        return [os.path.realpath(os.path.join(b, path)) for b in bases]
+        return bases
+
+    def _candidates(self, path, info):
+        return [os.path.realpath(os.path.join(b, path)) for b in self._bases(info)]
+
+    def writes_instruction(self):
+        """True when a segment of the command writes an instruction file by a word of its own: a
+        redirect, tee, sed -i or copy destination that is one. It holds where the raw-text rule
+        cannot look, because an operator sits in a file name (`cp 'a;b.txt' CLAUDE.md`)."""
+        for info in self.infos:
+            for word in info.dests:
+                found = _word_path(word[0])
+                if found and (_NAMES_INSTRUCTIONS.search(found[0])
+                              or self.is_instruction(found[0])):
+                    return True
+        return False
+
+    def _glob(self, word, info):
+        """The files a glob word of a source (`secr*.txt`, `a?.md`, `[ab].md`) matches in the
+        project, as real paths, at most MAX_WORDS. Nothing for a word with a `$` or a backtick."""
+        text = unquote(word[0])
+        # Copiers only: tests/test_backstop.py test_b1_glob_forms pins that `cat .e* | ... >> CLAUDE.md`
+        # is left to the backstop, so a glob in a redirect or a pipe is not expanded here.
+        if info.prog not in _COPIERS or not text or text.startswith("-") or len(text) > 1024 or re.search(r"[$`]", text) \
+                or not re.search(r"[*?\[]", text):
+            return []
+        found = []
+        for base in self._bases(info):
+            try:
+                hits = glob.glob(os.path.join(base, os.path.expanduser(text)))
+            except (OSError, ValueError):
+                continue
+            found.extend(os.path.realpath(h) for h in sorted(hits)[:MAX_WORDS])
+        return found[:MAX_WORDS]
 
     def sources(self, form):
         """[(word as written, real path)] of the files whose content this command would put into an
         instruction file. Only the segments that write one (a copy, a link, a redirect, tee) or
-        feed one through a pipe are read: a file named elsewhere in a compound command is not."""
-        files, seen, targets, dest_dirs = [], set(), set(), set()
+        feed one through a pipe are read: a file named elsewhere in a compound command is not. A
+        glob in a source is expanded against the project. self.unread is set to the first source
+        word that holds a $'...' escape the guard does not decode."""
+        files, seen = [], set()
         made = set()  # real paths of links to an instruction file that an earlier segment makes
-        writes = []
+        writes, seg_targets, seg_dirs = [], [], []
+        self.unread = None
         for info in self.infos:
             hit = False
+            targets, dest_dirs = set(), set()  # this segment's own, never another's
             for word in info.dests:
                 found = _word_path(word[0])
                 if not found:
@@ -1165,19 +1280,26 @@ class Bash(object):
                 made.add(resolved(_word_path(info.dest[0])[0], self.base)
                          if _word_path(info.dest[0]) else "")
             writes.append((hit, to_folder))
+            seg_targets.append(targets)
+            seg_dirs.append(dest_dirs)
         feeds, flags = False, []
         for (hit, _), seg in zip(reversed(writes), reversed(self.parsed.segments)):
             feeds = hit or (seg.pipes and feeds)
             flags.append(feeds)
         flags.reverse()
-        for info, (_, to_folder), reads in zip(self.infos, writes, flags):
+        for info, (_, to_folder), reads, targets, dest_dirs in zip(
+                self.infos, writes, flags, seg_targets, seg_dirs):
             if info.prog in _PRINTERS or not reads:
                 continue
             for word in info.sources[:MAX_WORDS]:
+                if self.unread is None and not unquote_checked(word[0])[1]:
+                    self.unread = word
                 found = _word_path(word[0])
-                if not found:
-                    continue
-                for real in self._candidates(found[0], info):
+                if found:
+                    reals = self._candidates(found[0], info)
+                else:
+                    found, reals = (unquote(word[0]),), self._glob(word, info)
+                for real in reals:
                     if os.path.isdir(real) and to_folder:
                         paths = _folder_files(real, info.dest)
                     elif os.path.isfile(real):
@@ -1222,7 +1344,7 @@ def _copied_secret(bash, form, ctx):
     """The refusal for a command that puts the content of a file it names into an instruction file
     (a copy, a link, a move, a redirect from it), judged as the backstop would judge the result.
     None when it does not, or when nothing it names holds a secret."""
-    if not (bash_writes_instruction(form) or any(
+    if not (bash_writes_instruction(form) or bash.writes_instruction() or any(
             info.prog in _COPIERS and info.dest and (_word_path(info.dest[0]) or ("",))[0]
             and bash.instruction_folder(_word_path(info.dest[0])[0]) for info in bash.infos)):
         return None
@@ -1231,7 +1353,10 @@ def _copied_secret(bash, form, ctx):
     from say_once import backstop
     env_values = secrets.load_env_values(ctx.root) if ctx.root else []
     read = count = 0
-    for written, real in bash.sources(form)[:backstop.MAX_FILES]:
+    sources = bash.sources(form)
+    if bash.unread is not None:
+        return {"deny": _UNREAD_REFUSAL % unquote(bash.unread[0])}
+    for written, real in sources[:backstop.MAX_FILES]:
         if secrets.is_env_file(os.path.basename(real)):
             return {"deny": _COPY_REFUSAL % (written, "env file")}
         try:
@@ -1274,13 +1399,58 @@ def on_PreToolUse(payload, ctx):
             return None
         if bash_writes_store(command):
             return {"deny": STORE_REFUSAL}
-        verdict = _bash_verdict(Bash(command, ctx, payload.get("cwd")), ctx)
-        if verdict is None and "\\" in command:
-            # The same command read again with an escaped space or quote keeping a word whole,
-            # as the shell reads it. A refusal of either reading stands.
-            verdict = _bash_verdict(Bash(command, ctx, payload.get("cwd"), escapes=True), ctx)
-        return verdict
+        return _reading_verdict(command, ctx, payload.get("cwd"), 0)
     return None
+
+
+MAX_NESTING = 3
+
+
+def _reading_verdict(command, ctx, cwd, depth):
+    """The verdict on a command, read every way the shell could: as written, with each
+    backslash-newline joined, with an escaped space or quote keeping a word whole, and with any
+    backslash keeping a word whole, an operator too; and each command inside a `bash -c`, `sh -c`
+    or `eval` word, up to MAX_NESTING deep. A refusal of any reading stands."""
+    texts = [command]
+    if "\\\n" in command:
+        texts.append(command.replace("\\\n", ""))
+    for text in texts:
+        bashes = [Bash(text, ctx, cwd)]
+        if "\\" in text:
+            bashes.extend(Bash(text, ctx, cwd, escapes=e) for e in (True, "all"))
+        for bash in bashes:
+            verdict = _bash_verdict(bash, ctx)
+            if verdict:
+                return verdict
+        if depth < MAX_NESTING:
+            for inner in _nested_commands(bashes):
+                verdict = _reading_verdict(inner, ctx, cwd, depth + 1)
+                if verdict:
+                    return verdict
+    return None
+
+
+_SHELL_C = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
+
+
+def _nested_commands(bashes):
+    """The command text inside each `sh -c TEXT` (any shell of _SHELLS, `-c` alone or among other
+    letters: -lc, -ec) and `eval ARGS` segment, as the shell reads the words."""
+    found = []
+    for bash in bashes:
+        for seg in bash.parsed.segments:
+            words = _command_words([unquote(w[0]) for w in seg.words])
+            if not words:
+                continue
+            prog = os.path.basename(words[0])
+            if prog == "eval" and len(words) > 1:
+                found.append(" ".join(words[1:]))
+            elif prog in _SHELLS | {"zsh"}:
+                for k, word in enumerate(words[1:-1], 1):
+                    if _SHELL_C.match(word):
+                        found.append(words[k + 1])
+                        break
+    return list(dict.fromkeys(found))
 
 
 def _bash_verdict(bash, ctx):
