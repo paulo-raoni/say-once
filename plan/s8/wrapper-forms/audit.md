@@ -200,3 +200,76 @@ number.
 New tests: `FixRound` and `FixRoundHook` in `tests/test_s8_wrapper_forms.py`; 16 subtests fail on the
 previous commit and pass now. Gates: `tests/run_parallel.py` 59 modules 1368 tests 0 failures;
 `SAY_ONCE_TEST_NO_GIT=1` same, 0 failures; `tests/run-py39` 0 failures; `./check` all good.
+
+## Re-review
+
+Reviewer: Opus 5.5, fresh context, wrote none of this slice. 2026-12-07. Read TASK.md Revision 2, the
+landing review, the fix round and `git diff 0917fc9..HEAD`. Method: about 230 commands through the
+real PreToolUse hook, on a `git archive` of origin/main and of HEAD, in a plain project (token in
+`notes.txt`, `.say-once/rules/`; subprocess hook) and a blocked-line project (in-process hook, as the
+tests do). Each refused form, and each regression below, was then run in real bash in a scratch
+project, no hooks, with the fake token built at run time.
+
+### Verdict: not yet
+
+The fix round closes everything the landing review asked for, fast, and adds no false positive. But
+the new `Budget` makes the secret check judge less than main did: past the cap it stops reading
+texts main read, and a token copy main refused is now allowed.
+
+### Findings
+
+1. **The cap lets a secret copy through that main refused (blocker).** In `_reading_verdict` the
+   budget drops nested texts past 64 or past 64 KB, and nothing refuses when it is cut. Refused on
+   main, allowed on the branch, and each copies the token into CLAUDE.md in real bash:
+   - 70 distinct `bash -c 'true N'; ` then `bash -c 'cp notes.txt CLAUDE.md'`;
+   - 70 distinct `eval true N; ` then `eval 'cat notes.txt >> CLAUDE.md'`;
+   - one `bash -c 'true <66 000 x>; cp notes.txt CLAUDE.md'` (a single text over 64 KB is never
+     read; 70 KB the same).
+   Identical padding (`bash -c 'true'` x70) does not trigger it, because texts are deduplicated first.
+   The same commands with the copy placed first (`bash -c 'cp ...'; ` + padding) stay refused.
+   Fix wanted, as the brief says: when the budget is cut and the command could write an instruction
+   file or touch `.say-once`, refuse (for the secret check, at least when the uncut text names a
+   file a secret could reach, or simply on any cut). Add the three shapes above as tests.
+2. **The store guard: no regression found.** `rm -rf .say-once` and a copy into `.say-once/rules/`
+   past 70 distinct `bash -c`, heredocs, `echo | sh`, here-strings, 40 two-deep `bash -c`, and inside
+   a 70 KB `bash -c`, stay refused on the branch (another path reads them). One cap bypass of the new
+   reading: `eval 'rm -rf .say-once'` is refused alone on the branch (allowed on main) but allowed
+   again after 70 distinct `eval true N;` (also allowed on main, so not a regression; the fix for 1
+   closes it too).
+3. **The line guard's cut fallback is a literal-name test.** Past the cap it refuses only when
+   `claude.md` appears in the raw command, so `bash -c 'rm CLAUDE"".md'` and `bash -c 'rm CLAUDE\.md'`
+   (refused alone on the branch) are allowed after 70 distinct `bash -c` pads, and a heredoc with
+   `rm CLAUDE''.md` after 70 heredocs too. Main reads none of these wrappers, so not a regression; the
+   fix for 1 should cover the line guard the same way (refuse on a cut when a blocked file could be
+   named, not only when it is spelled whole).
+4. **Two `env -S` shapes stay open (main too, real deletions):** `env -S '-i rm CLAUDE.md'` (the split
+   words are not read again as env options) and `env -S "bash -c 'rm CLAUDE.md'"` (the split ignores
+   quotes, so the `-c` text becomes `rm`). Not blocking; name them in the limits or close them.
+
+### Checked and fine
+
+- Hang shapes at 10 KB, plain and blocked, with and without `mv CLAUDE.md x` / `rm -rf .say-once`
+  first: the unclosed ladder, nested unclosed heredocs, `$(bash <<F` inside heredocs, closed heredocs
+  with `$(cat <<F ...)`, many `<<<` (also nested quoted), three-deep `bash -c`, `echo | sh` chains,
+  `cat <<E | bash`, `<<-E`, mixed heredoc/here-string/eval lines, long pipes, `<<` repeated, nested
+  `eval`. Branch: 0.03 to 0.08 s in-process, 0.11 to 0.18 s through the subprocess; every leading
+  removal refused. Main answered these in the same time in this setup (its slow path needed the
+  landing review's exact session shape).
+- `env -S` (bare, quoted, glued, `--split-string=` and with a space, `-vS`, `-S 'FOO=1 ...'`), the
+  four NUL shapes and `rm a<NUL>b`, `git -C d/l/..`, `d/l/../`, `-C d/l -C ..`, `xargs cp` (plain, `-n`,
+  `-0`, `-t`, `--max-args=`, `-I{}`, `xargs sh -c`), `exec -a`, `exec -c -a`, `exec -l -a`: refused, for
+  the line guard, the store guard and the secret check as each applies. Every one except `xargs -I{}`
+  with empty input did the harm in real bash. Twins allowed: `env -S 'npm test'`, `env -S 'cat
+  CLAUDE.md'`, `env -u X rm other.md`, `ls a<NUL>b`, `git -C d/l rm CLAUDE.md` (no harm in real git),
+  `git -C d rm`, `git -C d/l/.. rm other.md`, `exec -a foo npm test`, `xargs cp other.txt CLAUDE.md`,
+  `xargs cp notes.txt copy.txt`, `xargs rm old.txt`.
+- False positives: 61 ordinary commands (npm, git incl. `-C` through the link, find -delete/-exec,
+  rm -rf node_modules, pytest, docker, make, timeout/env/env -S/exec -a/nice/sudo prefixes, xargs,
+  curl|sh, bash -c, eval "$(ssh-agent -s)", heredocs into bash/python/cat, loops, rsync, sed -i,
+  reading `.say-once` and CLAUDE.md) in both projects: none refused on main or the branch.
+- Mutation (a different line from the landing review's): `Budget.take`, `if self.texts <= 0 or
+  len(text) > self.size:` to `if False:`. Predicted before: only
+  `FixRound.test_a_cut_reader_refuses_a_command_naming_the_file` fails. Result: exactly that one,
+  48 others green (`test_s8_wrapper_forms`, `test_s8_wrapper_speed`). Reverted with `git checkout`;
+  `git status` empty, the line is back. No test covers the secret check under a cut (finding 1).
+- `python3 -B tests/run_parallel.py`: 59 modules, 1368 tests, 0 failures, 24.3 s.
