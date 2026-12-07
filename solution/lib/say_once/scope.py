@@ -273,12 +273,13 @@ def bash_touches(command, root, cwd=None):
         targets = [t for t in targets if t != "/dev/null"]  # the exact device writes nothing
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
-                new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                new = os.path.normpath(os.path.join(
+                    cwd, os.path.expanduser(paths.from_bash(words[1]))))
                 cwd = new
             out.append(("cd", [], words))
             continue
-        paths = _path_words(words[1:], cwd) + targets
-        rels = [r for r in (relpath_of(p, root, cwd) for p in paths) if r is not None]
+        found = [paths.from_bash(p) for p in _path_words(words[1:], cwd) + targets]
+        rels = [r for r in (relpath_of(p, root, cwd) for p in found) if r is not None]
         kind = "read" if words and _is_read(words) and not targets else "write"
         out.append((kind, rels, words))
     return out

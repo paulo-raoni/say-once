@@ -7,6 +7,7 @@ path goes through a symlink to its parent.
 
 import json
 import os
+import shlex
 import unittest
 from unittest import mock
 
@@ -106,7 +107,7 @@ class Hooks(LinkCase):
 
     def test_bash_through_the_link_brings_the_rule(self):
         self.rule()
-        out = self.pre("Bash", command="cat %s/api/app.py" % self.via)
+        out = self.pre("Bash", command="cat %s" % shlex.quote(self.via + "/api/app.py"))
         self.assertIn("validate_payload", out.get("additionalContext", ""))
 
     def test_reverse_root_in_link_form_and_real_path(self):

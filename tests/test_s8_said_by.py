@@ -1,10 +1,15 @@
 """S8 lane said-by: `add --said-by <name>` credits the person who decided, not who typed."""
 
+import contextlib
+import io
 import os
 import subprocess
 import unittest
+from unittest import mock
 
 from support import HAS_GIT, NO_GIT, ProjectCase, clean_env
+
+from say_once import main, remember
 
 
 class SaidBy(ProjectCase):
@@ -87,6 +92,29 @@ class SaidBy(ProjectCase):
         rule = self.saved(self.add_by("--said-by", "Marta", "--supersedes", old))
         self.assertEqual(rule["said_by_name"], "Marta")
         self.assertEqual(self.read_rule(old)["status"], "superseded")
+
+
+class SaidByInProcess(ProjectCase):
+    """The refusal itself, called without a shell between the test and Python. Through Git Bash on
+    Windows a carriage return in an argument may not arrive as one (W5 records what does); here the
+    value is handed over as it is, on every system."""
+
+    def refused(self, name):
+        argv = ["--text", "We freeze releases on Friday", "--why", "stability",
+                "--quote", "Marta: freeze Friday", "--by", "person", "--said-by", name]
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SAY_ONCE_PROJECT": self.proj}), \
+                contextlib.redirect_stderr(err):
+            code = remember.cmd_add(argv, main.build_ctx(False))
+        return code, err.getvalue()
+
+    def test_a_carriage_return_or_other_control_character_is_refused(self):
+        for name in ("Marta\rX", "Marta\nX", "Marta\x1b[31m", "Mar\tta"):
+            with self.subTest(repr(name)):
+                code, err = self.refused(name)
+                self.assertNotEqual(code, 0)
+                self.assertIn("--said-by", err)
+        self.assertEqual(self.rule_files(), [])
 
 
 if __name__ == "__main__":

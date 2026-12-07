@@ -8,7 +8,9 @@ character.
 
 import ntpath
 import os
+import hashlib
 import posixpath
+import shlex
 import shutil
 import tempfile
 import unittest
@@ -16,6 +18,7 @@ from unittest import mock
 
 import support  # noqa: F401
 from support import gh_token
+from test_s8_macos_links import LinkCase
 
 from say_once import expire, paths, scope, secrets
 
@@ -286,6 +289,134 @@ class ScrubberOnWindows(unittest.TestCase):
         except OSError as e:  # no privilege to make a link: W5 lists it
             self.fail("could not make a symlink: %s" % e)
         self.assertEqual(self.scrub("link\\%s\\x" % RND), "link\\[secret]\\x")
+
+
+class FromBash(unittest.TestCase):
+    """Git Bash writes drive C as `/c/...`; only on Windows does the helper map it (W5)."""
+
+    def test_on_windows_a_one_letter_first_folder_is_a_drive(self):
+        for word, want in (("/c/x", "C:/x"), ("/C/x", "C:/x"), ("/c/Users/me/proj/a.py", "C:/Users/me/proj/a.py"),
+                           ("/d/a/b", "D:/a/b"), ("/c", "C:/"), ("/c/", "C:/")):
+            with self.subTest(word):
+                self.assertEqual(paths.from_bash(word, NT), want)
+
+    def test_on_windows_anything_else_comes_back_as_it_came(self):
+        for word in ("/cc/x", "/c:x", "/cygdrive/c/x", "/mnt/c/x", "//srv/share/x", "/tmp/x", "/usr",
+                     "c/x", "C:/x", "C:\\x", "x/c/y", "", "-c", "./c/x"):
+            with self.subTest(word):
+                self.assertEqual(paths.from_bash(word, NT), word)
+
+    def test_off_windows_nothing_is_mapped(self):
+        for word in ("/c/foo", "/C/x", "/c", "/d/a"):
+            with self.subTest(word):
+                self.assertEqual(paths.from_bash(word, posixpath), word)
+
+    def test_the_mapped_word_is_inside_the_root(self):
+        mapped = paths.from_bash("/c/Users/me/proj/src/a.py", NT)
+        self.assertEqual(paths.relpath_of(mapped, "C:\\Users\\me\\proj", flavour=NT), "src/a.py")
+        # unmapped, the same word is read as the current drive's folder `\c\...`: outside
+        self.assertIsNone(paths.relpath_of("/c/Users/me/proj/src/a.py", "C:\\Users\\me\\proj", flavour=NT))
+
+
+class BashWordsOnPosix(unittest.TestCase):
+    """On macOS and Linux a first folder named `c` is a folder, and every answer is as before."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="say-once-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "c", "proj")
+        os.makedirs(os.path.join(self.root, "api"))
+        with open(os.path.join(self.root, "api", "app.py"), "w") as f:
+            f.write("x = 1\n")
+
+    @unittest.skipIf(os.name == "nt", "the answer under test is the POSIX one")
+    def test_a_folder_named_c_is_not_a_drive(self):
+        got = scope.bash_touches("cat %s/api/app.py" % self.root, self.root)
+        self.assertEqual(got[0][:2], ("read", ["api/app.py"]))
+        got = scope.bash_touches("cat /c/proj/api/app.py", self.root)
+        self.assertEqual(got[0][:2], ("read", []))
+
+    @unittest.skipIf(os.name == "nt", "the answer under test is the POSIX one")
+    def test_cd_into_a_folder_named_c_is_followed_as_before(self):
+        got = scope.bash_touches("cd %s/api && cat app.py" % self.root, self.root)
+        self.assertEqual([k for k, _, _ in got], ["cd", "read"])
+        self.assertEqual(got[1][1], ["api/app.py"])
+
+
+class BashWordsOnWindows(unittest.TestCase):
+    """The same Bash words with the root a Windows path: the `/c/...` form reaches the rule (W5)."""
+
+    ROOT = "C:\\Users\\me\\proj"
+
+    @unittest.skipUnless(os.name == "nt", "needs the real Windows path functions")
+    def test_a_git_bash_path_word_is_inside_the_root(self):
+        got = scope.bash_touches("cat /c/Users/me/proj/api/app.py", self.ROOT, self.ROOT)
+        self.assertEqual(got[0][:2], ("read", ["api/app.py"]))
+        got = scope.bash_touches("echo hi > /c/Users/me/proj/api/new.txt", self.ROOT, self.ROOT)
+        self.assertEqual(got[0][:2], ("write", ["api/new.txt"]))
+
+    @unittest.skipUnless(os.name == "nt", "needs the real Windows path functions")
+    def test_cd_to_a_git_bash_folder_is_followed(self):
+        got = scope.bash_touches("cd /c/Users/me/proj/api && cat ./app.py", self.ROOT, self.ROOT)
+        self.assertEqual(got[1][:2], ("read", ["api/app.py"]))
+        from say_once import enforce
+        segs = enforce._segments("cd /c/Users/me/proj/api && rm app.py", self.ROOT, self.ROOT)
+        self.assertEqual(ntpath.normcase(segs[0][2]), ntpath.normcase(self.ROOT + "\\api"))
+
+    @unittest.skipUnless(os.name == "nt", "needs the real Windows path functions")
+    def test_other_forms_stay_outside(self):
+        for word in ("/mnt/c/Users/me/proj/api/app.py", "/cygdrive/c/Users/me/proj/api/app.py",
+                     "/d/Users/me/proj/api/app.py"):
+            with self.subTest(word):
+                got = scope.bash_touches("cat " + word, self.ROOT, self.ROOT)
+                self.assertEqual(got[0][1], [])
+
+
+class BashHookOnWindows(LinkCase):
+    @unittest.skipUnless(os.name == "nt", "a Git Bash path needs a Windows folder")
+    def test_a_bash_call_with_a_git_bash_path_brings_the_scoped_rule(self):
+        self.rule()
+        drive, rest = os.path.splitdrive(os.path.realpath(self.proj))
+        word = "/" + drive[0].lower() + rest.replace("\\", "/") + "/api/app.py"
+        out = self.pre("Bash", command="cat %s" % shlex.quote(word))
+        self.assertIn("validate_payload", out.get("additionalContext", ""))
+
+
+class DataRoot(unittest.TestCase):
+    """One data folder per project whatever the case of the drive letter (W5)."""
+
+    def test_on_windows_the_drive_letter_is_upper_case_and_the_rest_is_kept(self):
+        for root, want in (("c:\\proj", "C:\\proj"), ("C:\\proj", "C:\\proj"), ("c:\\Proj\\c:x", "C:\\Proj\\c:x"),
+                           ("\\\\srv\\share\\p", "\\\\srv\\share\\p"), ("c:\\proj\\", "C:\\proj\\")):
+            with self.subTest(root):
+                self.assertEqual(paths.data_root(root, NT), want)
+
+    def test_off_windows_the_root_comes_back_as_it_came(self):
+        for root in ("c:\\proj", "/tmp/c:\\x", "/c/proj", "C:\\proj"):
+            with self.subTest(root):
+                self.assertEqual(paths.data_root(root, posixpath), root)
+
+    def _data_dir(self, root):
+        from say_once import main
+        with mock.patch.object(main, "project_root", return_value=root), \
+                mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": "/data"}):
+            return main.build_ctx(True, {}).data_dir
+
+    def test_the_digest_of_a_root_without_a_windows_drive_is_the_hash_of_the_raw_root(self):
+        for root in ("/tmp/c:\\x", "/tmp/proj"):
+            with self.subTest(root):
+                want = hashlib.sha256(root.encode("utf-8")).hexdigest()[:16]
+                self.assertEqual(os.path.basename(self._data_dir(root)), want)
+
+    @unittest.skipIf(os.name == "nt", "on Windows the drive letter is folded, by design")
+    def test_off_windows_a_root_that_looks_like_a_drive_keeps_its_raw_digest(self):
+        want = hashlib.sha256(b"c:\\proj").hexdigest()[:16]
+        self.assertEqual(os.path.basename(self._data_dir("c:\\proj")), want)
+
+    @unittest.skipUnless(os.name == "nt", "the data folder of a Windows root")
+    def test_on_windows_two_cases_of_the_drive_letter_share_one_data_folder(self):
+        self.assertEqual(self._data_dir("c:\\proj"), self._data_dir("C:\\proj"))
+        self.assertNotEqual(self._data_dir("C:\\proj"), self._data_dir("C:\\other"))
 
 
 if __name__ == "__main__":

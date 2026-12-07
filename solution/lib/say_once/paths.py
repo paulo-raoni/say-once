@@ -50,6 +50,39 @@ def is_absolute(path, flavour=None):
     return path.startswith("/")
 
 
+_GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+
+
+def from_bash(word, flavour=None):
+    """A path word of a Bash command in the form the rest of say-once reads (W5). Git Bash writes
+    drive C as `/c/Users/me`; on Windows that word becomes `C:/Users/me`, the letter upper case.
+    Only the ntpath flavour and only a one-letter first folder are mapped: `/cygdrive/c`, `/mnt/c`,
+    `//server/share`, `/tmp` and `/usr` come back as they came and stay outside the root, which only
+    fails closed (no rule shown). Call it on Bash words only: a `file_path` from Read, Write or Edit
+    is already native, and `/c/x` there names `C:\\c\\x`. On macOS and Linux it returns its input."""
+    flavour = flavour or os.path
+    if flavour is not ntpath or not isinstance(word, str):
+        return word
+    m = _GIT_BASH_DRIVE.match(word)
+    if not m:
+        return word
+    return m.group(1).upper() + ":" + word[2:] if len(word) > 2 else m.group(1).upper() + ":/"
+
+
+_DRIVE_LETTER = re.compile(r"^([a-z])(?=:)")
+
+
+def data_root(root, flavour=None):
+    """The root as its data-folder digest is computed (W5): on Windows the drive letter in upper
+    case, so `c:\\proj` and `C:\\proj` share one data folder (`os.path.abspath` already turns
+    `C:/proj` into `C:\\proj`). Backslashes and the case of every folder stay as they are. On
+    macOS and Linux the root comes back as it came."""
+    flavour = flavour or os.path
+    if flavour is not ntpath or not isinstance(root, str):
+        return root
+    return _DRIVE_LETTER.sub(lambda m: m.group(1).upper(), root)
+
+
 def _bases(root, flavour=None):
     flavour = flavour or os.path
     out = []

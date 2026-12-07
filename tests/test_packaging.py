@@ -100,7 +100,7 @@ class Files(unittest.TestCase):
     def test_python39_syntax(self):
         for path in python_files():
             with self.subTest(path=os.path.relpath(path, REPO)):
-                with open(path) as f:
+                with open(path, encoding="utf-8") as f:
                     src = f.read()
                 tree = ast.parse(src, feature_version=(3, 9))
                 for node in ast.walk(tree):

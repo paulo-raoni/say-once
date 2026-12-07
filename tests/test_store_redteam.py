@@ -61,7 +61,8 @@ class Base(unittest.TestCase):
 
     def age(self, path, seconds):
         t = time.time() - seconds
-        os.utime(path, (t, t), follow_symlinks=False)
+        # A link's own times cannot be set on Windows; a regular file has no such need.
+        os.utime(path, (t, t), follow_symlinks=not os.path.islink(path))
 
     def add_rule(self, **extra):
         fields = {"text": "use make test", "said_by": "person",
