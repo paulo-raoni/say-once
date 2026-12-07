@@ -162,3 +162,43 @@ Fixed the six README findings of the landing review and wrapped lines 52, 57, 13
 | limits D3 line adds `eval 'mv CLAUDE.md x'` and `timeout 5 mv CLAUDE.md x` | both checked through the real hooks by the landing review (D3 checked, still true) |
 
 Gates: `./check` All good; `python3 -B tests/run_parallel.py` 58 modules, 1339 tests, 0 failures, 2 skipped. Link check (scratch): "38 links checked, 0 bad"; with planted `docs/limits.md#nope`: "BAD ANCHOR ... 1 bad", rc=1; plant reverted.
+
+## Re-review
+
+Reviewer: a fresh context that wrote neither the slice nor the fix round. Read TASK.md "Revision 1",
+the landing review, the fix round and `git diff 0ae19a6..HEAD`. Ran on this branch: `./check` (All
+good); `python3 -B tests/run_parallel.py` (58 modules, 1339 tests, 0 failures, 2 skipped); the real
+`solution/bin/say-once` CLI and `hook <event>` entries fed JSON in a scratch git project (removed).
+
+Verdict: **not yet** (small: rewrap three lines, one word in the anchor sentence; no code).
+
+Checked true by a real run: a Write inside `.say-once/` (store refusal), a GitHub token Edit into
+CLAUDE.md (secret refusal) and `say-once unblock` with no id (`NO_ID_REFUSAL`) are each denied with
+no rule named; no other deny path names no rule (`guard.py`, `enforce.py`, `scope.py`,
+`failures.py` read). Written rule `w-...` struck twice: `.say-once/written/<id>.json` is
+`{"id", "mode": "block", "strikes": 2}`, no text; then `mv CLAUDE.md x` is refused and
+`eval 'mv CLAUDE.md x'` and `timeout 5 mv CLAUDE.md x` go through (limits D3 line true). A rule on a
+missing hash-named folder is saved as `cache/[secret]/**`, and two Writes into the real folder get no
+reminder (never applies). A rule naming `src/flags.js`: after `git rm` on `main`, SessionStart marks
+it `stale`; after the file is back, "active again". Own link and anchor check over README and every
+`docs/*.md`: 55 links, 0 bad. Planted false sentence: README "never the line's text" changed to
+"with the line's text" made the claim check fail (strike-file sentence, keys `id`, `mode`,
+`strikes`); reverted with `git checkout -- README.md`, `git status --porcelain` empty, claim check
+green again.
+
+Findings 2 to 6 of the landing review: fixed. Finding 1 (D3): fixed.
+
+1. **Finding 7 (wrap) is not done, and the audit says it is.** The fix round lists lines 131 and 140
+   as wrapped, but README:103 is now 122 characters (the fix made it: "in `.say-once/written/`, never
+   the line's text. The hooks write two lines ... The plugin"), and README:132 (123) and 133 (138)
+   in "Verified and not verified" still run long. README:57 is 103. Rewrap those paragraphs.
+2. **README:90-92 is stated too widely.** "A rule that names a file is set aside when..." is not true
+   of a blocked rule or one with a stored check: `_enforced` (`expire.py:752`) keeps those active,
+   as `docs/limits.md:108-109` says. The old text hedged with "can". Fix wanted, e.g.: "A rule that
+   names a file can be set aside when that file is removed or renamed on the default branch, and
+   comes back when the file does."
+3. **Nit, README:102:** "only its id and strike count" leaves out `mode`, which the file also holds
+   (seen above). "never the line's text", the point of the sentence, is true. Optional: "only its id,
+   mode and strike count".
+
+Not verified here: anything inside a live Claude Code session (none was started).
