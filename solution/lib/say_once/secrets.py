@@ -546,24 +546,28 @@ def _entropic_run(run, before, prefix="", after=""):
     run asked about like the last segment of a `/` path: the same existence check, the same root
     containment, the path as written (backslashes kept, no case folding: another drive letter or
     case is redacted). Elsewhere a backslash is a file-name character and nothing here changes."""
+    # On Windows a token or run holding both a backslash and "=" is never kept as a path,
+    # whatever the order and whatever separators follow: what `/` redacts, `\\` redacts.
+    no_keep = _is_nt() and ("\\" in prefix or "\\" in (before, after)) and "=" in prefix + run
+
+    def kept(segments, i):
+        return not no_keep and _kept_path(prefix, segments, i)
     if "/" in run:
         segments = run.split("/")
         path_shape = (run.startswith("/") or before in (".", "~")
                       or any(_PLAIN_WORD.match(seg) or _is_wordy(seg) for seg in segments if seg))
         if path_shape:
-            out = [SECRET if _redacted(seg) and not _kept_path(prefix, segments, i) else seg
+            out = [SECRET if _redacted(seg) and not kept(segments, i) else seg
                    for i, seg in enumerate(segments)]
             return "/".join(out), out != segments
         if _redacted(run):
             last = max(i for i, seg in enumerate(segments) if seg) if any(segments) else 0
-            if _kept_path(prefix, segments, last):
+            if kept(segments, last):
                 return run, False
             return SECRET, True
         return run, False
     if _redacted(run):
-        # A run or a token start holding "=" is never kept here: what `/` redacts, `\\` redacts.
-        if (_is_nt() and "\\" in (before, after) and "=" not in run and "=" not in prefix
-                and _kept_path(prefix, [run], 0)):
+        if _is_nt() and "\\" in (before, after) and kept([run], 0):
             return run, False
         return SECRET, True
     return run, False

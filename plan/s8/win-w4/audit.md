@@ -236,3 +236,15 @@ Findings:
 2. **Note, not blocking:** on real POSIX the same text `cache\v=<RND>/x` is kept too (`\` is a file-name
    character there, and the `=` reading is the #92 rule). Not a W4 change; it is up to the author whether the
    fix above also covers POSIX.
+
+## Revision 3
+
+Change: in `_entropic_run`, on Windows (`_is_nt()`) a token or run holding both `\` and `=` (the `\` in the
+prefix, before or after the run; the `=` in the prefix or run) is never kept as a path, in the `/` branch and the
+no-`/` branch alike. POSIX unchanged.
+
+Test: `test_a_windows_token_holding_backslash_and_equals_is_never_kept` (`_is_nt` patched, only `<root>/<RND>`
+present): `cache\v=<RND>/x`, `cache\v=<RND>`, `cache\v=<RND>\x`, `a/b\v=<RND>`, `cache\v=<RND>/`,
+`cache\sub\v=<RND>/x`. Watched failing against the old code (3 subtests failed), green after.
+
+Gates: `tests/run_parallel.py` 59 modules, 1343 tests, 0 failures; `./check` all good. Nothing run on Windows.
