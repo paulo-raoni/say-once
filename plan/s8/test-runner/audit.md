@@ -57,3 +57,64 @@ Serial suite and runner, with and without `SAY_ONCE_TEST_NO_GIT=1`: green. `test
 
 ## Not confirmed here
 CI on macOS and Windows (the runner uses `taskkill` and `CREATE_NEW_PROCESS_GROUP` there, untested here).
+
+## Landing review
+
+Reviewer: Opus 5.5 (claude-opus-5-5), a fresh context that did not write the runner or the task.
+
+### Mutation (prediction written before the run)
+Line mutated: `tests/run_parallel.py:86`, `reasons.append("crashed: exit %s and no unittest summary" % rc)`
+replaced by `pass` (the "no summary" decision; the executor mutated the exit-code branch and the
+zero-test branch, not this line). Prediction: all 12 tests in `tests/test_run_parallel.py` stay green,
+because every fixture without a summary (the self-kill) also exits non-zero, which line 90 catches; no
+fixture exits 0 with no summary, so nothing exercises this line. A probe with a module that runs
+`os._exit(0)` at import goes from red to green.
+Result: all 12 runner tests stayed green, and the `os._exit(0)` probe went from exit 1 (`crashed: exit 0
+and no unittest summary`) to exit 0. Matched the prediction, so the line is right today but no test
+holds it (finding 2). Reverted from a saved copy; `git diff --stat` afterwards showed only this audit
+file, and `tests/run_parallel.py` has no change.
+
+### Runs on the real suite (this machine, 14 cores; load = 1, 5, 15-minute averages at the start)
+- Runner: 14.3 s, load 3.54 / 4.31 / 3.88; 14.4 s, load 4.96 / 4.60 / 3.98. Both exit 0, 52 modules
+  reported of 52 `tests/test*.py` files found, 1183 tests, 2 skipped.
+- Serial: 62.8 s, load 6.94 / 5.09 / 4.15; 1183 tests, OK (skipped=2).
+- `-j 1`: 68.5 s, load 4.47 / 4.71 / 4.08; 1183 tests, 2 skipped: the same counts as the serial run.
+- No `tests/__pycache__` left; `git merge-tree --write-tree origin/main HEAD` clean.
+
+### Checked and found right
+Green requires unittest's own success: a non-zero exit (other than 5), a missing `Ran` line, `Ran 0`,
+exit 5, or a `FAILED (...)` line each fail the module, and a timeout kills the process group (POSIX) or
+the tree (`taskkill /T`, Windows) and fails the module. `os.cpu_count()` None gives 1. `sys.executable`
+is used. `tests/e2e` has no `__init__.py`, so neither the serial run nor the runner discovers it, and
+`-p <name>` cannot pick up a second file. The CI step runs the runner on every OS, and Windows stays
+`continue-on-error`. `tests/run-py39` forwards to the runner. Failure output prints first and the
+`FAILED MODULE` lines close the log, which reads well. The docs lines name the runner and the serial
+command, and both still work.
+
+### Verdict: fix round
+
+1. **A module that is found but never reported can still give a green exit.** If `run_module` raises
+   in a worker thread (for example `OSError` from `Popen`: too many open files, out of memory), the
+   thread dies. Its module, and with `-j 1` every module still queued, is silently dropped. The summary
+   counts only `results`, and the exit is 0. Reproduced with a scratch probe that patched `run_module`
+   to raise for one of two fixture modules at `-j 1`: the probe printed "1 modules ... 0 failed modules"
+   and the runner returned 0, with only a thread traceback on stderr. *Fix wanted:* catch every
+   exception per module in the worker and record it as a failed result with the traceback. Also fail the
+   run, naming the missing modules, whenever the number of modules reported differs from the number
+   found. Add a test that fails when either guard is removed, and watch it fail.
+2. **No test holds the "exit 0 with no summary" rule (line 86).** The reviewer's mutation survived (see
+   above). A module that calls `os._exit(0)` or `sys.exit(0)` at import is caught today only by that one
+   line. *Fix wanted:* add a fixture `import os\nos._exit(0)\n` to `Failing`, expecting a non-zero exit
+   and `FAILED MODULE`, and confirm it goes red with line 86 neutered.
+3. **Windows: printing a child's output can crash the report.** The child's bytes are decoded as UTF-8
+   with `replace`. On a Windows runner the child writes in cp1252, so any non-ASCII byte becomes U+FFFD,
+   and `print` to a cp1252 stdout then raises `UnicodeEncodeError`. That loses the summary. It is not a
+   false green, because the exit is non-zero. *Fix wanted:* call
+   `sys.stdout.reconfigure(errors="replace")` (3.7+) at the start of `main`, or write the bytes through
+   `sys.stdout.buffer`.
+4. **The docs' "about 13 s" holds only on this machine.** The 13 s is the time on a 14-core machine. The
+   CI runners have 3 or 4 cores, and there it will be about 20 to 30 s. *Fix wanted:* say "about 13 s on
+   a 14-core machine" in `docs/design.md` and `docs/verified.md`.
+
+Not confirmed here: the runner on real macOS and Windows CI (taskkill, CREATE_NEW_PROCESS_GROUP, the
+cp1252 path in finding 3). CI will show it.
