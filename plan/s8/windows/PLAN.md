@@ -62,6 +62,8 @@ W4 and W5 are the uncertain ones: their size is unknown until the 37 modules imp
 - Never the owner's Windows Claude config; no Claude Code run on Windows by me (the live check is
   the owner's). CI stays the authority: each step ends with one push of the branch, read on the
   Windows column.
+- `HOME` and `USERPROFILE` point inside the copy; `CLAUDE_PROJECT_DIR` is not set (W3 review: the
+  in-process tests read it first). PATH is set explicitly, with no WindowsApps folder.
 - The copy is deleted at the end of each session.
 
 ## Order of the evening

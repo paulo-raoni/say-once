@@ -1,4 +1,4 @@
-# Status: Monday 7 December, about 04:10 UTC (05:10 CET; 01:10 BRT)
+# Status: Monday 7 December, about 05:45 UTC (06:45 CET; 02:45 BRT)
 
 ## Dates (owner, 2026-12-06 about 21:00 UTC; the owner is in BRT, UTC-3)
 
@@ -18,11 +18,15 @@ end of each working block.
 2. Done: the Windows fail-open hook line, PR #86.
 3. Done: 8b second round, PR #87.
 4. The redaction middle option. Part (a): done, PR #88. Part (b), with the owner's guard (a digest
-   in the data folder): PR #92, reviewed, merging once CI is green.
-5. Native Windows: W1 on `feat/win-native` (pushed, no PR). W2 waits for the faster wrapper on main,
-   then the branch merges main (owner, 2026-12-07).
+   in the data folder): done, PR #92.
+5. Native Windows on `feat/win-native` (no PR; nothing reaches main before the Windows CI column is
+   green and the owner's live check passes). Done on the branch, each reviewed: W1 locking, W2 the
+   wrapper under Git Bash, W3 tests start the wrapper through Git Bash, W4 Windows paths. Windows CI:
+   about 34 failing tests of 1343, from 281 before W2. W5 (what is left) is being built; W6 (README,
+   look steps) next. Two Windows questions wait for the owner (`plan/waiting-for-paulo.md`).
 6. Done: the README restructure, PR #89. The vhs recordings wait for ffmpeg and ttyd (apt needs
    sudo) and for a headless browser; see `plan/waiting-for-paulo.md`.
+Also done: the skill quotes the glob it passes to `--path` (PR #94, from the W4 review).
 Added by the owner on 2026-12-07 (about 02:30 UTC): done, the parallel test runner (PR #90; the
 suite in about 22 s here, CI and the 3.9 run use it) and one Python launch per call (PR #91; about
 7 % faster per hook call).
@@ -53,6 +57,13 @@ undo.
 - The parallel runner runs the three test modules with wall-clock limits on their own, after the
   rest. Why: on 3-4 core CI machines the other modules slowed one past its limit, and limits are never
   raised. Undo: remove the module names from the runner's list (a few seconds faster, flakier on CI).
+- Windows W2: on Windows only, the wrapper runs Python as a child instead of replacing itself, so a
+  too-old Python is skipped as on Linux and macOS (native Windows Python cannot hand back the
+  POSIX way). Undo: a too-old Python on Windows takes the off path instead.
+- Windows W4: the path rule of redaction (a), a random-looking folder that exists inside the project is
+  kept, also applies to Windows `\` paths, on Windows only, with the same checks. Why: on Windows
+  those are the paths Claude Code sends; it is your rule (a) on a new separator, not a new exception.
+  Undo: remove the Windows split in `secrets.py`.
 
 ## Installed on this machine for the hackathon (remove afterwards)
 
