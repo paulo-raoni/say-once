@@ -29,6 +29,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A recommendation followed by one bare word that is really a condition, such as "Use `npm test`,
   not yet" or "Use `npm test`, not locally", is read as "use it, not <that word>" and goes through
   on first use.
+- Subagents (from the Claude Code docs and the code, not run live): a block applies to a subagent's tool
+  calls; path reminders and first-use refusals fire there too, but may be skipped if the rule was already
+  shown in the session, since whether a subagent shares those marks is not verified. Keyword reminders
+  (they fire on your prompt) and the Stop "save it" note do not reach a subagent.
 - A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
 - A command rule that Claude always obeys never reaches a block: a refused attempt is not a break, and
   the rule held. This is on purpose.
@@ -251,4 +255,5 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   `/say-once:unblock`. A refusal that names no rule (an edit inside `.say-once/`, a secret headed for
   CLAUDE.md, or Claude trying to lift a block itself) is not lifted by retrying. To see every rule,
   run `/say-once:rules --all`.
-- **The in-session install forms:** not verified yet; see [Install forms](verified.md#install-forms).
+- **The in-session install forms:** `/plugin marketplace add` then `/plugin install say-once@say-once` is verified;
+  `/plugin install say-once --marketplace ...` is not. See [Install forms](verified.md#install-forms).

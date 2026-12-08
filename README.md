@@ -20,6 +20,9 @@ turns a rule that keeps being broken into a block that only you can lift.
 claude plugin install say-once --marketplace paulo-raoni/say-once
 ```
 
+Or inside a session (verified): `/plugin marketplace add paulo-raoni/say-once`, then
+`/plugin install say-once@say-once`.
+
 macOS, Linux, or Windows (with Git for Windows; WSL2 also works), Python 3.9+; native Windows was checked
 by hand in Claude Code on one machine ([Verified](docs/verified.md)). Start a new session after installing.
 Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
@@ -46,8 +49,19 @@ Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
 | [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
 | [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
 
-How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-rules-life). Lines you
-already wrote in CLAUDE.md that forbid a command or path in backquotes are enforced too.
+How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-rules-life).
+
+## Extensions
+
+The first three are the brief's extensions; more in [Extensions](docs/storage.md#extensions).
+
+| Extension | What it does | In the video |
+|---|---|---|
+| Retire instructions that never matter | Asks once whether a rule that never came up should go. | to confirm |
+| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | to confirm |
+| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | to confirm |
+| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | to confirm |
+| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks, not yet in a live session. | to confirm |
 
 ## What it writes
 
