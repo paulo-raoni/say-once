@@ -202,3 +202,20 @@ screen" at the end of `plan/s8/video/script-check.md`. Do not install a transcri
   - Look at one frame per element at 640 wide, one by one.
   - Commit as a new commit, `docs: the demo video with the owner's narration`. Update the audit.
     No audio or video file in the repo.
+
+## Revision 5 (author, after the final frame review: personal data clean; this section wins)
+
+Voice version only; times are on the final audio.
+1. 1:08.76: the generated/ rule card waits for "This rule is scoped" (1:10.07). The "2" card holds
+   until then.
+2. 1:53.88: "strike 2" stays at least 1.2 s. Take the time from BLOCKED or the refusal hold, not
+   from the voice.
+3. 0:59.04: Claude's answer appears on "and it answers" (1:01.43). Until then the question stays.
+4. 0:33.48: the "1 · Remember who, when and why" card holds until its phrase ends (about 0:36.2).
+5. 0:48.44: the rule JSON stays at least 2.5 s. The CLAUDE.md line follows; it may start later
+   than "one line" by up to 1 s. Render the JSON key underscores visibly (a font or size where
+   `said_at` reads as such).
+6. 1:56.84: move the refusal crop's top edge down so no part of the "This is a reminder" line
+   shows.
+Rebuild `say-once.mp4`, check these six spots on frames, and commit as a new commit,
+`docs: demo video timing follows the voice`. Update the audit.
