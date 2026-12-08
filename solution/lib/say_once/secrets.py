@@ -792,7 +792,7 @@ def _read_env_values(root):
             if seen > _ENV_MAX_FILES:
                 return sorted(values, key=len, reverse=True)
             try:
-                with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as f:
+                with open(os.path.join(dirpath, name), encoding="utf-8-sig", errors="replace") as f:
                     lines = f.read().splitlines()
             except OSError:
                 continue
