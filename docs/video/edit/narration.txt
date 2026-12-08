@@ -1,0 +1,41 @@
+_Every_ Claude Code session starts fresh. /
+You tell it something once, /
+and next week, / a new session makes the _same mistake_. /
+Or it keeps the rule, / but nobody remembers _who_ decided it, / or _why_. //
+
+[slower] _say-once_ is a Claude Code plugin. /
+It saves a decision with _who said it_, / _when_, / and _why_, /
+and brings it back / where it applies. //
+
+_One_. / Remember who, when and why. /
+I tell Claude, in plain words: /
+from now on we use _pnpm_, / because the lockfile is shared. /
+It's saved as a _file_ in the project, / and one line in CLAUDE.md. /
+Now, a _brand-new session_, / with no memory of the last one. /
+I ask what we agreed, / and it answers with the rule, /
+_who said it_, / when, / and the reason. //
+
+_Two_. / Brought back where it belongs. /
+This rule is scoped to one folder: / never edit _generated_ files. /
+Working in the _server_, / the rule stays out of the way. /
+But the moment Claude opens a _generated file_, /
+say-once brings back the rule and the reason, / _before_ any edit happens. //
+
+_Three_. / Rules that end on their own. /
+Until the _redesign_ branch is merged, / keep the old layout. /
+I _merge_ the branch. /
+In the next session, / the rule has _ended_ by itself. /
+It stops coming back. //
+
+_Four_. / A rule that keeps being broken gets blocked. /
+I log one _strike_. / Two strikes. / And now it's a _block_: /
+every matching change is _refused_. /
+Claude can't lift it on its own. / Only _you_ can, / and you can say why. //
+
+[faster, like a list] It also _learns_ from commands that fail, /
+keeps _CLAUDE.md_ short when a decision changes, /
+_enforces_ simple rules you already wrote there, /
+and never stores _secrets_. /
+No network calls. / No model calls. //
+
+[slower, closing] _say-once_. / Say it once.
