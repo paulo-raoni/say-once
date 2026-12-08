@@ -148,3 +148,9 @@ Weak spot: the transcript's word times are about 0.3 s off in places, so a card 
 One frame per timeline element (41 elements, 0.6 s after each row's start, 640 wide, in four mosaics of up to 12 frames at native
 size, not one image per frame): all matched their row and their spoken idea; crops unchanged since Revision 3. Not looked at: the
 closing card in this build (same row as in the captions cut), and frames between the sampled ones.
+
+## Revision 5 (voice version timing and crop fixes)
+
+Rebuilt `say-once.mp4` (151.08 s). Changes: voice.py holds `s6-strike2` at least 1.2 s and `s3-file` at least 2.5 s (the next row starts later when the voice would cut them short); the "1" card now holds to its phrase end (36.58 s), the rule card for generated/ waits for "This rule is scoped" (70.07 s), Claude's answer appears at 61.59 s (target 61.43 s, about 0.16 s late), the CLAUDE.md line follows the JSON by 2.5 s. timeline.txt: JSON highlight boxes made taller so `said_at` underscores show; refusal crop top edge moved down so the "This is a reminder" line is gone.
+
+Looked at (one 640 px mosaic of 12 frames, plus the JSON frame at full size): 35.5, 37.2, 49.5, 50.5, 51.3, 59.5, 61.6, 69.5, 70.4, 114.2, 115.3, 117.5. All six spots match; underscores read as such at full size. Not listened to (no transcriber), so audio timing rests on the word timestamps.

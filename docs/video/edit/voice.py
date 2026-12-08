@@ -23,9 +23,9 @@ LEAD, TAIL, PAUSE, FADE = 2.0, 3.0, 0.8, 0.025
 ROWS = [
     ("s1-lead", None, 0, 0), ("s1-every", 1, 0, 0), ("s1-mistake", 2, 0, 0), ("s1-who", 3, 0, 0), ("s1-why", 4, 0, 0),
     ("s2-name", 5, 0, 0), ("s2-who", 6, 0, 0), ("s2-when", 7, 0, 0), ("s2-why", 8, 0, 0),
-    ("s3-card", 9, 0, 0), ("s3-typing", 9, 0, 2.0), ("s3-pnpm", 10, -5, 0), ("s3-file", 11, 0, 0),
-    ("s3-claudemd", 11, 4, 0), ("s3-newsession", 12, -2, 0), ("s3-ask", 12, 10, 0), ("s3-who", 13, 0, 0),
-    ("s4-card", 14, 0, 0), ("s4-rule", 14, 0, 2.0), ("s4-server-typed", 16, -3, 0), ("s4-server-done", 16, 1, 0),
+    ("s3-card", 9, 0, 0), ("s3-typing", 9, 6, 0), ("s3-pnpm", 10, -5, 0), ("s3-file", 11, 0, 0),
+    ("s3-claudemd", 11, 4, 0), ("s3-newsession", 12, -2, 0), ("s3-ask", 12, 17, 0), ("s3-who", 13, 0, 0),
+    ("s4-card", 14, 0, 0), ("s4-rule", 14, 6, 0), ("s4-server-typed", 16, -3, 0), ("s4-server-done", 16, 1, 0),
     ("s4-version-typed", 17, -8, 0), ("s4-version-answer", 17, 2, 0),
     ("s5-card", 19, 0, 0), ("s5-rule", 20, -3, 0), ("s5-redesign", 20, 0, 0), ("s5-merge", 21, -1, 0),
     ("s5-newsession", 22, -7, 0), ("s5-ended", 22, -3, 0),
@@ -34,6 +34,8 @@ ROWS = [
     ("s7-learns", 28, -2, 0), ("s7-claudemd", 29, 0, 0), ("s7-enforces", 30, 0, 0), ("s7-secrets", 31, -4, 0),
     ("s7-nonet", 31, 1, 0), ("s8-close", 32, 0, 0),
 ]
+# Rows that must stay on screen at least this long (s): the next row starts later if the voice would cut them short.
+MIN_ROW = {"s6-strike2": 1.2, "s3-file": 2.5}
 # anchor number -> (phrase of spoken words, index of the anchor word inside the phrase). "*" matches any word.
 ANCHORS = {
     1: (["every"], 0), 2: (["same", "mistake"], 0), 3: (["remembers", "who"], 1), 4: (["or", "why"], 1),
@@ -181,9 +183,14 @@ def main():
         for x, y in keep:
             f.write(f"{x:.3f} {y:.3f}\n")
     with open(a.out_dir + "/voice-times.txt", "w") as f:
-        prev = -1
+        times = []
         for rid, n, k, sec in ROWS:
-            t = 0.0 if n is None else final(words[anchor_idx[n] + k][0]) + sec
+            times.append([rid, 0.0 if n is None else final(words[anchor_idx[n] + k][0]) + sec])
+        for i, (rid, t) in enumerate(times[:-1]):
+            if rid in MIN_ROW and times[i + 1][1] < t + MIN_ROW[rid]:
+                times[i + 1][1] = t + MIN_ROW[rid]
+        prev = -1
+        for rid, t in times:
             if t <= prev:
                 raise SystemExit(f"row {rid} at {t:.2f} does not come after the previous row ({prev:.2f})")
             prev = t

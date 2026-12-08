@@ -12,7 +12,7 @@ s2-why|2|badge why|8:why|-0.43|none|-|-|1|title=say-once ;; tagline=say a decisi
 s3-card|3|card One|9:one|0|none|-|-|1|card=1 · Remember who, when and why
 s3-typing|3|the request being typed|9:one|2|frame:1-remember.mp4@6.3|30,690,1860,290|-|1|-
 s3-pnpm|3|pnpm and the reason framed|10:pnpm|-2.14|frame:1-remember.mp4@6.3|30,690,1860,290|418,813,82,40,ffb000;677,813,549,40,ffb000|0.3|-
-s3-file|3|the rule file: who, when, why in their words|11:file|0|frame:5-keep-short.mp4@27|40,184,1520,508|92,341,592,34,ffb000;92,405,500,34,ffb000;285,626,1180,34,ffb000|0.3|-
+s3-file|3|the rule file: who, when, why in their words|11:file|0|frame:5-keep-short.mp4@27|40,184,1520,508|92,338,592,40,ffb000;92,402,500,40,ffb000;285,623,1180,40,ffb000|0.3|-
 s3-claudemd|3|the CLAUDE.md line|11:file|3|frame:1-remember.mp4@12|40,135,1780,285|190,309,1560,68,ffb000|0.3|-
 s3-newsession|3|hard cut to a new session|12:brand-new|0|frame:1-remember.mp4@15.9|30,700,1860,250|-|1|badge=new session
 s3-ask|3|the question and the answer|12:brand-new|4.46|frame:1-remember.mp4@17|30,30,1860,260|-|1|-
@@ -34,7 +34,7 @@ s6-typed|6|the first strike typed|23:four|2|frame:6-block.mp4@4.5|30,40,1860,230
 s6-strike1|6|strike 1|24:strike|-1.3|frame:6-block.mp4@4.5|30,40,1860,230|55,89,690,34,ffb000|0.35|counter=strike 1 ;; note=strikes typed by hand
 s6-strike2|6|strike 2|24:strike|0.73|frame:6-block.mp4@9.5|30,40,1860,305|55,183,690,34,ffb000|0.35|counter=strike 2 ;; note=strikes typed by hand
 s6-blocked|6|BLOCKED|25:block|-1.71|frame:6-block.mp4@9.5|30,40,1860,305|55,217,650,34,ff4040|0.35|counterred=BLOCKED ;; note=strikes typed by hand
-s6-refused|6|the blocked-by-rule line|26:refused|-1.71|frame:6-block.mp4@19|30,181,1860,299|140,187,1730,33,ff4040|0.35|-
+s6-refused|6|the blocked-by-rule line|26:refused|-1.71|frame:6-block.mp4@19|30,184,1860,296|140,186,1730,34,ff4040|0.35|-
 s6-unblock|6|only the person lifts it, with a reason|27:you|-0.43|frame:6-block.mp4@22.5|30,262,1860,468|90,276,1090,32,ffb000;900,593,845,32,ffb000|0.35|-
 s7-learns|7|learns from failed commands|28:learns|-0.86|frame:4-learn-from-failures.mp4@5|full|-|0.28|l1=Learns from failed commands
 s7-claudemd|7|CLAUDE.md stays short|29:claude.md|-0.43|frame:5-keep-short.mp4@15|full|-|0.28|l1=Learns from failed commands ;; l2=A changed decision replaces its CLAUDE.md line
