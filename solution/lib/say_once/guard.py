@@ -1268,6 +1268,18 @@ class Parsed(object):
         self.segments.append(seg)
 
 
+def _home():
+    """The home folder as Git Bash (where Claude's Bash runs) reads it: HOME when set. On Windows
+    `os.path.expanduser` reads USERPROFILE first, which can name another folder."""
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def _expand_home(word):
+    if word == "~" or word.startswith(("~/", "~\\")):
+        return _home() + word[1:]
+    return os.path.expanduser(word)
+
+
 def _word_path(raw):
     """(path, offset) for a word that names one path plainly, or None. The offset is where the path
     starts inside the raw word: `of=AGENTS.md` gives AGENTS.md."""
@@ -1279,7 +1291,7 @@ def _word_path(raw):
     word = unquote(raw)
     if not word or word.startswith("-") or len(word) > 1024 or _UNRESOLVED.search(word):
         return None
-    return os.path.expanduser(word), offset
+    return _expand_home(word), offset
 
 
 class _Info(object):
@@ -1476,7 +1488,7 @@ class Bash(object):
         found = []
         for base in bases:
             try:
-                hits = glob.glob(os.path.join(base, os.path.expanduser(text)))
+                hits = glob.glob(os.path.join(base, _expand_home(text)))
             except (OSError, ValueError):
                 continue
             found.extend(os.path.realpath(h) for h in sorted(hits)[:MAX_WORDS])
@@ -1753,7 +1765,7 @@ def _config_dir_path(command):
     if not value.strip("/\\"):
         return False
     forms = {value.rstrip("/\\"), os.path.realpath(value).rstrip("/\\")}
-    home = os.path.expanduser("~").rstrip("/\\")
+    home = _home().rstrip("/\\")
     for f in list(forms):
         if home and _contains(home, f) and f.lower() != home.lower():
             tail = f[len(home):]
@@ -1800,8 +1812,8 @@ _LOOKUP = (r"""["']?(?:\$\(\s*(?:command\s+-v|which|type|realpath)\s[^()]*say-on
 _MORE_WRITES = re.compile(
     r"(?<![\w./-])(?:rm|chmod|chown|unlink|rmdir|rsync|patch|ex|vi|vim|unzip|wget)(?![\w-])"
     r"|(?<![\w-])find\s[^|;&]*-(?:exec|execdir|delete)(?![\w-])"
-    r"|(?<![\w./-])curl\s[^|;&]*(?:\s-[A-Za-z]*[oO]|\s--output|\s--remote-name)"
-    r"|(?<![\w./-])tar\s[^|;&]*(?:\s-[A-Za-z]*x|\s[A-Za-z]*x[A-Za-z]*\s|\s--extract|\s--get)")
+    r"|(?<![\w./-])curl(?=\s)[^|;&]*?(?<=\s)(?:-[A-Za-z]*[oO]|--output|--remote-name)"
+    r"|(?<![\w./-])tar(?=\s)[^|;&]*?(?<=\s)(?:-[A-Za-z]*x|[A-Za-z]*x[A-Za-z]*(?=\s)|--extract|--get)")
 # A read that only goes to a file: `cat x > f`. Its target is judged by the plugin folders alone.
 _REDIRECT = re.compile(r"\d*>>?\|?\s*(['\"]?)(\S+?)\1(?=\s|$|[;|&)])")
 _READERS_ONLY = _FIND_READERS | {"rg", "sort", "diff", "cut", "uniq", "nl", "column"}
@@ -1875,7 +1887,7 @@ def _under_claude_home(root):
 
 
 def _project_is_a_work_tree(project):
-    home = os.path.realpath(os.path.expanduser("~"))
+    home = os.path.realpath(_home())
     return bool(project) and project != home and os.path.exists(os.path.join(project, ".git"))
 
 
@@ -1927,7 +1939,7 @@ def _self_marked(text, ctx, bash):
     guard_root = _guard_root(ctx, root)
     if not data and not guard_root:
         return None
-    home = os.path.expanduser("~")
+    home = _home()
     out = _HOME_FORM.sub(lambda _m: home, text) if home not in ("", "~") else text
     roots = [(root_form, STORE_DIR) for root_form in _folder_forms(root)] if guard_root else []
     if guard_root and os.environ.get("CLAUDE_PLUGIN_ROOT"):

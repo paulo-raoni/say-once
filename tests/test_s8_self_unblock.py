@@ -598,6 +598,22 @@ class Case7MoreWriteToolsAndLookups(SelfCase):
                         "vim -s keys.txt %s" % f, "echo x >| %s" % f):
                 self.bash_refused(cmd)
 
+    def test_home_from_HOME_when_the_os_reads_another_folder(self):
+        """On Windows `expanduser` reads USERPROFILE while Git Bash expands `~` from HOME."""
+        real = os.path.expanduser
+
+        def windows_like(path):
+            if path == "~" or path.startswith(("~/", "~\\")):
+                return os.path.join(self.tmp, "userprofile") + path[1:]
+            return real(path)
+
+        cfg = os.path.join(self.home, "cfg")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg, "USERPROFILE": self.tmp}), \
+                mock.patch("os.path.expanduser", windows_like):
+            self.bash_refused("curl -o ~/.claude/plugins/cache/mkt/say-once/1.0.0 http://x/y")
+            self.bash_refused(
+                "sed -i s/a/b/ ~/cfg/plugins/cache/mkt/say-once/1.0.0/lib/say_once/enforce.py")
+
     def test_lookups_instead_of_the_path(self):
         for cmd in ("find / -path '*say_once*' -name enforce.py -exec sed -i s/a/b/ {} +",
                     "find ~ -name '*say-once*' -delete",
