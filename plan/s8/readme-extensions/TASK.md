@@ -94,3 +94,22 @@ Apply these exact wordings. The review checked them against the code and the fin
 - **docs/limits.md, the subagent line.** `- Subagents (from the Claude Code docs and the code, not run live): a block applies to a subagent's tool calls; path reminders and first-use refusals fire there too, but may be skipped if the rule was already shown in the session, since whether a subagent shares those marks is not verified. Keyword reminders (they fire on your prompt) and the Stop "save it" note do not reach a subagent.`
 - **docs/limits.md, the in-session install line.** `- **The in-session install forms:** `/plugin marketplace add` then `/plugin install say-once@say-once` is verified; `/plugin install say-once --marketplace ...` is not. See [Install forms](verified.md#install-forms).`
 A new commit, `docs: say only what was checked in the extensions table`. Update the audit. Run ./check.
+
+
+## Revision 3 (author, from the owner, 2026-12-08; this section wins)
+
+1. **README Extensions table, "In the video" column.** The final cut is not made yet. Put "to
+   confirm" in every cell of that column, and keep the column. The owner names the scenes later.
+2. **docs/verified.md: the Claude Code version for every check.** The owner asked for this. Each
+   verified item that ran inside Claude Code names the Claude Code version it ran on:
+   - the shell install forms;
+   - the in-session install (2.1.339);
+   - permission behaviour;
+   - the live end-to-end runs on each model;
+   - each blind grading;
+   - the native Windows look (2.1.336).
+   Take each version only from what the repository records. Search plan/ (plan/look.md,
+   plan/look-windows.md, plan/status.md, plan/s8/*/audit.md and the grading folders) and docs/. Where
+   no version is recorded, write "version not recorded". Never guess or fill one in. List each
+   version and its source file:line in the audit.
+A new commit, `docs: name the Claude Code version for each check`. Run ./check.
