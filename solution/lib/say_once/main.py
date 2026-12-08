@@ -144,7 +144,7 @@ def build_output(event, answers, root=None):
     env_values = []
     if root:
         has_text = any(isinstance(a, dict) and any(isinstance(a.get(k), str) and a[k].strip()
-                                                   for k in ("context", "deny", "block"))
+                                                   for k in ("context", "deny", "block", "last"))
                        for a in answers)
         if has_text:
             env_values = secrets.output_env_values(root)

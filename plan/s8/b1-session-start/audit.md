@@ -45,3 +45,8 @@ passes through rescan.
 
 ## Out of scope, older behaviour
 `block_said` is recorded before the cut, so a cut "differs" notice is not repeated.
+
+## Revision 3
+build_output loaded the .env values only for "context", "deny" or "block" text, so a keyword list
+printed alone ("last" key) skipped the final scrub. "last" is now a has_text key. The test calls
+`build_output("SessionStart", [{"last": "HEAD\n- <env value>"}], root)` and failed before the fix.

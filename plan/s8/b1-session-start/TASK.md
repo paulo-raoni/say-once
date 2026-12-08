@@ -84,3 +84,16 @@ Follow the critique's item 9 part.
      reach (rescan and build_output scrub first).
 6. **Gates:** a new commit, `fix: keyword lines cannot inject lines or push out later session-start
    output`; ./check; the full suite (`free -m` first).
+
+
+## Revision 3 (author, from the re-review, verdict land; this section wins)
+
+`main.build_output` loads the .env values for its final scrub only when an answer has "context",
+"deny" or "block" text. It does not count "last", so
+`build_output("SessionStart", [{"last": "HEAD\n- <an .env value>"}], root)` prints the value
+unscrubbed.
+- Add "last" to the `has_text` keys.
+- Add a test with exactly that call, and see it fail first.
+New commit: `fix: the final scrub covers the session-start keyword list`. ./check, full suite
+(`free -m` first). Then commit the updated plan/s8/b1-session-start/TASK.md copy and the audit
+note.

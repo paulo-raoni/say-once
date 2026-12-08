@@ -140,6 +140,14 @@ class KeywordRules(ProjectCase):
         for line in lines:
             self.assertIn(line, with_list)
 
+    def test_final_scrub_covers_a_list_printed_alone(self):
+        from say_once import main
+        self.write(".env", "API_TOKEN=alone-env-value-77\n")
+        out = main.build_output("SessionStart", [{"last": "HEAD\n- alone-env-value-77"}], self.proj)
+        text = out["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("alone-env-value-77", text)
+        self.assertIn("[secret]", text)
+
 
 if __name__ == "__main__":
     unittest.main()
