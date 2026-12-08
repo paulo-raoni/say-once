@@ -57,11 +57,11 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 | Extension | What it does | In the video |
 |---|---|---|
-| Retire instructions that never matter | Asks once whether a rule that never came up should go. | no |
-| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | named on a card (over a dimmed still of job 4) |
-| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | yes (job 6) |
-| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | named on a card |
-| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks, not yet in a live session. | no |
+| Retire instructions that never matter | Asks once whether a rule that never came up should go. | to confirm |
+| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | to confirm |
+| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | to confirm |
+| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | to confirm |
+| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks, not yet in a live session. | to confirm |
 
 ## What it writes
 
