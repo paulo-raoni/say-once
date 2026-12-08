@@ -1,4 +1,4 @@
-# say-once
+# say-once (paulo-raoni/say-once)
 
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB)
@@ -57,11 +57,20 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 | Extension | What it does | In the video |
 |---|---|---|
-| Retire instructions that never matter | Asks once whether a rule that never came up should go. | to confirm |
-| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | to confirm |
-| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | to confirm |
-| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | to confirm |
-| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks, not yet in a live session. | to confirm |
+| Retire instructions that never matter | Asks once whether a rule that never came up should go. | not shown in the video; tested by `tests/test_retire.py` |
+| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | not shown in the video; tested by `tests/test_failures.py` |
+| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | shown in the video (job 6: strikes typed by hand, then the block) |
+| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | not shown in the video; tested by `tests/test_written_rules.py` |
+| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks; in a live session on Claude Code 2.1.339 only the scoped-rule reminder was seen coming back. | not shown in the video; tested by `tests/test_hooks.py`, `tests/test_s8_seen_and_dupes.py`, `tests/test_expire.py` |
+
+## Measured
+
+| What | Result |
+|---|---|
+| Blind grading 4 (2026-12-07) | Sonnet 12/18, Opus 14/18; secrets check passed |
+| Fast suite | 1,513 tests in 69 modules, 0 failures, 19 skipped, 31.3 s |
+| CI | 15 jobs: Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #120 (2026-12-08) succeeded |
+| Hook time | Median 107-125 ms per hook, slowest run 148 ms (wall time including process start; 20 runs each, 14-CPU machine, Python 3.14.4) |
 
 ## What it writes
 
