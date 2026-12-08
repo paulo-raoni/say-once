@@ -106,7 +106,7 @@ or why caps a job at 2 ([results](plan/s8/blind-grading-4.md)).
 
 - Its own small store: one JSON file per rule, with who, when and why ([storage](docs/storage.md), [ADR 0003](docs/adr/0003-one-json-file-per-rule-committed.md)).
 - Hooks instead of model calls: it works from Claude Code's hooks and calls no model ([ADR 0001](docs/adr/0001-no-model-or-network-calls.md)).
-- Local only: no network calls, nothing leaves your machine ([Network](docs/storage.md#network)).
+- Local only: say-once makes no network calls of its own ([Network](docs/storage.md#network)).
 
 ## What it writes
 
