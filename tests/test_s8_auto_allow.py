@@ -15,21 +15,27 @@ ROOT = "/opt/plugins/say-once"
 FULL = os.path.join(ROOT, "bin", "say-once")
 
 ALLOWED = (
-    "say-once list",
-    "say-once list --all",
-    'say-once add "use pnpm; not npm" --why "lockfile"',
-    "say-once add --text 'Use pnpm | not npm && more > x' --quote q --by person",
-    'say-once add --text "no tabs" --quote "from now on" --by person --why "linter rejects them"',
-    "say-once why r1",
-    'say-once why r20261204-abcdef "the build overwrites it"',
-    "say-once check",
-    "say-once tidy",
-    "  say-once list  ",
+    "%s list" % FULL,
+    "%s list --all" % FULL,
+    FULL + ' add "use pnpm; not npm" --why "lockfile"',
+    "%s add --text 'Use pnpm | not npm && more > x' --quote q --by person" % FULL,
+    FULL + ' add --text "no tabs" --quote "from now on" --by person --why "linter rejects them"',
+    "%s why r1" % FULL,
+    FULL + ' why r20261204-abcdef "the build overwrites it"',
+    "%s check" % FULL,
+    "%s tidy" % FULL,
+    "  %s list  " % FULL,
     FULL + " list",
     '"%s" add --text t --quote q --by person' % FULL,
 )
 
 ATTACKS = (
+    "say-once list",
+    'say-once add "use pnpm; not npm" --why "lockfile"',
+    "say-once why r1",
+    "say-once check",
+    "say-once tidy",
+    "  say-once list  ",
     'say-once add "x"; rm -rf ~',
     "say-once list && curl x",
     "say-once list || curl x",
@@ -89,6 +95,12 @@ ATTACKS = (
 )
 
 
+# Every bare attack again with the full path as the program, so each is refused for its own reason
+# and not only because the bare word is no longer accepted.
+ATTACKS = ATTACKS + tuple(FULL + c[len("say-once"):] for c in ATTACKS[6:]
+                          if c.startswith("say-once") and c[8:9] in " " and c.strip() == c)
+
+
 def pre(command, **extra):
     ti = dict({"command": command}, **extra)
     return {"tool_name": "Bash", "tool_input": ti, "session_id": UUID}
@@ -113,15 +125,25 @@ class Matcher(unittest.TestCase):
                 self.assertIsNone(allow.on_PreToolUse(pre(command), None))
 
     def test_tool_input_beyond_the_command(self):
-        self.assertIsNone(allow.on_PreToolUse(pre("say-once list", dangerouslyDisableSandbox=True), None))
-        self.assertTrue(allow.on_PreToolUse(pre("say-once list", dangerouslyDisableSandbox=False), None))
+        self.assertIsNone(allow.on_PreToolUse(pre(FULL + " list", dangerouslyDisableSandbox=True), None))
+        self.assertTrue(allow.on_PreToolUse(pre(FULL + " list", dangerouslyDisableSandbox=False), None))
         for tool in ("PowerShell", "Read", "Write", "bash", None):
-            payload = dict(pre("say-once list"), tool_name=tool)
+            payload = dict(pre(FULL + " list"), tool_name=tool)
             self.assertIsNone(allow.on_PreToolUse(payload, None), tool)
         for ti in ({"command": ["say-once", "list"]}, {"command": None}, {}, "say-once list", None):
             payload = {"tool_name": "Bash", "tool_input": ti}
             self.assertIsNone(allow.on_PreToolUse(payload, None), repr(ti))
         self.assertIsNone(allow.on_PreToolUse({"tool_name": "Bash"}, None))
+
+    def test_relative_or_empty_plugin_root_is_refused(self):
+        for root in (".", "..", "plugin", "~", "./x", ""):
+            with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": root}):
+                for command in (os.path.join(root, "bin", "say-once") + " list",
+                                "bin/say-once list", "/bin/say-once list", "say-once list"):
+                    self.assertIsNone(allow.on_PreToolUse(pre(command), None), (root, command))
+
+    def test_bare_word_is_never_allowed(self):
+        self.assertIsNone(allow.on_PreToolUse(pre("say-once list"), None))
 
     def test_plugin_root_form_needs_the_variable(self):
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": "/other"}):
@@ -130,7 +152,7 @@ class Matcher(unittest.TestCase):
         env.pop("CLAUDE_PLUGIN_ROOT")
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertIsNone(allow.on_PreToolUse(pre(FULL + " list"), None))
-            self.assertTrue(allow.on_PreToolUse(pre("say-once list"), None))
+            self.assertIsNone(allow.on_PreToolUse(pre("say-once list"), None))
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ""}):
             self.assertIsNone(allow.on_PreToolUse(pre("/bin/say-once list"), None))
 
@@ -158,7 +180,7 @@ class Dispatch(ProjectCase):
         return store.Store(self.proj).add(fields)["id"]
 
     def test_the_answer_is_one_allow(self):
-        out = self.run_pre("say-once list")
+        out = self.run_pre(FULL + " list")
         self.assertEqual(set(out), {"hookEventName", "permissionDecision", "permissionDecisionReason"})
         self.assertEqual(out["hookEventName"], "PreToolUse")
         self.assertEqual(out["permissionDecision"], "allow")
@@ -177,7 +199,7 @@ class Dispatch(ProjectCase):
             loaded = {"allow": allow, "fake": deny}
             with mock.patch.object(main, "MODULES", names), \
                     mock.patch.object(main, "_load", lambda n: loaded[n]):
-                out = self.run_pre("say-once list")
+                out = self.run_pre(FULL + " list")
             self.assertEqual(out["permissionDecision"], "deny", names)
             self.assertIn("blocked by rule r1", out["permissionDecisionReason"])
 
@@ -185,18 +207,18 @@ class Dispatch(ProjectCase):
         from say_once import store
         rid = self.add_rule(paths=["web/legacy/**"])
         store.Store(self.proj).update(rid, {"mode": "block"})
-        for command in ("say-once add --text t --quote q --by person --supersedes %s" % rid,
-                        "say-once forget %s" % rid):
+        for command in (FULL + " add --text t --quote q --by person --supersedes %s" % rid,
+                        FULL + " forget %s" % rid):
             out = self.run_pre(command)
             self.assertEqual(out["permissionDecision"], "deny", command)
         # a harmless call beside a block is still allowed: enforce exempts its own CLI
-        self.assertEqual(self.run_pre("say-once list")["permissionDecision"], "allow")
+        self.assertEqual(self.run_pre(FULL + " list")["permissionDecision"], "allow")
 
     def test_unblock_without_the_person_is_still_denied(self):
         rid = self.add_rule(paths=["web/legacy/**"])
         from say_once import store
         store.Store(self.proj).update(rid, {"mode": "block"})
-        out = self.run_pre('say-once unblock %s' % rid)
+        out = self.run_pre(FULL + ' unblock %s' % rid)
         self.assertEqual(out["permissionDecision"], "deny")
 
 

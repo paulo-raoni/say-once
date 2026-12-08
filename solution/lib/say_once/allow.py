@@ -46,12 +46,13 @@ def _quoting_is_inert(command):
     return quote is None
 
 
-def _programs():
-    names = ["-".join(_PROGRAM)]
+def _program():
+    """The plugin's own entry point by its full path, or None. The bare name is not accepted:
+    it is found through PATH, where a folder Claude can write to could come first."""
     root = os.environ.get(chr(95).join(_ROOT_VAR))
-    if root:
-        names.append(os.path.join(root, "".join(_BIN), names[0]))
-    return names
+    if not root or not os.path.isabs(root):
+        return None
+    return os.path.join(root, "".join(_BIN), "-".join(_PROGRAM))
 
 
 def is_own_harmless_call(payload):
@@ -69,7 +70,7 @@ def is_own_harmless_call(payload):
         words = shlex.split(command, posix=True)
     except ValueError:
         return False
-    if len(words) < 2 or words[0] not in _programs():
+    if len(words) < 2 or _program() is None or words[0] != _program():
         return False
     return words[1] in tuple(_name(s) for s in _SUBS)
 
