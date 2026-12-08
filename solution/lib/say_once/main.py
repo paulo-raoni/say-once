@@ -5,6 +5,8 @@ name and exception type only); an error in the dispatcher itself means exit 0 an
 Stdout carries only the hook JSON. No stderr line ever holds hook input or a value.
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import importlib
@@ -16,6 +18,10 @@ import stat
 import sys
 
 from say_once import cli, paths, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "allow", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -40,11 +46,11 @@ class Ctx(object):
         self.now = now
 
 
-def err(module, exc):
+def err(module: str, exc: BaseException) -> None:
     sys.stderr.write("say-once: %s: %s\n" % (module, type(exc).__name__))
 
 
-def project_root(start=None):
+def project_root(start: Optional[str] = None) -> str:
     """The one project-root function: walk up to the first folder holding .say-once/ or .git."""
     if start is None:
         start = (os.environ.get("CLAUDE_PROJECT_DIR") or os.environ.get("SAY_ONCE_PROJECT")
@@ -96,7 +102,7 @@ def _cli_data_dir(root, digest):
     return data
 
 
-def build_ctx(hook, payload=None):
+def build_ctx(hook: bool, payload: Optional[dict[str, Any]] = None) -> Ctx:
     root = project_root()
     data_dir = None
     digest = hashlib.sha256(paths.data_root(root).encode("utf-8", "surrogateescape")).hexdigest()[:16]
@@ -135,7 +141,7 @@ def _cap(text, limit):
     return text[:limit - 20].rstrip() + "\n[say-once: cut]"
 
 
-def build_output(event, answers, root=None):
+def build_output(event: str, answers: list[Any], root: Optional[str] = None) -> Optional[dict[str, Any]]:
     """Merge module answers into the event's hook JSON, or return None for no output.
 
     Every answer string is scrubbed here, with the .env values of `root` (when given), before
@@ -221,7 +227,7 @@ def _append_env_file(ctx):
             f.write("export SAY_ONCE_DATA=%s\n" % shlex.quote(ctx.data_dir))
 
 
-def dispatch(event, raw):
+def dispatch(event: str, raw: str) -> str:
     """Run every module's on_<event>; return the hook JSON text, or '' for none."""
     if event not in EVENTS:
         return ""
@@ -260,7 +266,7 @@ def _dispatch(event, payload, ctx):
     return json.dumps(out, ensure_ascii=True) if out else ""
 
 
-def run_hook(event, stdin=None):
+def run_hook(event: str, stdin: Any = None) -> int:
     try:
         raw = (stdin or sys.stdin).read()
         out = dispatch(event, raw)
@@ -280,7 +286,7 @@ def _usage():
     return "usage: say-once <command> [options]\ncommands: %s\n" % ", ".join(names)
 
 
-def run_cli(argv):
+def run_cli(argv: list[str]) -> int:
     if not argv or argv[0] in ("-h", "--help", "help"):
         sys.stdout.write(_usage())
         return 0
@@ -312,7 +318,7 @@ def _utf8():
             pass
 
 
-def run(argv):
+def run(argv: list[str]) -> int:
     _utf8()
     if argv[:1] == ["hook"]:
         return run_hook(argv[1] if len(argv) > 1 else "")

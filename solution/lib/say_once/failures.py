@@ -9,13 +9,18 @@ error text is read in memory to classify it and is never stored, logged or echoe
 state holds only signature hashes (`failed`) and rule ids (`fails_refused`).
 """
 
+from __future__ import annotations
+
 import hashlib
 import os
 import re
 import shlex
 
 from say_once import common, expire, scope, secrets, state, usage
-from say_once import store as store_mod
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 FAILED = "failed"
 REFUSED = "fails_refused"
@@ -573,7 +578,7 @@ def _flat(text):
 
 # ---------------------------------------------------------------- hooks
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if payload.get("is_interrupt") is True:
             return None
@@ -645,7 +650,7 @@ def _nudge(sig, ctx):
     return {"context": common.scrubbed(ctx, NUDGE % (sig, sig, sig))}
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """A pipe or `; echo $?` hides the exit code: read the output's tail for a cannot-run marker.
 
     A tail that cut the npm banner is handled: see `attribute`."""
@@ -664,7 +669,7 @@ def on_PostToolUse(payload, ctx):
         return None
 
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not getattr(ctx, "data_dir", None):
             return None  # no session state: a refusal could not be made once only
@@ -693,7 +698,7 @@ def on_PreToolUse(payload, ctx):
             # joined line as a secret phrase and hides the reason. The line then passes on
             # without the prose pass, which is what "fields_scrubbed" says.
             env = secrets.load_env_values(ctx.root)
-            field = lambda t: secrets.scrub(t, env)[0]  # noqa: E731
+            field = lambda t, env=env: secrets.scrub(t, env)[0]  # noqa: E731
             line = DENY % (
                 field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
                 field(common.who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
@@ -705,7 +710,7 @@ def on_PreToolUse(payload, ctx):
         return None
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         failed = state.get(ctx, FAILED)
         if not isinstance(failed, list) or not failed:

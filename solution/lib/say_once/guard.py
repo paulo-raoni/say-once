@@ -1,11 +1,17 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
+from __future__ import annotations
+
 import glob
 import os
 import re
 import shlex
 
 from say_once import scope, secrets
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -1568,7 +1574,7 @@ def _copied_secret(bash, form, ctx):
     # a top-level import changes which modules load, and so what secrets.own_text returns.
     from say_once import backstop
     env_values = secrets.load_env_values(ctx.root) if ctx.root else []
-    read = count = 0
+    read = 0
     sources = bash.sources(form)
     if bash.unread is not None:
         return {"deny": _UNREAD_REFUSAL % unquote(bash.unread[0])}
@@ -1592,7 +1598,7 @@ def _copied_secret(bash, form, ctx):
     return None
 
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     tool = payload.get("tool_name")
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):

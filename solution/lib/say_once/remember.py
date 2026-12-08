@@ -5,6 +5,8 @@ Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues
 PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import os
@@ -16,6 +18,10 @@ import sys
 from say_once import common, expire, gitrun, paths, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 # ---------------------------------------------------------------- auto anchors
 
@@ -562,7 +568,7 @@ COMMANDS = {"add": cmd_add, "why": cmd_why, "list": cmd_list, "forget": cmd_forg
 
 # ---------------------------------------------------------------- hooks
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if payload.get("source") == "compact":
         for key in COMPACT_RESETS:
             state.reset(ctx, key)
@@ -619,7 +625,7 @@ def is_own_command(prompt):
     return bool(m) and m.group(1) in own_commands()
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if is_own_command(payload.get("prompt")):
         # Running a command is no decision, and a strong prompt whose turn never reached Stop
         # must not make this turn's Stop block.
@@ -663,7 +669,7 @@ def is_save_command(command):
     return False
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if payload.get("tool_name") != "Bash":
         return None
     tool_input = payload.get("tool_input") or {}
@@ -699,7 +705,7 @@ def _mark_shown(ctx, text):
         pass
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """A save inside a Bash call that failed overall still counts, but only on proof: a save
     command, a `saved r<id>` line in the error text, and that rule stored by this session."""
     try:
@@ -723,7 +729,7 @@ def on_PostToolUseFailure(payload, ctx):
     return None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if not state.get(ctx, "pending"):
         return None
     state.reset(ctx, "pending")
