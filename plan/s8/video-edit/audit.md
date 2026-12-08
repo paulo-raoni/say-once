@@ -50,3 +50,27 @@ secrets with the "not stored" still, no network/model calls) (128.4-143.3); 8 cl
   implemented and documented at the top of edit.sh. Not tested: there is no audio yet.
 - The "not stored" still shows the stand-in key prefix `PAYKEY-` in the grep command, no key value.
 - No conflict between TASK.md and the contract that I know of; Revision 1 was followed where it differs from Part A.
+
+# Revision 2 (author's six fixes), rebuilt cut
+
+Same output path, still 148.32 s, 1920x1080 25 fps H.264. `bash docs/video/edit/edit.sh captions`.
+
+1. Badges: scene 2 now shows all three badges from the start; the one being said is blue, the others grey, so "why" is
+   always on screen (it lights up at the word "why", 27.1 s). Looked at at 26 s (why grey) and 28 s onward.
+2. Scene 1 background is a frame of job 1 (clip 1-remember, the answer to "What did we agree"), dimmed.
+3. No cut words or lines: every zoom is a full-width or whole-line crop with its edges on line gaps (largest zoom that fits,
+   about 1.03x to 1.5x). The 1280 and 1.5x checks in edit.sh became "at most 1920 wide, at least 1x". The check cannot
+   verify that a crop edge falls between lines; that was by eye.
+4. Fill the frame: each zoom now has the lines around the key line, dimmed, with the frame box on the key line only. Rows
+   with no key line (typing, server result, strike 1 setup) are not dimmed. The refusal crop starts just below the
+   "reminder, not a block" line and the scene 3 JSON crop stops above the "status" line.
+5. No half-typed command: typed rows are now single frames taken after the command finished (clip 1 at 6.3 s and 15.9 s,
+   clip 2 at 4.6 s and 9.9 s, clip 6 at 4.5 s). The first strike row no longer plays the typing.
+6. Note "strikes typed by hand": bottom right, 34 px, above the caption, clear of the counter at the top right.
+
+Looked at after the changes (frames at 640 wide, in mosaics of 4 to 8, each frame at its native 640 size; not one image
+per frame): 8, 26, 38, 47, 61, 71, 79, 86, 95, 101, 105, 112, 115, 121, 126, 140 s, then 47, 52, 74, 76, 79, 82, 86, 94,
+121, 126 s again after crop fixes. Two crop edges that sliced a line were found and fixed (scene 3 JSON top, scene 4/5/6
+bottoms). Not looked at: the frames between those, scene 4 server-done at its last second, and the first/last frames of
+each scene were not repeated after this revision. Pop-up and Stop-hook box: no row uses footage of either, as before; I did not
+re-scan every frame.

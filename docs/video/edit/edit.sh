@@ -26,7 +26,7 @@
 #                          none           the dark background
 #                  strips  "full" (the whole frame, only as a dimmed background) or one or more crop
 #                          boxes x,y,w,h in source pixels, separated by ";", stacked top to bottom.
-#                          Each is at most 1280 wide, so the zoom is at least 1.5x. "-" with none.
+#                          Each shows whole lines, at most 1920 wide, so the zoom is at least 1x (largest that fits). "-" with none.
 #                  boxes   highlight boxes x,y,w,h,RRGGBB separated by ";", or "-". Inside them the
 #                          source is bright and framed; the rest of the source is dimmed.
 #                  dim     brightness of the rest of the source (1 = not dimmed).
@@ -128,9 +128,9 @@ while IFS='|' read -r id scene elem anchor off src strips boxes dim text s e; do
   esac
   if [ "$strips" != "-" ] && [ "$strips" != full ]; then
     awk -v st="$strips" -v id="$id" 'BEGIN{ n=split(st,p,";"); mw=0; sh=0
-      for(i=1;i<=n;i++){ split(p[i],c,","); if(c[3]>1280){ print "ERR " id ": strip wider than 1280" > "/dev/stderr"; exit 1 } if(c[3]>mw) mw=c[3]; sh+=c[4] }
+      for(i=1;i<=n;i++){ split(p[i],c,","); if(c[3]>1920){ print "ERR " id ": strip wider than the frame" > "/dev/stderr"; exit 1 } if(c[3]>mw) mw=c[3]; sh+=c[4] }
       z=1920/mw; z2=(940-16*(n-1))/sh; if(z2<z) z=z2
-      if(z<1.5){ print "ERR " id ": zoom " z " is below 1.5x" > "/dev/stderr"; exit 1 } }' || err=1
+      if(z<1){ print "ERR " id ": zoom " z " is below 1x" > "/dev/stderr"; exit 1 } }' || err=1
   elif [ "$strips" = full ]; then
     awk -v d="$dim" 'BEGIN{ exit (d>0.35) }' || { echo "ERR $id: full frame only as a dimmed background" >&2; err=1; }
   fi
@@ -151,12 +151,15 @@ style() { # STYLE -> fontfile:size:color:x:y:box (box color or 0 for none)
     subred)   echo "$FONT/DejaVuSans-Bold.ttf:54:0xff6060:(w-text_w)/2:330:0x000000@0.55" ;;
     q1)       echo "$FONT/DejaVuSans-Bold.ttf:260:0xffb000:(w/2-480)-text_w/2:(h-text_h)/2+90:0" ;;
     q2)       echo "$FONT/DejaVuSans-Bold.ttf:260:0xffb000:(w/2+480)-text_w/2:(h-text_h)/2+90:0" ;;
+    b1g)      echo "$FONT/DejaVuSans-Bold.ttf:72:0x9a9a9a:(w/4)-text_w/2:760:0x333333@0.95" ;;
+    b2g)      echo "$FONT/DejaVuSans-Bold.ttf:72:0x9a9a9a:(w/2)-text_w/2:760:0x333333@0.95" ;;
+    b3g)      echo "$FONT/DejaVuSans-Bold.ttf:72:0x9a9a9a:(3*w/4)-text_w/2:760:0x333333@0.95" ;;
     b1)       echo "$FONT/DejaVuSans-Bold.ttf:72:white:(w/4)-text_w/2:760:0x2a6bd6@0.95" ;;
     b2)       echo "$FONT/DejaVuSans-Bold.ttf:72:white:(w/2)-text_w/2:760:0x2a6bd6@0.95" ;;
     b3)       echo "$FONT/DejaVuSans-Bold.ttf:72:white:(3*w/4)-text_w/2:760:0x2a6bd6@0.95" ;;
     badge)    echo "$FONT/DejaVuSans-Bold.ttf:64:white:(w-text_w)/2:60:0x2a6bd6@0.95" ;;
     badgegreen) echo "$FONT/DejaVuSans-Bold.ttf:64:white:(w-text_w)/2:60:0x1f8f3a@0.95" ;;
-    note)     echo "$FONT/DejaVuSans.ttf:36:0xd0d0d0:40:40:0x000000@0.55" ;;
+    note)     echo "$FONT/DejaVuSans.ttf:34:0xe0e0e0:(w-text_w)-40:870:0x000000@0.55" ;;
     counter)  echo "$FONT/DejaVuSans-Bold.ttf:130:white:(w-text_w)-60:50:0x000000@0.55" ;;
     counterred) echo "$FONT/DejaVuSans-Bold.ttf:130:0xffffff:(w-text_w)-60:50:0xc62828@0.95" ;;
     l1) echo "$FONT/DejaVuSans-Bold.ttf:56:white:(w-text_w)/2:150:0x000000@0.6" ;;

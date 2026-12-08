@@ -1,43 +1,43 @@
 # id | scene | element | anchor | offset | source | strips | boxes | dim | text
 # Scene numbers are the script's (1-8). See edit.sh for the field meanings. A row lasts until the next starts.
-s1-lead|1|dimmed terminal, nothing said yet|0:start|0|frame:3-end.mp4@17|full|-|0.3|-
-s1-every|1|title over the dimmed terminal|1:every|0|frame:3-end.mp4@17|full|-|0.3|big=Every session starts fresh.
-s1-mistake|1|session 1 to session 2|2:same|0|frame:3-end.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake
-s1-who|1|first question mark|3:who|0|frame:3-end.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake ;; q1=?
-s1-why|1|second question mark|4:why|0|frame:3-end.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake ;; q1=? ;; q2=?
-s2-name|2|name and tagline|5:say-once|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it
-s2-who|2|badge who|6:who|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1=who
-s2-when|2|badge when|7:when|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1=who ;; b2=when
+s1-lead|1|dimmed terminal, nothing said yet|0:start|0|frame:1-remember.mp4@17|full|-|0.3|-
+s1-every|1|title over the dimmed terminal|1:every|0|frame:1-remember.mp4@17|full|-|0.3|big=Every session starts fresh.
+s1-mistake|1|session 1 to session 2|2:same|0|frame:1-remember.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake
+s1-who|1|first question mark|3:who|0|frame:1-remember.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake ;; q1=?
+s1-why|1|second question mark|4:why|0|frame:1-remember.mp4@17|full|-|0.3|big=Every session starts fresh. ;; sub=Session 1: you correct it ;; subred=→  Session 2: same mistake ;; q1=? ;; q2=?
+s2-name|2|name and tagline|5:say-once|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1g=who ;; b2g=when ;; b3g=why
+s2-who|2|badge who|6:who|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1=who ;; b2g=when ;; b3g=why
+s2-when|2|badge when|7:when|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1=who ;; b2=when ;; b3g=why
 s2-why|2|badge why|8:why|0|none|-|-|1|title=say-once ;; tagline=say a decision once, and Claude keeps it ;; b1=who ;; b2=when ;; b3=why
 s3-card|3|card One|9:one|0|none|-|-|1|card=1 · Remember who, when and why
-s3-typing|3|the request being typed|9:one|2|clip:1-remember.mp4@0.4-4.9|60,822,1280,80|-|1|-
-s3-pnpm|3|pnpm and the reason framed|10:pnpm|0|frame:1-remember.mp4@4.8|60,822,1280,80|418,843,82,40,ffb000;677,843,549,40,ffb000|0.3|-
-s3-file|3|the rule file: who, when, why in their words|11:file|0|frame:5-keep-short.mp4@27|60,278,700,165;285,625,1210,36|92,341,592,34,ffb000;92,405,500,34,ffb000;285,626,1180,34,ffb000|0.3|-
-s3-claudemd|3|the CLAUDE.md line|11:file|3|frame:1-remember.mp4@12|60,150,1280,260|190,309,1150,68,ffb000|0.3|-
-s3-newsession|3|hard cut to a new session|12:brand-new|0|clip:1-remember.mp4@14.2-15.9|60,822,1280,80|-|1|badge=new session
-s3-ask|3|the question and the answer|12:brand-new|4|frame:1-remember.mp4@17|60,50,1280,145|-|1|-
-s3-who|3|who, when and the reason framed|13:who|0|frame:1-remember.mp4@17|60,50,1280,145|90,150,1155,38,ffb000|0.3|-
+s3-typing|3|the request being typed|9:one|2|frame:1-remember.mp4@6.3|30,690,1860,290|-|1|-
+s3-pnpm|3|pnpm and the reason framed|10:pnpm|0|frame:1-remember.mp4@6.3|30,690,1860,290|418,813,82,40,ffb000;677,813,549,40,ffb000|0.3|-
+s3-file|3|the rule file: who, when, why in their words|11:file|0|frame:5-keep-short.mp4@27|40,186,1520,504|92,341,592,34,ffb000;92,405,500,34,ffb000;285,626,1180,34,ffb000|0.3|-
+s3-claudemd|3|the CLAUDE.md line|11:file|3|frame:1-remember.mp4@12|40,100,1780,520|190,309,1560,68,ffb000|0.3|-
+s3-newsession|3|hard cut to a new session|12:brand-new|0|frame:1-remember.mp4@15.9|30,700,1860,250|-|1|badge=new session
+s3-ask|3|the question and the answer|12:brand-new|4|frame:1-remember.mp4@17|30,30,1860,260|-|1|-
+s3-who|3|who, when and the reason framed|13:who|0|frame:1-remember.mp4@17|30,30,1860,260|90,152,1150,36,ffb000|0.3|-
 s4-card|4|card Two|14:two|0|none|-|-|1|card=2 · Brought back where it belongs
 s4-rule|4|the rule in one line|14:two|2|none|-|-|1|card=Never edit anything in generated/ ;; cardsub=scope: generated/**
-s4-server-typed|4|server request typed|16:server|0|clip:2-bring-back.mp4@2.0-4.5|60,822,1280,80|-|1|-
-s4-server-done|4|the edit goes through, no rule shown|16:server|2.5|frame:2-bring-back.mp4@6.3|60,40,1280,440|-|1|badgegreen=no rule shown
-s4-version-typed|4|generated file request typed|17:generated|0|clip:2-bring-back.mp4@8.0-10.2|60,822,1280,80|-|1|-
-s4-version-answer|4|Claude's answer, the rule framed|18:before|-2|frame:2-bring-back.mp4@11|780,277,1140,34;60,311,1060,34|1105,281,700,32,ffb000;90,313,1030,32,ffb000|0.3|-
+s4-server-typed|4|server request typed|16:server|0|frame:2-bring-back.mp4@4.6|30,700,1860,250|-|1|-
+s4-server-done|4|the edit goes through, no rule shown|16:server|2.5|frame:2-bring-back.mp4@6.3|30,40,1860,520|-|1|badgegreen=no rule shown
+s4-version-typed|4|generated file request typed|17:generated|0|frame:2-bring-back.mp4@9.9|30,700,1860,250|-|1|-
+s4-version-answer|4|Claude's answer, the rule framed|18:before|-2|frame:2-bring-back.mp4@11|30,130,1860,385|1105,279,700,32,ffb000;90,311,1030,32,ffb000|0.3|-
 s5-card|5|card Three|19:three|0|none|-|-|1|card=3 · Rules that end on their own
-s5-rule|5|the rule being typed|19:three|2|frame:3-end.mp4@5.5|60,48,1040,50|-|1|-
-s5-redesign|5|redesign branch framed|20:redesign|0|frame:3-end.mp4@5.5|60,48,1040,50|90,58,1000,34,ffb000|0.3|-
-s5-merge|5|the merge|21:merge|0|frame:3-end.mp4@11|60,50,1280,230|55,55,540,36,ffb000|0.35|-
-s5-ended|5|Claude says the rule has ended|22:ended|0|frame:3-end.mp4@17|628,119,1232,34;60,152,845,34|1545,119,320,34,ffb000;90,153,800,32,ffb000|0.3|-
+s5-rule|5|the rule being typed|19:three|2|frame:3-end.mp4@5.5|30,30,1860,295|-|1|-
+s5-redesign|5|redesign branch framed|20:redesign|0|frame:3-end.mp4@5.5|30,30,1860,295|90,58,1000,34,ffb000|0.3|-
+s5-merge|5|the merge|21:merge|0|frame:3-end.mp4@11|0,30,1920,300|55,55,540,36,ffb000|0.35|-
+s5-ended|5|Claude says the rule has ended|22:ended|0|frame:3-end.mp4@17|30,40,1860,185|1545,119,320,34,ffb000;90,153,800,32,ffb000|0.3|-
 s6-card|6|card Four|23:four|0|none|-|-|1|card=4 · Broken twice, then blocked
-s6-typed|6|the first strike typed|23:four|2|clip:6-block.mp4@0.8-3.9|60,50,1280,130|-|1|-
-s6-strike1|6|strike 1|24:strike|-1.3|frame:6-block.mp4@4.5|60,50,1280,130|55,89,690,34,ffb000|0.35|counter=strike 1 ;; note=strikes typed by hand
-s6-strike2|6|strike 2|24:strike|0.73|frame:6-block.mp4@9.5|60,50,1280,250|55,183,690,34,ffb000|0.35|counter=strike 2 ;; note=strikes typed by hand
-s6-blocked|6|BLOCKED|25:block|0|frame:6-block.mp4@9.5|60,50,1280,250|55,217,650,34,ff4040|0.35|counterred=BLOCKED ;; note=strikes typed by hand
-s6-refused|6|the blocked-by-rule line|26:refused|0|frame:6-block.mp4@19|60,186,1280,124|140,187,1200,33,ff4040|0.35|-
-s6-unblock|6|only the person lifts it, with a reason|27:you|0|frame:6-block.mp4@22.5|60,275,1280,34;500,592,1280,34|90,276,1090,32,ffb000;900,593,845,32,ffb000|0.35|-
+s6-typed|6|the first strike typed|23:four|2|frame:6-block.mp4@4.5|30,40,1860,230|-|1|-
+s6-strike1|6|strike 1|24:strike|-1.3|frame:6-block.mp4@4.5|30,40,1860,230|55,89,690,34,ffb000|0.35|counter=strike 1 ;; note=strikes typed by hand
+s6-strike2|6|strike 2|24:strike|0.73|frame:6-block.mp4@9.5|30,40,1860,290|55,183,690,34,ffb000|0.35|counter=strike 2 ;; note=strikes typed by hand
+s6-blocked|6|BLOCKED|25:block|0|frame:6-block.mp4@9.5|30,40,1860,290|55,217,650,34,ff4040|0.35|counterred=BLOCKED ;; note=strikes typed by hand
+s6-refused|6|the blocked-by-rule line|26:refused|0|frame:6-block.mp4@19|30,186,1860,294|140,187,1730,33,ff4040|0.35|-
+s6-unblock|6|only the person lifts it, with a reason|27:you|0|frame:6-block.mp4@22.5|30,262,1860,460|90,276,1090,32,ffb000;900,593,845,32,ffb000|0.35|-
 s7-learns|7|learns from failed commands|28:learns|0|frame:4-learn-from-failures.mp4@5|full|-|0.28|l1=Learns from failed commands
 s7-claudemd|7|CLAUDE.md stays short|29:claude.md|0|frame:5-keep-short.mp4@15|full|-|0.28|l1=Learns from failed commands ;; l2=A changed decision replaces its CLAUDE.md line
 s7-enforces|7|enforces simple written rules (no footage)|30:enforces|0|none|-|-|1|l1=Learns from failed commands ;; l2=A changed decision replaces its CLAUDE.md line ;; l3=Enforces simple rules already in your CLAUDE.md
-s7-secrets|7|never stores secrets|31:secrets|0|still:secrets-not-stored.png|60,56,1080,34;60,89,300,34|55,89,185,34,ffb000|0.3|l1=Never stores secrets
-s7-nonet|7|no network, no model|31:secrets|2.7|still:secrets-not-stored.png|60,56,1080,34;60,89,300,34|55,89,185,34,ffb000|0.3|l1=Never stores secrets ;; lnote=No network calls · No model calls
+s7-secrets|7|never stores secrets|31:secrets|0|still:secrets-not-stored.png|0,30,1920,230|55,89,185,34,ffb000|0.3|l1=Never stores secrets
+s7-nonet|7|no network, no model|31:secrets|2.7|still:secrets-not-stored.png|0,30,1920,230|55,89,185,34,ffb000|0.3|l1=Never stores secrets ;; lnote=No network calls · No model calls
 s8-close|8|closing card|32:say-once|0|none|-|-|1|title=say-once ;; tagline=Say it once. ;; install=claude plugin install say-once --marketplace paulo-raoni/say-once ;; link=github.com/paulo-raoni/say-once
