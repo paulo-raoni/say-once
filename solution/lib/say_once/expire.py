@@ -17,6 +17,8 @@ Fails open: any error means "applies", or no answer. Every outgoing line passes 
 The session state holds rule ids and salted hashes only.
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import ntpath
@@ -26,6 +28,10 @@ import time
 
 from say_once import common, gitrun, paths, secrets, state
 from say_once import store as store_mod
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 # One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
 # GIT_BUDGET, so in practice a call is cut by the budget left. The history read has its own
@@ -999,7 +1005,7 @@ def _claude_md(ctx, store=None):
 
 # ---------------------------------------------------------------- hooks
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         _cache(ctx, fresh=True)
         if payload.get("source") == "compact":
@@ -1147,7 +1153,7 @@ def _pr_merged(ctx, store, prompt):
     return lines
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         _cache(ctx, fresh=True)
         store = common.store(ctx)
@@ -1177,12 +1183,12 @@ def _response_stdout(response):
     return response if isinstance(response, str) else ""
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """The same note for an add inside a failing call: the id comes from the `error` text."""
     return on_PostToolUse(payload, ctx, failed=True)
 
 
-def on_PostToolUse(payload, ctx, failed=False):
+def on_PostToolUse(payload: dict[str, Any], ctx, failed: bool = False) -> Optional[dict[str, Any]]:
     """After `say-once add`: a rule whose text says when it ends, saved with no end condition."""
     try:
         if payload.get("tool_name") != "Bash":

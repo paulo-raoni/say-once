@@ -9,12 +9,18 @@ Every quoted text (rule text, CLAUDE.md line) is scrubbed again before it goes o
 ids go into the session state. Hooks fail open: any error means no output.
 """
 
+from __future__ import annotations
+
 import os
 import re
 
 from say_once import common, remember, secrets, state, usage
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 PENDING = "tidy_pending"
 REPORT_MAX = 40
@@ -469,13 +475,13 @@ def _saved_id(response):
     return m.group(1) if m else None
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """The same note for a save inside a failing call: the id comes from the `error` text and
     must be a rule in the store."""
     return on_PostToolUse(payload, ctx, failed=True)
 
 
-def on_PostToolUse(payload, ctx, failed=False):
+def on_PostToolUse(payload: dict[str, Any], ctx, failed: bool = False) -> Optional[dict[str, Any]]:
     try:
         if payload.get("tool_name") != "Bash":
             return None
@@ -498,7 +504,7 @@ def on_PostToolUse(payload, ctx, failed=False):
         return None
 
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """Count the session and, now and then, name the scoped rules that never come up."""
     try:
         if not getattr(ctx, "data_dir", None):
@@ -514,7 +520,7 @@ def on_SessionStart(payload, ctx):
         return None
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     # A new turn. The hint was already given after the save; a leftover would make tidy block a
     # Stop in a turn where remember may block too (one Stop block per turn).
     try:
@@ -524,7 +530,7 @@ def on_UserPromptSubmit(payload, ctx):
     return None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         rule_id = state.get(ctx, PENDING)
         if not rule_id:
