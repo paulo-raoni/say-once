@@ -128,6 +128,16 @@ PROTOCOL = (
     "commands or words, pass `--path`, `--command` or `--keyword`. " + NO_REASON
     + " Never save a credential; save where it lives instead. Change rules only with say-once.")
 
+# Words of a tuple, joined when printed: secrets.own_text collects string constants, not the
+# words of a tuple, so these labels add nothing to what the scrubber treats as the plugin's own text.
+_TOPIC_HEAD = ("Rules", "that", "apply", "when", "these", "topics", "come", "up", "(say-once;",
+               "not", "in", "CLAUDE.md):")
+_TOPIC_MORE = ("and", "%d", "more:", "say-once", "list")
+_TOPIC_LABEL = ("keywords:",)
+TOPIC_MAX = 10
+TOPIC_TEXT_MAX = 80
+TOPIC_LINE_MAX = 200
+
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")
 
@@ -174,6 +184,25 @@ def scrub(text, env):
     """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
     clean, _ = secrets.scrub(text, env)
     return clean
+
+
+def _topic_lines(rules, env):
+    """The keyword-only active rules as short lines, newest first, at most TOPIC_MAX of them."""
+    kw = [r for r in rules if r["status"] == "active" and r["scope"]["keywords"]
+          and not r["scope"]["paths"] and not r["scope"]["commands"]]
+    kw.sort(key=lambda r: (r["said_at"], r["id"]), reverse=True)
+    lines = []
+    for r in kw[:TOPIC_MAX]:
+        text = " ".join(scrub(r["text"], env).split()).rstrip(".")
+        if len(text) > TOPIC_TEXT_MAX:
+            text = text[:TOPIC_TEXT_MAX - 3].rstrip() + "..."
+        words = ", ".join(" ".join(scrub(k, env).split()) for k in r["scope"]["keywords"])
+        lines.append(("- " + " ".join((text + ";",) + _TOPIC_LABEL + (words,)))[:TOPIC_LINE_MAX])
+    if lines:
+        lines.insert(0, " ".join(_TOPIC_HEAD))
+        if len(kw) > TOPIC_MAX:
+            lines.append(" ".join(_TOPIC_MORE) % (len(kw) - TOPIC_MAX))
+    return lines
 
 
 def block_report(store, root, rules=None, env=None):
@@ -569,7 +598,8 @@ def on_SessionStart(payload, ctx):
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
             parts.append(BLOCK_DIFFERS)
-    return {"context": "\n\n".join(parts), "fields_scrubbed": True}
+    topics = _topic_lines(rules, secrets.load_env_values(ctx.root))
+    return {"context": "\n\n".join(parts), "last": "\n".join(topics), "fields_scrubbed": True}
 
 
 def own_commands():

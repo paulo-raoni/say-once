@@ -144,7 +144,7 @@ def build_output(event, answers, root=None):
     env_values = []
     if root:
         has_text = any(isinstance(a, dict) and any(isinstance(a.get(k), str) and a[k].strip()
-                                                   for k in ("context", "deny", "block"))
+                                                   for k in ("context", "deny", "block", "last"))
                        for a in answers)
         if has_text:
             env_values = secrets.output_env_values(root)
@@ -159,10 +159,13 @@ def build_output(event, answers, root=None):
         prose = not ans.get("fields_scrubbed")
         return secrets.scrub(value.strip(), env_values, use_prose=prose)[0]
 
-    contexts, denies, blocks = [], [], []
+    contexts, denies, blocks, tails = [], [], [], []
     for ans in answers:
         if not isinstance(ans, dict):
             continue
+        tail = text_of(ans, "last") if event == "SessionStart" else None
+        if tail:
+            tails.append(tail)
         context = text_of(ans, "context")
         if context:
             contexts.append(context)
@@ -176,6 +179,18 @@ def build_output(event, answers, root=None):
         if not blocks:
             return None
         return {"decision": "block", "reason": _cap("\n".join(blocks), REASON_MAX)}
+    if tails:
+        # A tail goes after every other context and keeps only the lines that fit in what is left
+        # under the cap, so it can never push out another module's output.
+        room = CONTEXT_MAX - len("\n\n".join(contexts)) - 2
+        kept = []
+        for line in "\n".join(tails).split("\n"):
+            room -= len(line) + 1
+            if room < 0:
+                break
+            kept.append(line)
+        if len(kept) > 1:
+            contexts.append("\n".join(kept))
     if not contexts and not denies:
         return None
     out = {"hookEventName": event}
