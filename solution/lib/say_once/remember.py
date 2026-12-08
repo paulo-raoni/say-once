@@ -572,7 +572,30 @@ def on_SessionStart(payload, ctx):
     return {"context": "\n\n".join(parts), "fields_scrubbed": True}
 
 
+def own_commands():
+    """The names of say-once's own slash commands: the file names in `commands/`."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "commands")
+    try:
+        return {n[:-3] for n in os.listdir(folder) if n.endswith(".md")}
+    except OSError:
+        return set()
+
+
+def is_own_command(prompt):
+    """True when the first line is `/say-once:<command>`, with or without arguments."""
+    if not isinstance(prompt, str):
+        return False
+    m = re.match(r"\s*/say-once:([A-Za-z0-9_-]+)(?=\s|$)", prompt)
+    return bool(m) and m.group(1) in own_commands()
+
+
 def on_UserPromptSubmit(payload, ctx):
+    if is_own_command(payload.get("prompt")):
+        # Running a command is no decision, and a strong prompt whose turn never reached Stop
+        # must not make this turn's Stop block.
+        state.reset(ctx, "pending")
+        state.reset(ctx, "pending_count")
+        return None
     strength = cue_strength(payload.get("prompt"))
     if strength is None:
         return None
