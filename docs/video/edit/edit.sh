@@ -7,7 +7,7 @@
 #
 # Where things are (override with env vars):
 #   DEMO_DIR  default $HOME/say-once-demo   holds raw/clips, raw/stills, final/, voice/
-#   Output    captions: $DEMO_DIR/final/say-once-captions.mp4, voice: $DEMO_DIR/final/say-once-voice.mp4
+#   Output    captions: $DEMO_DIR/final/say-once-captions.mp4, voice: $DEMO_DIR/final/say-once.mp4
 #   (OUT overrides the output path.)
 #
 # Files next to this script:
@@ -32,13 +32,15 @@
 #                  dim     brightness of the rest of the source (1 = not dimmed).
 #                  text    items separated by " ;; ", each STYLE=Text (styles: see style() below).
 #
-# Voice version (needs the owner's audio; it could not be tested without it):
+# Voice version (needs the owner's audio; built with voice.py):
 #   VOICE_AUDIO  the audio file (required)
 #   TIMES        default $DEMO_DIR/voice/times.txt. One line per timeline id: "<id> <seconds>", the start
 #                of that row on the JOINED audio, plus one line "END <seconds>" for the end of the video.
 #                Every id of timeline.txt must appear. Blank lines and lines starting with # are ignored.
 #   KEEP         default $DEMO_DIR/voice/keep.txt. One line per kept audio segment, in order:
-#                "<start> <end>" in seconds in the audio file. The edit cuts those segments out and joins
+#                "<start> <end>" in seconds in the audio file, or "pad <seconds>" for silence. The joins get
+#                25 ms fades. ATEMPO (default 1) is applied to the joined audio, so TIMES are on the result.
+#                voice.py writes KEEP and TIMES from the owner's word timestamps. The edit cuts those segments out and joins
 #                them; the result is laid under the picture, and TIMES refers to the joined audio.
 #
 # Nothing is written outside the output file and a temporary folder that is removed on exit.
@@ -287,17 +289,23 @@ if [ "$MODE" = captions ]; then
   ff -i "$W/joined.mp4" -filter_complex_script "$W/cap.graph" -map "[out]" -r $FPS \
      -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$OUT"
 else
-  OUT=${OUT:-$DEMO/final/say-once-voice.mp4}
+  OUT=${OUT:-$DEMO/final/say-once.mp4}
   [ -n "${VOICE_AUDIO:-}" ] && [ -f "$VOICE_AUDIO" ] || fail "voice: set VOICE_AUDIO to the audio file"
   KEEP=${KEEP:-$DEMO/voice/keep.txt}; [ -f "$KEEP" ] || fail "voice: $KEEP not found"
-  ag=""; n=0
+  ag=""; n=0; fd=0.025
   while read -r ks ke _; do
     case $ks in ''|'#'*) continue;; esac
-    n=$((n+1)); ag+="[1:a]atrim=start=$ks:end=$ke,asetpts=PTS-STARTPTS[a$n];"
+    n=$((n+1))
+    if [ "$ks" = pad ]; then   # "pad S": S seconds of silence
+      ag+="anullsrc=r=48000:cl=mono,atrim=duration=$ke,asetpts=PTS-STARTPTS[a$n];"
+    else                      # "A B": the audio from A to B, with short fades at the joins
+      d=$(awk -v a="$ks" -v b="$ke" 'BEGIN{printf "%.3f", b-a}')
+      ag+="[1:a]atrim=start=$ks:end=$ke,asetpts=PTS-STARTPTS,aresample=48000,afade=t=in:d=$fd,afade=t=out:st=$(awk -v d="$d" -v f=$fd 'BEGIN{printf "%.3f", d-f}'):d=$fd[a$n];"
+    fi
   done < "$KEEP"
   [ $n -gt 0 ] || fail "voice: $KEEP has no segments"
   for i in $(seq 1 $n); do ag+="[a$i]"; done
-  ag+="concat=n=$n:v=0:a=1,apad[aud]"
+  ag+="concat=n=$n:v=0:a=1,atempo=${ATEMPO:-1},aresample=48000[aud]"
   printf '%s' "$ag" > "$W/audio.graph"
   ff -i "$W/joined.mp4" -i "$VOICE_AUDIO" -filter_complex_script "$W/audio.graph" -map 0:v -map "[aud]" \
      -c:v copy -c:a aac -b:a 160k -t "$TOTAL" -movflags +faststart "$OUT"

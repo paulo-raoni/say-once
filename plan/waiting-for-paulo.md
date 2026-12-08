@@ -293,3 +293,14 @@ per-word times on a CPU in about a minute for 3 minutes of audio, and installs n
 Alternative: OpenAI's own `openai-whisper` from PyPI in a venv; it pulls PyTorch (about 1 GB) and is
 slower on this CPU.
 
+
+## In-session install forms (2026-12-08): stopped at folder trust
+
+An agent started `claude` 2.1.339 in a fresh /tmp/look-install on the owner's normal config. Before
+any command, Claude Code asked: "Quick safety check: Is this a project you created or one you
+trust? ... Claude Code'll be able to read, edit, and execute files here." ("No, exit" / "Yes, I
+trust this folder"). Per the owner's rule it was not approved: Escape, session killed. Steps 2-5 are
+untested. Nothing changed: say-once was not installed and had no marketplace before, and it has
+neither now. No tmux session or folder is left. Choice for the owner: allow the agent to answer
+"Yes, I trust this folder" for /tmp/look-install only (this adds one trusted-folder entry to the
+owner's Claude Code state, removable afterwards), or run steps 2-5 by hand.
