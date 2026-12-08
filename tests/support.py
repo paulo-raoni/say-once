@@ -169,6 +169,19 @@ def gh_token():
     return "gh" + "p_" + "A1b2" * 9
 
 
+def state_names(data):
+    """What say-once keeps in its data folder, without the bytecode cache (pycache/) it also holds."""
+    return sorted(n for n in os.listdir(data) if n != "pycache") if os.path.isdir(data) else []
+
+
+def walk_state(top):
+    """os.walk over a data folder that does not enter the bytecode cache (binary, not state)."""
+    for dirpath, dirnames, names in os.walk(top):
+        if dirpath == top:
+            dirnames[:] = [d for d in dirnames if d != "pycache"]
+        yield dirpath, dirnames, names
+
+
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("CLAUDE") and k not in ("SAY_ONCE_PROJECT",)}
@@ -247,7 +260,7 @@ class ProjectCase(unittest.TestCase):
         """Everything say-once wrote: every file under .say-once/ and the data dir."""
         chunks = []
         for top in (os.path.join(self.proj, ".say-once"), self.data):
-            for dirpath, _, files in os.walk(top):
+            for dirpath, _, files in walk_state(top):
                 for name in files:
                     with open(os.path.join(dirpath, name), encoding="utf-8",
                               errors="replace") as f:

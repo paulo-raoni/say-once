@@ -9,6 +9,7 @@ Back to the [README](../README.md).
 | `.say-once/rules/<id>.json` in the project | One rule per file. Meant to be committed. | The plugin, always through `store.py` (see below) |
 | `.say-once/written/<w-id>.json` in the project | `id`, `mode` and `strikes` of a written rule that was struck. No text. | The hooks |
 | The plugin data folder, one subfolder per project | Session state, watcher fingerprints, usage counts, backstop files, the written-rules cache | The hooks |
+| `pycache/` in the plugin data folder (one for all projects, not per project) | Compiled Python of say-once and of the standard library it imports, so a hook does not compile them on every call. About 2.4 MB, 81 files. Only when `CLAUDE_PLUGIN_DATA` is set (hooks); calls from Claude's Bash never write bytecode. If the folder cannot be written, Python runs without the cache. | The Python interpreter, started by `bin/say-once` with `-X pycache_prefix` |
 | `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
@@ -115,6 +116,21 @@ nothing, except SessionStart, which says "say-once is off". The record of this c
 [ADR 0002](adr/0002-python-stdlib-runtime.md).
 
 ## Hook timings
+
+**The bytecode cache (2026-12-08).** `bin/say-once` used to run Python with `-B`, so every hook
+compiled every module again. It now passes `-X pycache_prefix=$CLAUDE_PLUGIN_DATA/pycache`, so the
+compiled files sit outside the plugin folder (the original reason for `-B`: no `__pycache__` in
+the plugin folder). `-X` is used because the wrapper runs Python with `-E`, which ignores
+`PYTHONPYCACHEPREFIX`. Without an absolute `CLAUDE_PLUGIN_DATA` (Claude's Bash, an empty or a
+relative value) the wrapper keeps `-B`, because an empty prefix would write `__pycache__` beside
+the sources. `PreToolUse` on a project with no rules, median of 21 runs, 2026-12-08, Python 3.14.4,
+14-CPU machine, load average 7 to 8 from other jobs: 104 ms before; 51 ms with a filled cache; 208 ms
+for the first hook after an install or upgrade, with the cache folder empty (the prefix also holds the
+standard library's compiled files, which `-B` read from the standard library's own folder, so that
+first call compiles them too). Limits: the first hook after an install or an upgrade is slower;
+the cache of an old plugin version is not removed; and anything that can write `pycache/` can run code
+in every hook, the same as writing the plugin folder (a process running as the same user can always
+change the plugin or its data). The numbers below were measured before this change.
 
 The target is under 200 ms per hook. These are the numbers from the hook-speed change (PR #44),
 measured on a shallow clone of microsoft/TypeScript (69,823 files), on WSL2, as the median of 5
