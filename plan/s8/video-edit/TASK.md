@@ -163,3 +163,42 @@ then commit as a new commit, `docs: the demo edit shows whole lines`. Update the
 Rebuild, look at every scene's first and last frame and one frame per caption part (at 640 wide,
 one by one), then commit as a new commit, `docs: demo captions follow the picture`. Update the
 audit.
+
+## Revision 4 (author, from the owner's note of 2026-12-08: the voice version; this section wins)
+
+The owner's narration is recorded. It is v2 as spoken, not v3: see "v2 audio kept, fixed on
+screen" at the end of `plan/s8/video/script-check.md`. Do not install a transcriber.
+- **Inputs** in `/home/raoni/say-once-demo/voice/` (read-only):
+  - `narration-edited.wav` (2:54, -16 LUFS);
+  - `narration-edited.words.json` (`[start, end, word]`, 296 words). The transcript misspells
+    some words ("Cloud Code", "PM PM", "clod .md", "Kipsclaw", "added"), so match anchors by
+    order and position, not by exact spelling.
+- **Audio, in this order:**
+  1. Cut the word "exactly" in "brings it back exactly where it applies".
+  2. Cut the sentence "No stale instructions left behind.". Both cuts at the word timestamps,
+     with short fades (about 20-30 ms).
+  3. Shorten every pause longer than 0.8 s to 0.8 s.
+  4. Speed up with `atempo=1.1` (pitch kept). Up to 1.15 only if a scene cannot fit, never more.
+  5. Shift every word timestamp through steps 1-4, and write the result as
+     `words-final.json` next to the output.
+  Write a small script for this in `docs/video/edit/` (python3 stdlib + ffmpeg). Never modify
+  the owner's files.
+- **Picture.**
+  - Build `times.txt` (element id -> seconds) from the shifted timestamps, keying each element to
+    its anchor word in the spoken text. Where the spoken text differs from v3 (Two: "tries to
+    edit ... Claude stops, with the rule and the reason, before the edit happens"), anchor to
+    what is said.
+  - Keep every on-screen fix listed in script-check.md "v2 audio kept, fixed on screen". The
+    voice version burns no narration captions; cards and notes stay. Text on cards appears when
+    the voice reaches its idea.
+  - Hold the 2 s lead before the first word, and the closing card about 3 s past the last word.
+  - **The whole video, closing card included, is at most 3:00.**
+- **Output:** `/home/raoni/say-once-demo/final/say-once.mp4`, 1920x1080, 25 fps, H.264 yuv420p,
+  with AAC audio at 48 kHz.
+- **Checks:**
+  - Pick 10 anchors spread over the video. For each, cut a 1 s audio snippet and say in the audit
+    which picture element is on screen at that time.
+  - The audio ends before the video does.
+  - Look at one frame per element at 640 wide, one by one.
+  - Commit as a new commit, `docs: the demo video with the owner's narration`. Update the audit.
+    No audio or video file in the repo.

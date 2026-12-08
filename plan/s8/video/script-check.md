@@ -116,3 +116,21 @@ Scene list changes that go with it (on screen, not read):
 7. Seven: "enforces the rules you already wrote there" → "enforces simple rules ...": only lines that forbid a backticked command or path, or say "use X, not Y", are enforced. This is also the one claim with no footage in the recording; whether to add a shot is Paulo's call.
 8. Seven: "refuses to store secrets" → "never stores secrets": the plugin redacts secrets, it does not refuse; in the video it is Claude that declines, and the Stop hook even asked it to save.
 9. On-screen only: "One line per decision in CLAUDE.md" → "A changed decision replaces its CLAUDE.md line" (scoped rules have no line); the scene 3 file shot is re-sourced to 01:49.5 (no `why` line visible); scene 5's ended line is Claude's words, not the plugin's print.
+
+## v2 audio kept, fixed on screen (owner, 2026-12-08)
+
+The owner recorded v2 before v3 existed and keeps that recording
+(`~/say-once-demo/voice/narration-edited.wav`). Two audio cuts are made: the word "exactly", and
+the sentence "No stale instructions left behind.". The rest of this check is carried on screen,
+not in the voice:
+- the opening card says "Every session starts fresh.";
+- Two: Claude's answer is framed as Claude's answer, never as a red refusal. The voice says
+  "Claude stops, with the rule and the reason, before the edit happens", which the take shows;
+- Three: Claude's "has ended" sentence, with the second paragraph of the 01:05 answer cropped out;
+- Four: the note "strikes typed by hand", and the frame on the "blocked by rule" line;
+- Seven: the cards "A changed decision replaces its CLAUDE.md line", "Enforces simple rules
+  already in your CLAUDE.md" and "Never stores secrets", over the 02:40 "not stored" frame, never
+  the Stop-hook box;
+- the scene 3 file shot: the 01:49.5 rule JSON, with its status lines hidden.
+Still said in the voice and not fixed on screen: "starts from zero", "One strike", "and you say
+why", "refuses to store secrets".
