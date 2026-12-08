@@ -50,3 +50,32 @@ you need detail: /home/raoni/projects/say-once/plan/s8/addendum-2/checks.md.
 6. **Gates:** ./check. One commit, `docs: repo name, measured numbers, live compaction`. No
    attribution, no push, no stash, no worklog entries. Never edit or delete TASK.md.
 7. **Audit** at plan/s8/addendum-2/audit.md: each change, with its source.
+
+
+## Revision 1 (author, from the independent review; this section wins)
+
+Apply these:
+1. **README "Measured", CI row.** `15 jobs: Ubuntu, macOS and Windows (Windows informational) x
+   Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #120 (2026-12-08) succeeded`.
+   checks.md said 14; that was wrong (tests.yml: 3 x 5 = 15; run 47963302431 lists 15 jobs). Add a
+   one-line correction note at the end of plan/s8/addendum-2/checks.md.
+2. **README, compaction row.**
+   - "What it does" ends: `Checked by running the hooks; in a live session on Claude Code 2.1.339
+     only the scoped-rule reminder was seen coming back.`
+   - Its video cell becomes: `not shown in the video; tested by `tests/test_hooks.py`,
+     `tests/test_s8_seen_and_dupes.py`, `tests/test_expire.py``.
+3. **docs/verified.md, the live compaction paragraph**, replaced by:
+   `Claude Code 2.1.339, 2026-12-08, Sonnet 5.5, plugin loaded with --plugin-dir: `claude -p --resume <id> "/compact"` on a session where the rule for `src/legacy/**` had been shown. The debug log shows SessionStart:compact ran, and the session's shown marks were gone afterwards. The first resumed prompt was answered from memory with no tool call, so no hook ran; a later prompt that made Claude call Write was refused once with the rule text again. Only this scoped reminder was seen live; the other compaction resets are checked by the hook tests.`
+4. **README, "Back an instruction with a check" video cell.** `shown in the video (job 6: strikes
+   typed by hand, then the block)`.
+5. **The fast-suite time.** docs/verified.md:50 matches the README: `31.3 s on 2026-12-08 with the
+   parallel runner on a 14-CPU machine`.
+6. **docs/verified.md:8, Claude Code row, "Verified" column.** Append: `; both shell install forms
+   again on 2.1.339; one live compaction on 2.1.339 (Sonnet 5.5)`.
+   - Line 21 (the two-step form) gets the same "run again on 2.1.339" note as line 20.
+   - The Models row: "two blind gradings" becomes the number actually listed below it.
+7. **docs/verified.md:48, the grading 4 line.** `Blind grading 4 (2026-12-07, Claude Code 2.1.337,
+   `plan/s8/blind-grading-4.md`): Sonnet 5.5 12 of 18, Opus 5.5 14 of 18; the secrets check
+   passed.`
+8. **README hook timings.** Add "wall time including process start".
+A new commit, `docs: measured numbers and live checks say only what was seen`. Update the audit. ./check.
