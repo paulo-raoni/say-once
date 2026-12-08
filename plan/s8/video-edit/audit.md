@@ -1,0 +1,52 @@
+# Audit: the edited demo video (captions cut)
+
+Output: `/home/raoni/say-once-demo/final/say-once-captions.mp4`, 148.32 s (2:28), 2.4 MB, 1920x1080, 25 fps,
+H.264 yuv420p, no audio. Built by `bash docs/video/edit/edit.sh captions` (38 s). Only ffmpeg and awk are used.
+
+## Done
+- `docs/video/edit/edit.sh`: `plan` (anchors, resolved timeline, checks), `captions`, `voice`.
+- `docs/video/edit/narration.txt`: the v3 text block of script.md, minus the closing "may improvise" note.
+- `docs/video/edit/timeline.txt`: 41 rows, one segment each.
+- Part A dropped per Revision 1: no tape, no record.sh change; "enforces simple rules" is a text-only list line.
+- Length: 281 words at 140 wpm = 120.4 s, plus pauses 22.9 s, plus 2 s lead, 3 s tail = 148.3 s. Under the 180 s cap.
+  It is shorter than the 2:50 the script aims at, not padded.
+
+## Timeline in short (start s)
+1 dimmed terminal + "Every session starts fresh", Session 1 -> Session 2, two "?" (0-19.4);
+2 name card + who/when/why badges (19.4-32.2); 3 "1" card, typed request, pnpm + reason framed, rule JSON
+(said_at, said_by_name, quote framed; no status line), CLAUDE.md line, "new session", answer framed (32.2-64.9);
+4 card, rule card, server edit "no rule shown", generated request, Claude's answer framed in amber (64.9-88.9);
+5 card, request, merge, "has ended" sentence only (88.9-107); 6 card, strike 1, strike 2, BLOCKED, "blocked by rule" line,
+unblock with the reason, note "strikes typed by hand" (107-128.4); 7 list (learns, CLAUDE.md, enforces without footage,
+secrets with the "not stored" still, no network/model calls) (128.4-143.3); 8 closing card (143.3-148.3).
+`bash docs/video/edit/edit.sh plan` prints every start and end.
+
+## What I looked at
+- Contact sheets: one frame every 2 s, time drawn (two sheets, 74 frames), read at about 480 px wide.
+- First and last frame of all eight scenes at 640 wide (two mosaics, each frame at native 640 wide).
+- Phone-size frames at 640 wide, one per scene, read in two mosaics of six rather than one image at a time:
+  t = 12, 21, 38 (not read separately), 47, 61, 86, 94, 105, 114, 117, 120, 125 s. Zooms read well; each frame box was on the intended line
+  (pnpm and reason, said_at/said_by_name/quote, who/when line, "saved rule from you ... builds it", "has ended, because",
+  strike 2 line, "Rule ... is now a block:", "blocked by rule", unblock line and its reason, "not stored").
+- Caption versus screen matched in every frame read.
+- Fixed after the first look: a stray glyph at the caption line break (one drawtext per line now), a frame box one line off in
+  scenes strike 2 / BLOCKED (frame moved to 9.5 s of the clip), second caption line dropped by a missing trailing newline.
+
+## Not looked at
+- Frames at 133 s and 141 s (extracted, not opened); most frames between the sampled ones (any frame not in the lists above).
+- The "new session" typing hold (50.5-54.5 s) and the typed rows at full size; the audio path.
+- The slash-command pop-up and the scene-7 Stop-hook box: not found by looking at every frame. By construction no row
+  uses a frame from the typing of `/say-once:unblock` (the clip jumps from the refusal at 21.25 s to the finished transcript at
+  21.5 s; I looked at that stretch at 4 frames a second, no pop-up) and scene 7 uses only the `secrets-not-stored` still.
+  The owner should still run a frame review.
+
+## Things to know
+- Zoom: every terminal strip is at most 1280 wide (at least 1.5x). Long wrapped lines were cut at the crop edge or split in two
+  stacked strips (scenes 4, 5, 6, 7). Scenes 1 and 7 use the whole frame dimmed as a background (about 0.87x), not a zoom.
+- The CLAUDE.md line in scene 3 is cut at the strip edge ("(why: Th"); who, when and why are shown by the JSON and the answer.
+- Scene 1 line 2 is all red ("-> Session 2: same mistake"), not only the arrow and "same mistake".
+- Row end is the next row's start; timeline.txt has no end column (edit.sh plan prints it).
+- Voice version: `times.txt` (id -> seconds on the joined audio, plus `END`) and `keep.txt` (start end per kept segment) are
+  implemented and documented at the top of edit.sh. Not tested: there is no audio yet.
+- The "not stored" still shows the stand-in key prefix `PAYKEY-` in the grep command, no key value.
+- No conflict between TASK.md and the contract that I know of; Revision 1 was followed where it differs from Part A.
