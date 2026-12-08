@@ -74,3 +74,28 @@ per frame): 8, 26, 38, 47, 61, 71, 79, 86, 95, 101, 105, 112, 115, 121, 126, 140
 bottoms). Not looked at: the frames between those, scene 4 server-done at its last second, and the first/last frames of
 each scene were not repeated after this revision. Pop-up and Stop-hook box: no row uses footage of either, as before; I did not
 re-scan every frame.
+
+# Revision 3 (after the independent frame review)
+
+Cut rebuilt: 148.32 s, 1920x1080, 25 fps. 42 rows (one added), 61 caption parts.
+
+1. Captions follow the picture. Each caption is one part between two "/" marks (or a sentence end). A part starts at its own
+   estimated time but never before the row that is on screen when the part ends, and stays until the next part. `edit.sh
+   plan` prints every caption with start and end. Rows were moved to start with the clause they show, so parts are not
+   squeezed: "Working in the server" now starts with the server row (74.7 s), "the moment Claude opens a generated file"
+   with the generated request (81.3 s), the scene-7 cards come with their clauses ("It also learns" 127.5 s, "keeps CLAUDE.md"
+   130.8 s, "enforces" 134.1 s, "and never stores secrets" 137.4 s, "No network calls" 139.4 s). New row `s5-newsession`
+   (99.4-102.7 s): the typed question "Is the old-layout rule still in force?" with a "new session" badge, under the
+   caption "In the next session,"; `git merge` now ends before it.
+2. Crop edges moved between lines with a few pixels of margin: scene 3 JSON and CLAUDE.md rows, strike 2 and BLOCKED rows,
+   the refusal row (starts below the "reminder" line, so its red-framed line is not touching the top edge), the unblock row.
+3. Scene 5 request rows now end after the first rule bullet ("...once that branch is merged."), no longer on "say-once:".
+4. Captions use `gte(t,start)*lt(t,end)`, so the boundary frame shows one caption, not two (the old `between` was inclusive).
+5. One caption size: 40 px (CAP_SIZE in edit.sh) for every caption. The list note under the scene 7 list was 48 px and is now 56 px like the cards.
+
+Looked at (640 wide, in mosaics of 12; each frame at native size, not one image per frame): first and last frame of all 8 scenes
+(16 frames) and one frame in each of the 61 caption parts (time drawn on each). In every one the caption matched the picture and
+no crop edge sliced a line. Not looked at: frames between those, and the half-second ends of each row.
+Known weak spot: `s6-typed` (109-111.4 s) shows the result of the first strike already, because the clip has no frame with
+the command typed and not yet run; the caption there is "A rule that keeps being broken gets blocked."
+All times are the 140 wpm estimate; real audio will move them (times.txt).

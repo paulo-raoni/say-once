@@ -63,8 +63,7 @@ awk -v LEAD="$LEAD" -v WPM="$WPM" '
 function clean(s){ gsub(/[_.,:?!]/,"",s); return tolower(s) }
 BEGIN{ t=LEAD; n=0; ns=0; cur=""; st=0 }
 { for(i=1;i<=NF;i++){ tok=$i
-    if(tok=="/"){ t+=0.3; continue }
-    if(tok=="//"){ t+=1; continue }
+    if(tok=="/"||tok=="//"){ if(cur!=""){ ns++; printf "%d\t%.3f\t%.3f\t%s\n", ns, st, t, cur > SENT; cur="" } t+=(tok=="/"?0.3:1); continue }
     if(tok ~ /^\[/){ if(tok !~ /\]/) inb=1; continue }
     if(inb){ if(tok ~ /\]/) inb=0; continue }
     if(tok ~ /^_/){ n++; printf "A %d %.3f %s\n", n, t, clean(tok) > ANCH }
@@ -105,9 +104,17 @@ END{ for(i=1;i<=n;i++){ e=(i<n)?st[i+1]:total
     printf "%s|%.3f|%.3f\n", line[i], st[i], e } }' "$W/rows.raw" > "$W/rows.res" || exit 1
 TOTAL=$(awk -F'|' 'END{print $NF}' "$W/rows.res")
 
+# captions: a caption part (the text between two "/" marks) starts at its own time, but never before the row that is
+# on screen when the part ends: the picture it talks about. It stays until the next part starts.
+awk -F'\t' -v se="$SPEECH_END" -v tot="$TOTAL" -v ROWS="$W/rows.res" '
+  BEGIN{ while((getline l < ROWS)>0){ m=split(l,f,"|"); nr++; rs[nr]=f[m-1] } prev=0 }
+  { r=0; for(i=1;i<=nr;i++) if(rs[i]<=$3-0.02) r=i
+    c=$2; if(r && rs[r]>c) c=rs[r]; if(c<prev) c=prev; prev=c; n++; cs[n]=c; tx[n]=$4 }
+  END{ for(i=1;i<=n;i++){ e=(i<n)?cs[i+1]:((se+1<tot)?se+1:tot); printf "%.3f\t%.3f\t%s\n", cs[i], e, tx[i] } }' "$W/sentences.txt" > "$W/captions.txt"
 if [ "$MODE" = plan ]; then
   echo "anchors (estimate at $WPM wpm):"; cat "$W/anchors.txt"
   echo "speech ends $SPEECH_END s, video ends $TOTAL s"
+  echo "captions (start end text):"; cat "$W/captions.txt"
   echo "timeline (id scene start end source):"
   awk -F'|' '{ gsub(/ +/," ",$6); printf "%-14s %s %8.2f %8.2f  %s\n", $1, $2, $(NF-1), $NF, $6 }' "$W/rows.res"
 fi
@@ -166,7 +173,7 @@ style() { # STYLE -> fontfile:size:color:x:y:box (box color or 0 for none)
     l2) echo "$FONT/DejaVuSans-Bold.ttf:56:white:(w-text_w)/2:270:0x000000@0.6" ;;
     l3) echo "$FONT/DejaVuSans-Bold.ttf:56:white:(w-text_w)/2:390:0x000000@0.6" ;;
     l4) echo "$FONT/DejaVuSans-Bold.ttf:56:white:(w-text_w)/2:510:0x000000@0.6" ;;
-    lnote) echo "$FONT/DejaVuSans.ttf:48:0xd0d0d0:(w-text_w)/2:690:0x000000@0.6" ;;
+    lnote) echo "$FONT/DejaVuSans-Bold.ttf:56:0xd0d0d0:(w-text_w)/2:690:0x000000@0.6" ;;
     install)  echo "$FONT/DejaVuSansMono.ttf:40:0xe8e8e8:(w-text_w)/2:(h-text_h)/2+110:0" ;;
     link)     echo "$FONT/DejaVuSansMono-Bold.ttf:48:white:(w-text_w)/2:(h-text_h)/2+230:0" ;;
     *) return 1 ;;
@@ -266,17 +273,16 @@ if [ "$MODE" = captions ]; then
   OUT=${OUT:-$DEMO/final/say-once-captions.mp4}
   # one sentence at a time; each stays until the next starts
   : > "$W/cap.graph"; cur=0:v; k=0
-  nsent=$(wc -l < "$W/sentences.txt")
-  while IFS=$'\t' read -r n s e text; do
-    nxt=$(awk -F'\t' -v n="$n" -v se="$SPEECH_END" -v tot="$TOTAL" '$1==n+1{print $2; found=1} END{if(!found) print (se+1<tot?se+1:tot)}' "$W/sentences.txt")
+  CAP_SIZE=40   # one caption font size everywhere
+  while IFS=$'\t' read -r s nxt text; do
     printf '%s' "$text" | fold -s -w 68 | sed 's/ *$//' > "$W/capwrap.txt"
     nl=$(awk "END{print NR}" "$W/capwrap.txt"); li=0
     while IFS= read -r cl || [ -n "$cl" ]; do   # one drawtext per line: a newline inside drawtext text draws a stray glyph
       li=$((li+1)); k=$((k+1)); printf '%s' "$cl" > "$W/txt/cap$k.txt"
-      printf '[%s]drawtext=fontfile=%s/DejaVuSans.ttf:textfile=%s/txt/cap%s.txt:expansion=none:fontsize=40:fontcolor=white:x=(w-text_w)/2:y=h-text_h-34-%s*60:box=1:boxcolor=0x000000@0.6:boxborderw=12:enable=%s[c%s];' \
-        "$([ $k = 1 ] && echo 0:v || echo c$((k-1)))" "$FONT" "$W" "$k" "$((nl-li))" "'between(t,$s,$nxt)'" "$k" >> "$W/cap.graph"
+      printf '[%s]drawtext=fontfile=%s/DejaVuSans.ttf:textfile=%s/txt/cap%s.txt:expansion=none:fontsize=%s:fontcolor=white:x=(w-text_w)/2:y=h-text_h-34-%s*60:box=1:boxcolor=0x000000@0.6:boxborderw=12:enable=%s[c%s];' \
+        "$([ $k = 1 ] && echo 0:v || echo c$((k-1)))" "$FONT" "$W" "$k" "$CAP_SIZE" "$((nl-li))" "'gte(t,$s)*lt(t,$nxt)'" "$k" >> "$W/cap.graph"
     done < "$W/capwrap.txt"
-  done < "$W/sentences.txt"
+  done < "$W/captions.txt"
   printf '[c%s]format=yuv420p[out]' "$k" >> "$W/cap.graph"
   ff -i "$W/joined.mp4" -filter_complex_script "$W/cap.graph" -map "[out]" -r $FPS \
      -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -movflags +faststart -an "$OUT"
