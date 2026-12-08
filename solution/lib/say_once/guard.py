@@ -1599,8 +1599,13 @@ def _copied_secret(bash, form, ctx):
 
 
 # ------------------------------------------------ the plugin's own data folder and code
-# Claude must not lift a block by forging a prompt through `say-once hook`.
+# Claude must not lift a block by forging a prompt through `say-once hook` or by writing the session
+# file, and must not rewrite the plugin's code. The data folder and the plugin root are guarded like
+# .say-once/: each named form of them in a command is read as `.say-once`, and the store checks
+# above decide whether the command writes. Only the forms it can read are refused (docs/limits.md).
 
+SELF_REFUSAL = ("say-once: the plugin's own data folder and code change only through the person "
+                "and `say-once`, never by editing them directly.")
 HOOK_REFUSAL = ("say-once: hooks run only from Claude Code itself, never from a Bash command. "
                 "Only the person lifts a block, with /say-once:unblock.")
 _EVENTS = (r"(?:UserPrompt\w*|Pre[A-Z]\w*|Post[A-Z]\w*|Session\w+|Stop|Subagent\w+|Notification|"
@@ -1610,15 +1615,86 @@ _EVENTS = (r"(?:UserPrompt\w*|Pre[A-Z]\w*|Post[A-Z]\w*|Session\w+|Stop|Subagent\
 _HOOK_VERB = re.compile(r"(?:say-once|say_once_run\.py)['\"]?\s+['\"]?hook\b")
 _HOOK_EVENT = re.compile(r"\bhook\b[^\w\n]{0,8}" + _EVENTS + r"\b")
 _HOOK_CALL = re.compile(r"\b(?:run|main|run_hook|dispatch)\(\s*\[?\s*['\"]hook['\"]")
+_WORD_END = r"""(?=['"\s;|&)]|$)"""
+_VAR_DATA = re.compile(r"\$(?:\{(?:SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA)\}|(?:SAY_ONCE_DATA|"
+                       r"CLAUDE_PLUGIN_DATA)(?![A-Za-z0-9_]))")
+_VAR_ROOT = re.compile(r"\$(?:\{CLAUDE_PLUGIN_ROOT\}|CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_]))")
+_STATE_FILE = re.compile(r"(?<![A-Za-z0-9_-])(?:session-(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}"
+                         r"-[0-9a-fA-F]{12}|unknown)|written)\.json" + _WORD_END)
+_HOME_FORM = re.compile(r"(?:(?<=[\s'\"=:(`])~|\$\{HOME\}|\$HOME(?![A-Za-z0-9_]))(?=/|['\"\s;|&)]|$)")
+_PROG_BEFORE = r"""(?:^|[;&|`\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*['"]?"""
+
+
+def plugin_root():
+    """The plugin's folder, from this file's own real path."""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+def _folder_forms(folder):
+    forms = {folder, os.path.realpath(folder)}
+    return sorted((f.rstrip("/\\") for f in forms if f), key=len, reverse=True)
+
+
+def _contains(parent, child):
+    parent = parent.rstrip("/\\")
+    return child == parent or child.startswith(parent + os.sep)
+
+
+def _self_marked(text, ctx, bash):
+    """The text with each named form of the plugin's data folder and code read as `.say-once`, or
+    None when it names neither. `bash` also reads the state file names, and leaves the person's
+    own `<root>/bin/say-once` program word alone."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA") or ""
+    root = plugin_root()
+    project = os.path.realpath(ctx.root) if getattr(ctx, "root", None) else ""
+    guard_root = not (project and _contains(project, root))
+    if not data and not guard_root:
+        return None
+    home = os.path.expanduser("~")
+    out = _HOME_FORM.sub(home, text) if home not in ("", "~") else text
+    roots = [(root_form, STORE_DIR) for root_form in _folder_forms(root)] if guard_root else []
+    if guard_root and os.environ.get("CLAUDE_PLUGIN_ROOT"):
+        roots += [(f, STORE_DIR) for f in _folder_forms(os.environ["CLAUDE_PLUGIN_ROOT"])]
+    if bash and guard_root:
+        prog = "|".join(re.escape(f) for f in [f for f, _ in roots]
+                        + ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"])
+        out = re.sub("(" + _PROG_BEFORE + ")(?:" + prog + r")/bin/say-once" + _WORD_END,
+                     r"\1say-once", out)
+    changed = out != text
+    patterns = []
+    if data:
+        patterns += [_VAR_DATA] + [re.escape(f) for f in _folder_forms(data)]
+    if guard_root:
+        patterns += [_VAR_ROOT] + [re.escape(f) for f, _ in roots]
+    for pat in patterns:
+        rx = pat if hasattr(pat, "sub") else re.compile(pat + r"(?=/|['\"\s;|&)`]|$)")
+        out, n = rx.subn(STORE_DIR, out)
+        changed = changed or n > 0
+    if bash and data:
+        out, n = _STATE_FILE.subn(STORE_DIR + "/state", out)
+        changed = changed or n > 0
+    return out if changed else None
+
 
 def self_verdict(tool, tool_input, ctx):
-    """The refusal for a hook run from Bash."""
+    """The refusal for a hook run from Bash, or a write to the plugin's data folder or code."""
+    if tool in FILE_TOOLS:
+        path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        if isinstance(path, str) and path:
+            for candidate in _paths(path, ctx.root):
+                marked = _self_marked(candidate, ctx, False)
+                if marked is not None and _in_store(marked):
+                    return {"deny": SELF_REFUSAL}
+        return None
     command = tool_input.get("command")
     if tool != "Bash" or not isinstance(command, str):
         return None
     flat = command.replace("\\\n", "")
     if _HOOK_VERB.search(flat) or _HOOK_EVENT.search(flat) or _HOOK_CALL.search(flat):
         return {"deny": HOOK_REFUSAL}
+    marked = _self_marked(flat, ctx, True)
+    if marked is not None and bash_writes_store(marked):
+        return {"deny": SELF_REFUSAL}
     return None
 
 

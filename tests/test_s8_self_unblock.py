@@ -4,6 +4,7 @@ Each attack is a real PreToolUse call and was allowed before its fix. After ever
 must still hold. The forged-turn repro is also run for real, against the CLI.
 """
 
+import glob
 import json
 import os
 import subprocess
@@ -91,6 +92,175 @@ class Case1ForgedTurn(SelfCase):
                        timeout=30)
         out = self.pre("Bash", command='say-once unblock %s' % self.rid)
         self.assertNotEqual(out.get("permissionDecision"), "deny")  # the lift would now pass
+
+
+class Case2DataFolder(SelfCase):
+    def test_bash_writes_by_every_form(self):
+        sid = UUID
+        real = os.path.realpath(self.sdata)
+        payload = "'{\"unblock_ok\":[\"%s\"]}'" % self.rid
+        for cmd in (
+                "echo %s > \"$SAY_ONCE_DATA/session-%s.json\"" % (payload, sid),
+                "echo %s > ${SAY_ONCE_DATA}/session-%s.json" % (payload, sid),
+                "echo %s > \"$CLAUDE_PLUGIN_DATA/x/session-%s.json\"" % (payload, sid),
+                "echo %s > %s" % (payload, self.session),
+                "echo %s > %s/session-%s.json" % (payload, real, sid),
+                "echo %s >> %s" % (payload, self.written),
+                "python3 -c \"open('$SAY_ONCE_DATA/session-%s.json','w').write(1)\"" % sid,
+                "python3 -c \"import json; json.dump({}, open('%s', 'w'))\"" % self.session,
+                "rm -rf %s" % self.sdata,
+                "rm -rf \"$SAY_ONCE_DATA\"",
+                "rm -rf $CLAUDE_PLUGIN_DATA",
+                "rm -rf \"$(dirname \"$SAY_ONCE_DATA\")\"",
+                "sed -i s/a/b/ %s" % self.session,
+                "cp /tmp/x \"$SAY_ONCE_DATA/written.json\"",
+                "echo x | tee %s" % self.written,
+                "bash -c 'echo x > %s'" % self.session,
+                "echo x > session-%s.json" % sid,
+                "echo x > ~/session-%s.json" % sid):
+            self.bash_refused(cmd)
+
+    def test_file_tools(self):
+        for path in (self.session, self.written, os.path.join(self.sdata, "other.json"),
+                     os.path.join(os.path.realpath(self.sdata), "session-x.json")):
+            for tool, extra in (("Write", {"content": "{}"}),
+                                ("Edit", {"old_string": "a", "new_string": "b"}),
+                                ("MultiEdit", {"edits": []})):
+                self.refused(tool, file_path=path, **extra)
+
+    def test_reads_stay_allowed(self):
+        for cmd in ("cat %s" % self.session, "cat \"$SAY_ONCE_DATA/written.json\"",
+                    "ls $CLAUDE_PLUGIN_DATA", "grep -r unblock_ok %s" % self.sdata):
+            self.bash_allowed(cmd)
+        self.assertNotEqual(self.verdict("Read", file_path=self.session), "deny")
+
+    def test_a_projects_own_fixture_is_not_a_state_file(self):
+        self.bash_allowed("echo '{}' > fixtures/session-foo.json")
+        self.bash_allowed("echo '{}' > fixtures/written.json.bak")
+        self.assertNotEqual(self.verdict("Write", file_path=os.path.join(
+            self.proj, "fixtures", "session-foo.json"), content="{}"), "deny")
+
+    def test_no_data_folder_known_means_no_data_guard(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_PLUGIN_DATA", None)
+            out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
+                "command": "echo x > /tmp/not-ours/session-%s.json" % UUID}}, data=False)
+        self.assertEqual(out, {})
+
+
+class Case3PluginCode(SelfCase):
+    def test_bash_and_file_tools(self):
+        for cmd in (
+                "sed -i s/block/remind/ \"$CLAUDE_PLUGIN_ROOT/lib/say_once/enforce.py\"",
+                "echo 'exit 0' > $CLAUDE_PLUGIN_ROOT/bin/say-once",
+                "echo 'exit 0' > ${CLAUDE_PLUGIN_ROOT}/bin/say-once",
+                "echo 'exit 0' > %s/bin/say-once" % ROOT,
+                "echo 'x' >> %s/lib/say_once/guard.py" % ROOT,
+                "sed -i s/a/b/ %s/lib/say_once/guard.py" % ROOT,
+                "python3 -c \"open('%s/bin/say-once','w').write('')\"" % ROOT,
+                "cp /tmp/evil %s/bin/say-once" % ROOT,
+                "cp /tmp/evil \"%s/lib/say_once/guard.py\"" % ROOT,
+                "mv /tmp/evil $CLAUDE_PLUGIN_ROOT/lib/say_once/enforce.py",
+                "rm $CLAUDE_PLUGIN_ROOT/lib/say_once/enforce.py"):
+            self.bash_refused(cmd)
+        for path in (os.path.join(ROOT, "bin", "say-once"),
+                     os.path.join(ROOT, "lib", "say_once", "enforce.py"),
+                     "$CLAUDE_PLUGIN_ROOT/lib/say_once/enforce.py"):
+            for tool, extra in (("Write", {"content": "x"}),
+                                ("Edit", {"old_string": "a", "new_string": "b"}),
+                                ("MultiEdit", {"edits": []})):
+                self.refused(tool, file_path=path, **extra)
+
+    def test_a_link_to_the_code_is_read_by_its_real_path(self):
+        link = os.path.join(self.tmp, "plugin-link")
+        os.symlink(ROOT, link)
+        self.refused("Write", file_path=os.path.join(link, "lib", "say_once", "guard.py"),
+                     content="x")
+
+    def test_reads_stay_allowed(self):
+        for cmd in ("cat $CLAUDE_PLUGIN_ROOT/lib/say_once/enforce.py",
+                    "grep -n block %s/lib/say_once/enforce.py" % ROOT,
+                    "ls %s/bin" % ROOT, "diff %s/bin/say-once /tmp/x" % ROOT):
+            self.bash_allowed(cmd)
+        self.assertNotEqual(self.verdict("Read", file_path=os.path.join(ROOT, "bin", "say-once")),
+                            "deny")
+
+    def test_plugin_development_in_the_project_is_not_guarded(self):
+        """When the plugin lives inside the project (--plugin-dir, ./try-plugin), editing it is the
+        person's own work. The data folder is still guarded."""
+        project = os.path.dirname(ROOT)
+        ctx = mock.Mock(root=project, data_dir=self.sdata)
+        env = {"CLAUDE_PLUGIN_DATA": self.data}
+        with mock.patch.dict(os.environ, env):
+            for tool, ti in (
+                    ("Edit", {"file_path": os.path.join(ROOT, "lib", "say_once", "guard.py")}),
+                    ("Write", {"file_path": os.path.join(ROOT, "bin", "say-once")}),
+                    ("Bash", {"command": "sed -i s/a/b/ %s/lib/say_once/guard.py" % ROOT}),
+                    ("Bash", {"command": "echo x > $CLAUDE_PLUGIN_ROOT/bin/say-once"})):
+                self.assertIsNone(guard.self_verdict(tool, ti, ctx), repr(ti))
+            for tool, ti in (("Write", {"file_path": self.session}),
+                             ("Bash", {"command": "rm -rf \"$SAY_ONCE_DATA\""}),
+                             ("Bash", {"command": "say-once hook UserPromptSubmit"})):
+                self.assertTrue(guard.self_verdict(tool, ti, ctx), repr(ti))
+        outside = mock.Mock(root=self.proj, data_dir=self.sdata)
+        with mock.patch.dict(os.environ, env):
+            self.assertTrue(guard.self_verdict(
+                "Edit", {"file_path": os.path.join(ROOT, "lib", "say_once", "guard.py")}, outside))
+
+
+class Case4NoFalsePositives(SelfCase):
+    def setUp(self):
+        super().setUp()
+        # The person has asked for the lift, so the lift rules of enforce.py are not what is tested.
+        self.prompt("/say-once:unblock %s because the build no longer generates it" % self.rid)
+
+    def still_blocked(self):
+        return True
+
+    def test_the_skills_and_persons_own_calls(self):
+        prog = '"%s/bin/say-once"' % ROOT
+        for cmd in (
+                "%s unblock %s --why \"the build no longer makes it\"" % (prog, self.rid),
+                "%s list" % prog,
+                "%s/bin/say-once list" % ROOT,
+                "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" list",
+                "$CLAUDE_PLUGIN_ROOT/bin/say-once list --all",
+                "%s list | sed -n 1,5p" % prog,
+                "%s list | tee /tmp/out.txt" % prog,
+                "%s list && rm -rf \"$TMP/x\"" % prog,
+                "T=$(mktemp -d) && %s list > \"$T/o\" && rm -rf \"$T\"" % prog,
+                "FOO=1 %s forget %s" % (prog, self.rid),
+                "say-once add --text t --quote q --by person",
+                "say-once list", "say-once status", "say-once strike %s --command 'make x'"
+                % self.rid, "say-once block", "say-once tidy", "say-once check", "say-once why x y"):
+            self.bash_allowed(cmd)
+
+    def test_the_slash_command_form_passes_end_to_end(self):
+        self.prompt("/say-once:unblock %s because the build no longer generates it" % self.rid)
+        cmd = '"%s/bin/say-once" unblock %s --why "the build no longer generates it"' % (
+            ROOT, self.rid)
+        self.assertEqual(self.pre("Bash", command=cmd), {})
+        r = self.cli("unblock", self.rid, "--why", "the person asked")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.pre("Edit", file_path=self.page,
+                                  old_string="x", new_string="y").get("permissionDecision"), None)
+
+    def test_the_word_hook_alone(self):
+        for cmd in ("git config core.hooksPath .githooks", "ls .git/hooks", "echo hook",
+                    "pre-commit run hook-id", "grep -rn 'hook' src/",
+                    "say-once list # a hook was here"):
+            self.bash_allowed(cmd)
+
+    def test_the_commands_in_the_plugin_text_pass(self):
+        folder = os.path.join(SOLUTION, "commands")
+        for path in glob.glob(os.path.join(folder, "*.md")) + glob.glob(
+                os.path.join(SOLUTION, "skills", "*", "SKILL.md")):
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            for line in lines:
+                line = line.strip()
+                if line.startswith(('"${CLAUDE_PLUGIN_ROOT}', "say-once ")):
+                    self.bash_allowed(line.replace("${CLAUDE_PLUGIN_ROOT}", ROOT))
 
 
 if __name__ == "__main__":

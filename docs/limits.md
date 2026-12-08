@@ -214,6 +214,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   saying so; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
+- Claude's own Bash and file calls are refused when they run `say-once hook`, or write to the plugin's
+  data folder or its code, in the forms say-once can read (named paths and variables, the plugin's own
+  entry point). A script that computes the path, Claude changing Claude Code's settings or disabling the
+  plugin, and any other program running as the same user can still change them. When the plugin lives
+  inside the project (`--plugin-dir`, `./try-plugin`), its code is not guarded, only its data folder.
 
 **Native Windows** (needs Git for Windows; see Troubleshooting)
 - Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from
