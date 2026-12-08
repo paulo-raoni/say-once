@@ -161,6 +161,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A value after a `--password`-style flag that is a plain word, a number of 1 to 3 digits or a
   placeholder is not redacted. A secret `.env` value under 4 characters glued to other letters is
   not redacted either.
+- A `.env` file is read as UTF-8, UTF-16 LE or UTF-16 BE by its byte-order mark; UTF-16 without a mark and UTF-32 are not read, so their values are not collected.
 - A `.env` value that is a plain word of up to 16 letters, or a number, under a key that does not
   look secret is kept, so such a word can reach CLAUDE.md through `echo`. A letters-only value under 6
   letters under a key that looks secret only through a short ending such as PW or PIN is kept. Both
