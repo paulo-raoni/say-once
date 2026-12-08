@@ -278,3 +278,16 @@ Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
 
 Owner: leave items 6, 9, 10, 11 and the "why" for facts as they are; items 7 and 8 not before the
 freeze. Details in plan/s8/grading-3-triage.md.
+
+## Video transcriber (2026-12-08, about 00:10 UTC): your OK before installing
+
+Word timestamps for your one-take narration need a transcriber; none is installed (no GPU here).
+Recommended: **whisper.cpp**, built from source from its official repository
+(github.com/ggml-org/whisper.cpp, MIT licence; needs only g++ and make, already present), with the
+`base.en` model (about 150 MB) from the project's own model host
+(huggingface.co/ggerganov/whisper.cpp, fetched by its `models/download-ggml-model.sh`). It gives
+per-word times on a CPU in about a minute for 3 minutes of audio, and installs nothing system-wide
+(one folder under `~/.local/share/whisper.cpp`, removed after the edit).
+Alternative: OpenAI's own `openai-whisper` from PyPI in a venv; it pulls PyTorch (about 1 GB) and is
+slower on this CPU.
+
