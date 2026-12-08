@@ -1,11 +1,17 @@
+<div align="center">
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-on-dark.png">
   <img src="docs/img/logo-on-light.png" alt="say-once" width="300">
 </picture>
 
-# say-once (paulo-raoni/say-once)
+paulo-raoni/say-once
 
-Say a decision once, and Claude keeps it: who said it, when and why, brought back where it applies.
+# Say a decision once, and Claude keeps it: who said it, when and why, brought back where it applies.
+
+![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757) ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB) ![No network](https://img.shields.io/badge/network-none-2EA44F) ![MIT license](https://img.shields.io/badge/license-MIT-blue) [![tests](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml)
+
+</div>
 
 [![Watch the 2:32 demo](https://img.youtube.com/vi/5sRC911s6d0/maxresdefault.jpg)](https://youtu.be/5sRC911s6d0)
 
@@ -22,16 +28,6 @@ Say a decision once, and Claude keeps it: who said it, when and why, brought bac
 | You repeat the decision every session. | You say it once; it is saved with who, when and why. |
 | Claude forgets the rule where it matters. | The rule comes back when Claude works where it applies. |
 | The same mistake comes back. | A rule that keeps being broken becomes a block only you can lift. |
-
-![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)
-![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB)
-![No network](https://img.shields.io/badge/network-none-2EA44F)
-![MIT license](https://img.shields.io/badge/license-MIT-blue)
-[![tests](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/paulo-raoni/say-once/actions/workflows/tests.yml)
-
-You say a decision once ("from now on we use pnpm, because the lockfile is shared") and Claude keeps
-it: say-once saves the rule with who said it, when and why, brings it back where it applies, and
-turns a rule that keeps being broken into a block that only you can lift.
 
 ## Install
 
