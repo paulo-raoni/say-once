@@ -11,8 +11,14 @@ from support import UUID, ProjectCase
 
 from say_once import allow, main, paths
 
-ROOT = "/opt/plugins/say-once"
+# An absolute path on every platform (on Windows `/opt/...` has no drive, so Python 3.13 no longer
+# calls it absolute), joined with the OS separator the code under test uses.
+ROOT = os.path.abspath("/opt/plugins/say-once")
 FULL = os.path.join(ROOT, "bin", "say-once")
+QFULL = '"%s"' % FULL  # the form the skill and the hints use
+# On native Windows that path has a backslash inside double quotes, so the hook gives no decision
+# for it: docs/limits.md, "On native Windows the hook approves a say-once call only if ...".
+WINDOWS = os.sep == "\\"
 
 ALLOWED = (
     "%s list" % FULL,
@@ -137,6 +143,9 @@ class Matcher(unittest.TestCase):
         for command in ALLOWED:
             with self.subTest(command=command):
                 out = allow.on_PreToolUse(pre(command), None)
+                if WINDOWS:  # docs/limits.md: a backslash path is not approved on native Windows
+                    self.assertIsNone(out)
+                    continue
                 self.assertIsInstance(out, dict)
                 self.assertTrue(out.get("allow"))
 
@@ -147,7 +156,11 @@ class Matcher(unittest.TestCase):
 
     def test_tool_input_beyond_the_command(self):
         self.assertIsNone(allow.on_PreToolUse(pre(FULL + " list", dangerouslyDisableSandbox=True), None))
-        self.assertTrue(allow.on_PreToolUse(pre(FULL + " list", dangerouslyDisableSandbox=False), None))
+        listed = allow.on_PreToolUse(pre(FULL + " list", dangerouslyDisableSandbox=False), None)
+        if WINDOWS:  # docs/limits.md: a backslash path is not approved on native Windows
+            self.assertIsNone(listed)
+        else:
+            self.assertTrue(listed)
         for tool in ("PowerShell", "Read", "Write", "bash", None):
             payload = dict(pre(FULL + " list"), tool_name=tool)
             self.assertIsNone(allow.on_PreToolUse(payload, None), tool)
@@ -202,6 +215,9 @@ class Dispatch(ProjectCase):
 
     def test_the_answer_is_one_allow(self):
         out = self.run_pre(FULL + " list")
+        if WINDOWS:  # docs/limits.md: a backslash path is not approved on native Windows
+            self.assertEqual(out, {})
+            return
         self.assertEqual(set(out), {"hookEventName", "permissionDecision", "permissionDecisionReason"})
         self.assertEqual(out["hookEventName"], "PreToolUse")
         self.assertEqual(out["permissionDecision"], "allow")
@@ -228,18 +244,23 @@ class Dispatch(ProjectCase):
         from say_once import store
         rid = self.add_rule(paths=["web/legacy/**"])
         store.Store(self.proj).update(rid, {"mode": "block"})
-        for command in (FULL + " add --text t --quote q --by person --supersedes %s" % rid,
-                        FULL + " forget %s" % rid):
+        # double-quoted, as the skill runs it: an unquoted backslash path is not one word to a shell
+        for command in (QFULL + " add --text t --quote q --by person --supersedes %s" % rid,
+                        QFULL + " forget %s" % rid):
             out = self.run_pre(command)
             self.assertEqual(out["permissionDecision"], "deny", command)
         # a harmless call beside a block is still allowed: enforce exempts its own CLI
-        self.assertEqual(self.run_pre(FULL + " list")["permissionDecision"], "allow")
+        beside = self.run_pre(FULL + " list")
+        if WINDOWS:  # docs/limits.md: a backslash path is not approved on native Windows
+            self.assertEqual(beside, {})
+        else:
+            self.assertEqual(beside["permissionDecision"], "allow")
 
     def test_unblock_without_the_person_is_still_denied(self):
         rid = self.add_rule(paths=["web/legacy/**"])
         from say_once import store
         store.Store(self.proj).update(rid, {"mode": "block"})
-        out = self.run_pre(FULL + ' unblock %s' % rid)
+        out = self.run_pre(QFULL + ' unblock %s' % rid)
         self.assertEqual(out["permissionDecision"], "deny")
 
 
@@ -298,9 +319,10 @@ class FullPathHints(unittest.TestCase):
     def test_arguments_go_in_after_the_path(self):
         self.assertEqual(self.own("run `say-once forget %s`", "r1"),
                          "run `%s forget r1`" % self.QUOTED)
-        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": "/opt/100%/x"}):
+        root = os.path.abspath("/opt/100%/x")
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": root}):
             self.assertEqual(paths.own_commands("run `say-once forget %s`", "r1"),
-                             'run `"/opt/100%/x/bin/say-once" forget r1`')
+                             'run `"%s" forget r1`' % os.path.join(root, "bin", "say-once"))
 
     def test_a_rule_field_filled_in_by_the_template_is_not_rewritten(self):
         field = "run `say-once check` before pushing"
@@ -313,7 +335,8 @@ class FullPathHints(unittest.TestCase):
         command = hint[len("run `"):-1]
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
-            self.assertTrue(allow.is_own_harmless_call(payload))
+            # docs/limits.md: the hint's backslash path is not approved on native Windows
+            self.assertEqual(allow.is_own_harmless_call(payload), not WINDOWS)
 
     def test_the_dispatcher_itself_rewrites_nothing(self):
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
@@ -337,7 +360,7 @@ class RuleTextIsNeverRewritten(ProjectCase):
 
     def assertUnchanged(self, out):
         self.assertIn(self.TEXT, out)
-        self.assertNotIn("/bin/say-once", out.replace(self.TEXT, ""))
+        self.assertNotIn(os.sep + os.path.join("bin", "say-once"), out.replace(self.TEXT, ""))
 
     def test_add_prints_the_block_unchanged(self):
         self.assertUnchanged(self.added)
