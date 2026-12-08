@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import re
 
-from say_once import common, remember, secrets, state, usage
+from say_once import common, paths, remember, secrets, state, usage
 from say_once import store as store_mod
 from say_once.cli import Parser
 
@@ -307,12 +307,13 @@ def line_hits(rules, lines):
     return out
 
 
-def _supersede_cmd(older, newer):
-    return "`say-once supersede %s --by %s`" % (older, newer)
+def _supersede_cmd(older, newer, cli=False):
+    return paths.own_commands("`say-once supersede %s --by %s`", older, newer, cli=cli)
 
 
-def _merge_cmd(a, b):
-    return "`say-once add` with the merged text and `--supersedes %s --supersedes %s`" % (a, b)
+def _merge_cmd(a, b, cli=False):
+    return paths.own_commands("`say-once add` with the merged text and `--supersedes %s --supersedes %s`", a, b,
+                             cli=cli)
 
 
 def report(root, rules):
@@ -326,8 +327,8 @@ def report(root, rules):
         lines = ["Duplicate rules (same scope, same words):"]
         for o, n in exact:
             lines.append("- %s %s = %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
-            lines.append("  run %s, then apply the block it prints." % _supersede_cmd(o["id"],
-                                                                                    n["id"]))
+            lines.append("  run %s, then apply the block it prints." % _supersede_cmd(
+                o["id"], n["id"], cli=True))
         sections.append(lines)
     contra = [(o, n) for k, o, n in pairs if k == "contradiction"]
     if contra:
@@ -335,7 +336,7 @@ def report(root, rules):
         for o, n in contra:
             lines.append("- %s %s vs %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
             lines.append("  if the newer one replaces the older, run %s." % _supersede_cmd(
-                o["id"], n["id"]))
+                o["id"], n["id"], cli=True))
         sections.append(lines)
     near = [(o, n) for k, o, n in pairs if k == "near"]
     if near:
@@ -343,7 +344,7 @@ def report(root, rules):
         for o, n in near:
             lines.append("- %s %s ~ %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
             lines.append("  if they say the same thing, merge them into one rule: %s."
-                         % _merge_cmd(o["id"], n["id"]))
+                         % _merge_cmd(o["id"], n["id"], cli=True))
         sections.append(lines)
     if hits:
         lines = ["The project's own CLAUDE.md, lines outside the say-once block:"]
@@ -356,8 +357,8 @@ def report(root, rules):
                              "of CLAUDE.md; rule %s replaces it (the project's own CLAUDE.md)."
                              % (n, q(text), rule["id"], q(rule["text"]), n, rule["id"]))
         if len(hits) > HAND_MAX:
-            lines.append("- and %d more line(s); run `say-once tidy` again after these."
-                         % (len(hits) - HAND_MAX))
+            lines.append(paths.own_commands("- and %d more line(s); run `say-once tidy` again after these.",
+                         len(hits) - HAND_MAX, cli=True))
         sections.append(lines)
     if not sections:
         return ["nothing to tidy"]
@@ -366,8 +367,8 @@ def report(root, rules):
         out += lines
     if len(out) > REPORT_MAX:
         cut = len(out) - (REPORT_MAX - 1)
-        out = out[:REPORT_MAX - 1] + ["... %d more line(s); run `say-once tidy` again after "
-                                      "these." % cut]
+        out = out[:REPORT_MAX - 1] + [paths.own_commands("... %d more line(s); run `say-once tidy` again after "
+                                      "these.", cut, cli=True)]
     return out
 
 

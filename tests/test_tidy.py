@@ -9,9 +9,12 @@ import unittest
 
 from support import UUID, ProjectCase, gh_token
 
-from say_once import remember, state, tidy
+from say_once import paths, remember, state, tidy
 from say_once import store as store_mod
 from say_once.main import Ctx
+
+# the command line spells each say-once command with the plugin's full path
+SAY_ONCE = '"%s"' % os.path.join(paths.plugin_root(), "bin", "say-once")
 
 E2E_ONE = "From now on we use npm for installs, because the lockfile is package-lock.json."
 E2E_TWO = "We switched: from now on use pnpm, not npm, because we moved to pnpm-lock.yaml."
@@ -90,7 +93,7 @@ class Report(Base):
         new = self.rule("run tests with make test")
         out = self.tidy_report()
         self.assertIn("Duplicate rules", out)
-        self.assertIn("say-once supersede %s --by %s" % (old, new), out)
+        self.assertIn("%s supersede %s --by %s" % (SAY_ONCE, old, new), out)
 
     def test_near_duplicate_suggests_merge(self):
         a = self.rule("Run the tests with make test before pushing")
@@ -110,8 +113,8 @@ class Report(Base):
         new = self.rule("Use pnpm, not npm, for installs")
         out = self.tidy_report()
         self.assertIn("Possible contradictions", out)
-        self.assertIn("if the newer one replaces the older, run `say-once supersede %s --by %s`"
-                      % (old, new), out)
+        self.assertIn("if the newer one replaces the older, run `%s supersede %s --by %s`"
+                      % (SAY_ONCE, old, new), out)
 
     def test_fails_only_rule_takes_part(self):
         new = self.rule("Use make test", fails=["npm test"])
@@ -145,7 +148,7 @@ class Report(Base):
             self.rule("keep module number %d small, tidy" % i)
         out = self.tidy_report().splitlines()
         self.assertLessEqual(len(out), tidy.REPORT_MAX)
-        self.assertIn("run `say-once tidy` again", out[-1])
+        self.assertIn("run `%s tidy` again" % SAY_ONCE, out[-1])
         lines = [l for l in tidy.report(self.proj, store_mod.Store(self.proj).list())
                  if l.startswith("- line ")]
         self.assertLessEqual(len(lines), tidy.HAND_MAX)

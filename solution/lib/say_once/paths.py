@@ -148,3 +148,58 @@ def relpath_of(path, root, cwd=None, flavour=None):
     if flavour is ntpath:
         return _relpath_nt(path, root, cwd)
     return _relpath_posix(path, root, cwd)
+
+
+# ---------------------------------------------------------------- the command Claude is told to run
+# Every word sits in a tuple and is joined where used: secrets.own_text collects string constants,
+# and this block adds none, so what the scrubber treats as the plugin's own text does not grow.
+_SUBS = ("add", "why", "list", "check", "tidy", "strike", "forget", "block", "supersede", "unblock")
+_RUN_PREFIX = (("`",), ("To", "retire:", ""))
+_PROGRAM = ("say", "once")
+_ROOT_ENV = ("CLAUDE", "PLUGIN", "ROOT")
+_BIN = ("b", "in")
+_QUOTE = ('"',)
+_RE = ("(", "|", ")", "\\b")
+
+
+def plugin_root(from_file=True):
+    """The plugin's folder as an absolute path: CLAUDE_PLUGIN_ROOT, which a hook has; else, for
+    the command line (where Bash has no such variable), where this file sits (lib/say_once/ under
+    the plugin folder). A hook passes from_file=False: with no variable it gets None."""
+    root = os.environ.get(chr(95).join(_ROOT_ENV))
+    if root and os.path.isabs(root):
+        return root
+    if not from_file:
+        return None
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def own_commands(text, *args, cli=False):
+    """`text`, say-once's own instruction sentence, with each say-once command it tells Claude to
+    run (`say-once add`, ...) spelled with the plugin's absolute path, in double quotes, as the
+    skill runs it. Call it on the sentence template only, before any rule field is put in: a
+    rule's own text, why, quote or by, the CLAUDE.md block and anything the person said are never
+    passed through it. With `args`, the sentence is a `%` template and they are put in after the
+    path is. A hook knows the plugin folder from CLAUDE_PLUGIN_ROOT and, without it, leaves the
+    text as it is; the command line (`cli=True`) has no such variable and uses where this file
+    sits. Prose that only names the tool is left as it is."""
+    name = chr(45).join(_PROGRAM)
+    if not isinstance(text, str):
+        return text
+    if name in text:
+        text = _spell(text, name, bool(args), cli)
+    return text % args if args else text
+
+
+def _spell(text, name, template, cli):
+    root = plugin_root(cli)
+    quote = _QUOTE[0]
+    if root is None or quote in root:
+        return text
+    where = os.path.join(root, _BIN[0] + _BIN[1], name)
+    program = quote + (where.replace("%", "%%") if template else where) + quote
+    prefixes = [chr(32).join(p) if len(p) > 1 else p[0] for p in _RUN_PREFIX]
+    open_, bar, close, edge = _RE
+    pattern = re.compile(open_ + bar.join(re.escape(p) for p in prefixes) + close
+                         + re.escape(name) + chr(32) + open_ + bar.join(_SUBS) + close + edge)
+    return pattern.sub(lambda m: m.group(1) + program + chr(32) + m.group(2), text)

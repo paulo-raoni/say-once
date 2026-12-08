@@ -207,7 +207,7 @@ def _topic_lines(rules, env):
     if lines:
         lines.insert(0, " ".join(_TOPIC_HEAD))
         if len(kw) > TOPIC_MAX:
-            lines.append(" ".join(_TOPIC_MORE) % (len(kw) - TOPIC_MAX))
+            lines.append(paths.own_commands(" ".join(_TOPIC_MORE), len(kw) - TOPIC_MAX))
     return lines
 
 
@@ -393,15 +393,15 @@ def cmd_add(argv, ctx):
     if (rule.get("check") or {}).get("forbid"):
         _report_code_check(ctx, rule)
     elif rule["scope"]["paths"] and not rule.get("check"):
-        say(ctx, "If this rule bans a literal piece of code inside that folder, save it again "
+        say(ctx, paths.own_commands("If this rule bans a literal piece of code inside that folder, save it again "
                  "with `--forbid \"<the code>\"` and `--supersedes %s`: a check then refuses "
-                 "only that code, and `say-once check` lists where it is already." % rule["id"])
+                 "only that code, and `say-once check` lists where it is already.", rule["id"], cli=True))
     overlaps = store.overlapping(rule)
     env = secrets.load_env_values(ctx.root)
     if overlaps:
-        say(ctx, "Active rules with an overlapping scope. If the new rule replaces one, run "
+        say(ctx, paths.own_commands("Active rules with an overlapping scope. If the new rule replaces one, run "
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
-             "`say-once forget <id>`:")
+             "`say-once forget <id>`:", cli=True))
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
@@ -419,9 +419,9 @@ def _report_code_check(ctx, rule):
     from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
     env = secrets.load_env_values(ctx.root)
     code, glob = (scrub(rule["check"][k], env) for k in ("forbid", "glob"))
-    say(ctx, "backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
+    say(ctx, paths.own_commands("backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
              "`say-once check` lists where it is broken now. Only the first --path gets the "
-             "check." % (code, glob), fields_scrubbed=True)
+             "check.", code, glob, cli=True), fields_scrubbed=True)
     if enforce.report_places(ctx, rule, env, limit=5):
         say(ctx, "Show the person these places. Fix them only if the person asks.")
 
@@ -586,7 +586,7 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
             # prose rule, because the answer is marked as "fields scrubbed" below.
             names = scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
             parts.append("say-once skipped rule files it could not read: %s." % names)
-    parts.append(PROTOCOL)
+    parts.append(paths.own_commands(PROTOCOL))
 
     rules = store.list()
     shown, left_out = store_mod.block_rules(rules)
@@ -603,7 +603,7 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
-            parts.append(BLOCK_DIFFERS)
+            parts.append(paths.own_commands(BLOCK_DIFFERS))
     topics = _topic_lines(rules, secrets.load_env_values(ctx.root))
     return {"context": "\n\n".join(parts), "last": "\n".join(topics), "fields_scrubbed": True}
 
@@ -640,7 +640,7 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         count = count + 1 if isinstance(count, int) else 1
         state.set(ctx, "pending_count", count)
         state.set(ctx, "pending", count)
-    return {"context": NUDGE}
+    return {"context": paths.own_commands(NUDGE)}
 
 
 def _split_segments(command):
@@ -735,4 +735,4 @@ def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     state.reset(ctx, "pending")
     if payload.get("stop_hook_active"):
         return None
-    return {"block": STOP_BLOCK}
+    return {"block": paths.own_commands(STOP_BLOCK)}
