@@ -249,5 +249,45 @@ class Merge(unittest.TestCase):
         self.assertEqual(names[names.index("allow") + 1], "tidy")
 
 
+class FullPathHints(unittest.TestCase):
+    """The text a hook or the command line gives Claude names each command by the plugin's full
+    path, the one form the allow above approves; prose that only names the tool stays."""
+
+    QUOTED = '"%s"' % FULL
+
+    def hook_text(self, text):
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
+            out = main.build_output("UserPromptSubmit", [{"context": text}])
+        return out["hookSpecificOutput"]["additionalContext"]
+
+    def test_a_hook_hint_uses_the_full_path(self):
+        got = self.hook_text("save it with `say-once add --text x` or `say-once why <id> \"r\"`")
+        self.assertEqual(got, "save it with `%s add --text x` or `%s why <id> \"r\"`"
+                         % (self.QUOTED, self.QUOTED))
+
+    def test_every_routine_and_other_subcommand_is_spelled_out(self):
+        for sub in ("add", "list", "why", "check", "tidy", "strike", "forget", "block", "supersede",
+                    "unblock"):
+            self.assertEqual(self.hook_text("run `say-once %s r1`" % sub),
+                             "run `%s %s r1`" % (self.QUOTED, sub), sub)
+
+    def test_prose_that_only_names_the_tool_is_left_alone(self):
+        for text in ("the say-once block in CLAUDE.md", "say-once: a hint", "see the say-once skill"):
+            self.assertEqual(self.hook_text(text), text)
+
+    def test_a_hook_without_the_variable_leaves_the_text_as_it_was(self):
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            out = main.build_output("UserPromptSubmit", [{"context": "run `say-once list`"}])
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "run `say-once list`")
+
+    def test_what_the_hint_names_is_what_the_allow_approves(self):
+        hint = self.hook_text("run `say-once list`")
+        command = hint[len("run `"):-1]
+        payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
+            self.assertTrue(allow.is_own_harmless_call(payload))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -252,7 +252,7 @@ def say(ctx, text, fields_scrubbed=False):
     read as prose, or "(why: ..." would be taken for part of a secret phrase in the text."""
     clean, _ = secrets.scrub(text, secrets.output_env_values(ctx.root),
                              use_prose=not fields_scrubbed)
-    sys.stdout.write(clean.rstrip("\n") + "\n")
+    sys.stdout.write(paths.full_path_commands(clean.rstrip("\n")) + "\n")
 
 
 def fail(message):

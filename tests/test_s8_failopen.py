@@ -96,7 +96,8 @@ class ThroughSh(ProjectCase):
             with self.subTest(root=root, event="SessionStart"):
                 got = self.same_as_plain("SessionStart", root, dict(base, source="startup"))
                 self.assertEqual(got.returncode, 0)
-                self.assertIn("say-once add", got.stdout)
+                # a hook spells the command with the plugin's full path (CLAUDE_PLUGIN_ROOT)
+                self.assertIn("/bin/say-once\\\" add", got.stdout)
             with self.subTest(root=root, event="PreToolUse"):
                 got = self.same_as_plain("PreToolUse", root, dict(base, **deny))
                 self.assertEqual(got.returncode, 0)

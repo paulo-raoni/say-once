@@ -121,7 +121,10 @@ class Wording(unittest.TestCase):
         for where, text in (("NUDGE", remember.NUDGE), ("PROTOCOL", remember.PROTOCOL),
                             ("SKILL.md", skill)):
             with self.subTest(where=where):
-                self.assertIn(flat(remember.NO_REASON), flat(text))
+                wording = flat(remember.NO_REASON)
+                if where == "SKILL.md":  # the skill runs say-once by its full path
+                    wording = wording.replace("`say-once why", '`"${CLAUDE_PLUGIN_ROOT}/bin/say-once" why')
+                self.assertIn(wording, flat(text))
         self.assertNotIn("ask once", flat(remember.NUDGE + remember.PROTOCOL + skill)
                          .replace(flat(remember.NO_REASON), ""))
 

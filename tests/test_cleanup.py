@@ -17,7 +17,7 @@ import unittest
 import support  # noqa: F401
 from support import ProjectCase, gh_token, scrubbed
 
-from say_once import gitrun, main, remember, secrets, state, tidy
+from say_once import gitrun, main, paths, remember, secrets, state, tidy
 
 import say_once
 
@@ -109,7 +109,9 @@ class OwnWordsSurvive(ProjectCase):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         remember.say(ctx, value)
-                    self.assertEqual(buf.getvalue().rstrip("\n"), value.rstrip("\n"))
+                    # the command line spells each say-once command with the plugin's full path
+                    self.assertEqual(buf.getvalue().rstrip("\n"),
+                                     paths.full_path_commands(value.rstrip("\n")))
                     checked += 1
         self.assertGreater(checked, 20)
 

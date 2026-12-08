@@ -164,7 +164,7 @@ def build_output(event: str, answers: list[Any], root: Optional[str] = None) -> 
         # one. Reading the composed line as prose would take "(why: ..." as part of a secret
         # phrase in the rule's text, so only that rule is skipped; every other check applies.
         prose = not ans.get("fields_scrubbed")
-        return secrets.scrub(value.strip(), env_values, use_prose=prose)[0]
+        return paths.full_path_commands(secrets.scrub(value.strip(), env_values, use_prose=prose)[0], from_file=False)
 
     contexts, denies, blocks, tails, allows = [], [], [], [], []
     for ans in answers:
