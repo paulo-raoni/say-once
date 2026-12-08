@@ -62,3 +62,5 @@ Detached worktree .worktrees/addendum-checks removed; home sample folder (sayonc
 removed; their plugin data folders (3 project hashes under ~/.claude/plugins/data/say-once-inline, holding only my
 sessions) and 3 nested transcript folders under ~/.claude/projects removed; scratch folder removed; no tracked file
 changed, no commit, no push. No process left (checked below).
+
+Correction (2026-12-08): the CI matrix above says 14 jobs; it is 15 (tests.yml: 3 operating systems x 5 Python versions; run 47963302431 lists 15 jobs).
