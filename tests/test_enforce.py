@@ -11,6 +11,11 @@ from say_once import enforce, main, state, store
 from say_once.main import Ctx
 
 
+# The auto-allow answer for a harmless say-once call (S8 item 8): an allow, never a deny.
+ALLOW = {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+         "permissionDecisionReason": "say-once own command that only reads or saves a rule"}
+
+
 class Matching(unittest.TestCase):
     def rule(self, **check):
         return {"check": dict(check, tool="Bash" if "prefix" in check else "Write")}
@@ -197,7 +202,7 @@ class Block(EnforceCase):
             self.assertIn("which rule %s blocks" % self.rid, out.get("additionalContext", ""))
 
     def test_say_once_cli_never_denied(self):
-        self.assertEqual(self.pre("Bash", command="say-once list"), {})
+        self.assertEqual(self.pre("Bash", command="say-once list"), ALLOW)
         self.assertEqual(
             self.pre("Bash", command="say-once strike %s --path 'web/legacy/**'" % self.rid), {})
 

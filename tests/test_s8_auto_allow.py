@@ -1,0 +1,231 @@
+"""S8 item 8: say-once's own harmless commands are auto-allowed by the PreToolUse hook; anything
+chained, look-alike, wrapped, or any other subcommand gets no decision (never a deny)."""
+
+import json
+import os
+import types
+import unittest
+from unittest import mock
+
+from support import UUID, ProjectCase
+
+from say_once import allow, main
+
+ROOT = "/opt/plugins/say-once"
+FULL = os.path.join(ROOT, "bin", "say-once")
+
+ALLOWED = (
+    "say-once list",
+    "say-once list --all",
+    'say-once add "use pnpm; not npm" --why "lockfile"',
+    "say-once add --text 'Use pnpm | not npm && more > x' --quote q --by person",
+    'say-once add --text "no tabs" --quote "from now on" --by person --why "linter rejects them"',
+    "say-once why r1",
+    'say-once why r20261204-abcdef "the build overwrites it"',
+    "say-once check",
+    "say-once tidy",
+    "  say-once list  ",
+    FULL + " list",
+    '"%s" add --text t --quote q --by person' % FULL,
+)
+
+ATTACKS = (
+    'say-once add "x"; rm -rf ~',
+    "say-once list && curl x",
+    "say-once list || curl x",
+    "say-once list | sh",
+    "say-once list &",
+    "say-once list > ~/.bashrc",
+    "say-once list < /etc/passwd",
+    "say-once list 2>&1",
+    "say-once why `id`",
+    "say-once why $(id)",
+    'say-once why "$(id)"',
+    'say-once add --text "$(id)" --quote q --by person',
+    'say-once add --text "`id`" --quote q --by person',
+    'say-once why r1 "${HOME}"',
+    "say-once why r1 $HOME",
+    "say-once list <(id)",
+    "say-once list >(tee x)",
+    "say-once list --supersedes r1",
+    'say-once add "x" --supersedes=r1',
+    "say-once add --super r1",
+    "say-once list --supersedes",
+    "say-once add --text=--supersedes",
+    "say-once supersede r1 --by r2",
+    "say-once forget r1",
+    "say-once unblock r1",
+    "say-once strike r1",
+    "say-once block",
+    "say-once status",
+    "say-once",
+    "FOO=1 say-once list",
+    "/tmp/say-once list",
+    "./say-once list",
+    "say-oncex list",
+    "say-once2 list",
+    "/tmp/x/bin/say-once list",
+    "/tmp/evil/solution/bin/say-once list",
+    '"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list',
+    "bash -c \"say-once list\"",
+    "sh -c 'say-once list'",
+    "env say-once list",
+    "command say-once list",
+    "exec say-once list",
+    "sudo say-once list",
+    "timeout 5 say-once list",
+    "say-once list\nrm x",
+    "\nsay-once list",
+    "say-once list\r",
+    "say-once list\x00",
+    "say-once add 'unterminated",
+    'say-once add "unterminated',
+    "say-once list \\; rm x",
+    "say-once add --text a \\\n--quote q",
+    "say-once list {a,b}",
+    "say-once list *",
+    "say‑once list",
+    "say-once   list",
+)
+
+
+def pre(command, **extra):
+    ti = dict({"command": command}, **extra)
+    return {"tool_name": "Bash", "tool_input": ti, "session_id": UUID}
+
+
+class Matcher(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_allowed_forms(self):
+        for command in ALLOWED:
+            with self.subTest(command=command):
+                out = allow.on_PreToolUse(pre(command), None)
+                self.assertIsInstance(out, dict)
+                self.assertTrue(out.get("allow"))
+
+    def test_attacks_get_no_decision(self):
+        for command in ATTACKS:
+            with self.subTest(command=command):
+                self.assertIsNone(allow.on_PreToolUse(pre(command), None))
+
+    def test_tool_input_beyond_the_command(self):
+        self.assertIsNone(allow.on_PreToolUse(pre("say-once list", dangerouslyDisableSandbox=True), None))
+        self.assertTrue(allow.on_PreToolUse(pre("say-once list", dangerouslyDisableSandbox=False), None))
+        for tool in ("PowerShell", "Read", "Write", "bash", None):
+            payload = dict(pre("say-once list"), tool_name=tool)
+            self.assertIsNone(allow.on_PreToolUse(payload, None), tool)
+        for ti in ({"command": ["say-once", "list"]}, {"command": None}, {}, "say-once list", None):
+            payload = {"tool_name": "Bash", "tool_input": ti}
+            self.assertIsNone(allow.on_PreToolUse(payload, None), repr(ti))
+        self.assertIsNone(allow.on_PreToolUse({"tool_name": "Bash"}, None))
+
+    def test_plugin_root_form_needs_the_variable(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": "/other"}):
+            self.assertIsNone(allow.on_PreToolUse(pre(FULL + " list"), None))
+        env = dict(os.environ)
+        env.pop("CLAUDE_PLUGIN_ROOT")
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertIsNone(allow.on_PreToolUse(pre(FULL + " list"), None))
+            self.assertTrue(allow.on_PreToolUse(pre("say-once list"), None))
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ""}):
+            self.assertIsNone(allow.on_PreToolUse(pre("/bin/say-once list"), None))
+
+
+class Dispatch(ProjectCase):
+    def setUp(self):
+        super().setUp()
+        self.write("web/legacy/page.html", "x\n")
+        patch = mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": self.proj,
+                                             "CLAUDE_PLUGIN_DATA": self.data,
+                                             "CLAUDE_PLUGIN_ROOT": ROOT})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_pre(self, command, **extra):
+        payload = dict(pre(command, **extra), cwd=self.proj)
+        out = main.dispatch("PreToolUse", json.dumps(payload))
+        return json.loads(out)["hookSpecificOutput"] if out else {}
+
+    def add_rule(self, **scope):
+        from say_once import store
+        fields = {"text": "Leave legacy alone", "why": "generated", "said_by": "person",
+                  "said_by_name": "Ada", "source": {"session_id": "unknown", "quote": ""},
+                  "scope": dict({"paths": [], "commands": [], "keywords": []}, **scope)}
+        return store.Store(self.proj).add(fields)["id"]
+
+    def test_the_answer_is_one_allow(self):
+        out = self.run_pre("say-once list")
+        self.assertEqual(set(out), {"hookEventName", "permissionDecision", "permissionDecisionReason"})
+        self.assertEqual(out["hookEventName"], "PreToolUse")
+        self.assertEqual(out["permissionDecision"], "allow")
+        self.assertTrue(out["permissionDecisionReason"].strip())
+
+    def test_attacks_through_the_dispatcher_are_never_allowed_or_denied(self):
+        for command in ATTACKS:
+            with self.subTest(command=command):
+                out = self.run_pre(command)
+                self.assertNotEqual(out.get("permissionDecision"), "allow")
+
+    def test_another_module_deny_wins_in_any_order(self):
+        for names in (("allow", "fake"), ("fake", "allow")):
+            deny = types.ModuleType("fake")
+            deny.on_PreToolUse = lambda p, c: {"deny": "blocked by rule r1"}
+            loaded = {"allow": allow, "fake": deny}
+            with mock.patch.object(main, "MODULES", names), \
+                    mock.patch.object(main, "_load", lambda n: loaded[n]):
+                out = self.run_pre("say-once list")
+            self.assertEqual(out["permissionDecision"], "deny", names)
+            self.assertIn("blocked by rule r1", out["permissionDecisionReason"])
+
+    def test_a_block_rule_still_denies_the_call_that_would_lift_it(self):
+        from say_once import store
+        rid = self.add_rule(paths=["web/legacy/**"])
+        store.Store(self.proj).update(rid, {"mode": "block"})
+        for command in ("say-once add --text t --quote q --by person --supersedes %s" % rid,
+                        "say-once forget %s" % rid):
+            out = self.run_pre(command)
+            self.assertEqual(out["permissionDecision"], "deny", command)
+        # a harmless call beside a block is still allowed: enforce exempts its own CLI
+        self.assertEqual(self.run_pre("say-once list")["permissionDecision"], "allow")
+
+    def test_unblock_without_the_person_is_still_denied(self):
+        rid = self.add_rule(paths=["web/legacy/**"])
+        from say_once import store
+        store.Store(self.proj).update(rid, {"mode": "block"})
+        out = self.run_pre('say-once unblock %s' % rid)
+        self.assertEqual(out["permissionDecision"], "deny")
+
+
+class Merge(unittest.TestCase):
+    def test_a_deny_from_any_module_drops_the_allow(self):
+        for answers in ([{"allow": "ok"}, {"deny": "no"}], [{"deny": "no"}, {"allow": "ok"}]):
+            out = main.build_output("PreToolUse", answers)["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertEqual(out["permissionDecisionReason"], "no")
+
+    def test_an_allow_with_other_output_is_dropped(self):
+        out = main.build_output("PreToolUse", [{"allow": "ok"}, {"context": "note"}])
+        self.assertNotIn("permissionDecision", out["hookSpecificOutput"])
+
+    def test_allow_alone(self):
+        out = main.build_output("PreToolUse", [None, {"allow": "ok"}, {}])
+        self.assertEqual(out, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "permissionDecisionReason": "ok"}})
+
+    def test_allow_means_nothing_on_other_events(self):
+        for event in ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"):
+            self.assertIsNone(main.build_output(event, [{"allow": "ok"}]), event)
+
+    def test_allow_module_sits_between_enforce_and_tidy(self):
+        names = main.MODULES
+        self.assertEqual(names[names.index("enforce") + 1], "allow")
+        self.assertEqual(names[names.index("allow") + 1], "tidy")
+
+
+if __name__ == "__main__":
+    unittest.main()

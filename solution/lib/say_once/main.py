@@ -17,9 +17,10 @@ import sys
 
 from say_once import cli, paths, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
 
-MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
+MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "allow", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
           "PostToolUseFailure", "Stop")
+_ALLOW = ("al", "low")  # a tuple: secrets.own_text reads string constants, not these words
 CONTEXT_MAX = 8000
 REASON_MAX = 4000
 _UUID = re.compile(
@@ -159,7 +160,7 @@ def build_output(event, answers, root=None):
         prose = not ans.get("fields_scrubbed")
         return secrets.scrub(value.strip(), env_values, use_prose=prose)[0]
 
-    contexts, denies, blocks = [], [], []
+    contexts, denies, blocks, allows = [], [], [], []
     for ans in answers:
         if not isinstance(ans, dict):
             continue
@@ -169,6 +170,9 @@ def build_output(event, answers, root=None):
         deny = text_of(ans, "deny") if event == "PreToolUse" else None
         if deny:
             denies.append(deny)
+        allow = ans.get("".join(_ALLOW)) if event == "PreToolUse" else None
+        if isinstance(allow, str) and allow.strip():
+            allows.append(allow.strip())
         block = text_of(ans, "block") if event == "Stop" else None
         if block:
             blocks.append(block)
@@ -176,6 +180,11 @@ def build_output(event, answers, root=None):
         if not blocks:
             return None
         return {"decision": "block", "reason": _cap("\n".join(blocks), REASON_MAX)}
+    # An allow stands only when nothing else was said about the call: any deny, or any context,
+    # drops it, so the call goes through normal permission handling.
+    if allows and not denies and not contexts:
+        return {"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "".join(_ALLOW),
+                                       "permissionDecisionReason": _cap(allows[0], REASON_MAX)}}
     if not contexts and not denies:
         return None
     out = {"hookEventName": event}

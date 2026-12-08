@@ -344,7 +344,10 @@ class SayOnceExempt(ScopeCase):
                     "command": command}, "cwd": self.proj}, Ctx(self.proj, None, UUID, None))
                 self.assertEqual(hits, [])
         self.assertEqual(self.pre("Bash", command="say-once add --text t --quote q --by person "
-                                                  "--path 'web/legacy/**'"), {})
+                                                  "--path 'web/legacy/**'"),
+                         {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                          "permissionDecisionReason":
+                          "say-once own command that only reads or saves a rule"})
 
     def test_other_segments_are_still_judged(self):
         self.assertRefused("say-once list; echo x > web/legacy/y")

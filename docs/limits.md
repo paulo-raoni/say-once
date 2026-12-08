@@ -7,10 +7,11 @@ Back to the [README](../README.md).
 Each limit is one line. Where a limit says "on purpose", it is a decision the owner took.
 
 **Prompts and permissions**
-- The skill's pre-approval lasts only the turn in which Claude invoked the skill; in a later turn a
-  `say-once why` may ask again unless the skill is invoked again.
-- `say-once add --supersedes <id>` retires the old rule with no prompt, because `add` is
-  pre-approved. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
+- The skill's pre-approval lasts only the turn in which Claude invoked the skill. In a later turn
+  `strike` and `block` may ask again; `add`, `list`, `why`, `check` and `tidy` do not, because
+  say-once's hook approves them (see [permission prompts](permissions.md)).
+- `say-once add --supersedes <id>` retires the old rule with no prompt inside the skill's turn,
+  because the skill pre-approves `add`; the hook itself never approves it. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
   still shows the old one.
 - In auto mode, Claude Code's classifier, not you, decides whether to ask before Claude runs
   `unblock`. say-once's own hook then stops Claude lifting a block: it refuses unless your own

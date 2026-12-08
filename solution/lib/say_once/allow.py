@@ -1,0 +1,80 @@
+"""Auto-allow: a Bash call that is exactly one say-once add, list, why, check or tidy.
+
+Answers {"allow": reason} and nothing else; the dispatcher turns it into an allow only when no
+module denied and nothing else was said about the call. Anything this module does not recognise
+gets no answer at all: normal permission handling goes on. It never denies.
+Stdlib only. The names are tuples of words, so the scrubber's own-text set does not grow.
+"""
+
+import os
+import shlex
+
+_SUBS = (("a", "dd"), ("l", "ist"), ("w", "hy"), ("c", "heck"), ("t", "idy"))
+_PROGRAM = ("say", "once")
+_KEY = ("al", "low")
+_REASON = ("say-once", "own", "command", "that", "only", "reads", "or", "saves", "a", "rule")
+# Unquoted, a word holds only these characters: no operator, expansion, glob, brace or tilde.
+_PLAIN = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./:=,@%+-")
+_GAPS = (" ", "\t")
+_NO_CHARS = ("\x00", "\r", "$", "`")
+_ROOT_VAR = ("CLAUDE", "PLUGIN", "ROOT")
+_BIN = ("b", "in")
+_SANDBOX_KEY = ("dangerously", "DisableSandbox")
+_STEM = ("su", "per")
+
+
+def _name(parts):
+    return "".join(parts)
+
+
+def _quoting_is_inert(command):
+    """True when every character outside quotes is plain or a blank, and no quoted part holds a
+    `$`, a backtick or (in double quotes) a backslash. A quote left open is False."""
+    quote = None
+    for ch in command:
+        if ch in _NO_CHARS:
+            return False
+        if quote is None:
+            if ch in "'\"":
+                quote = ch
+            elif ch not in _PLAIN and ch not in _GAPS:
+                return False
+        elif ch == quote:
+            quote = None
+        elif ch == "\\" and quote == '"':
+            return False
+    return quote is None
+
+
+def _programs():
+    names = ["-".join(_PROGRAM)]
+    root = os.environ.get(chr(95).join(_ROOT_VAR))
+    if root:
+        names.append(os.path.join(root, "".join(_BIN), names[0]))
+    return names
+
+
+def is_own_harmless_call(payload):
+    if not isinstance(payload, dict) or payload.get("tool_name") != "Bash":
+        return False
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict) or tool_input.get("".join(_SANDBOX_KEY)):
+        return False
+    command = tool_input.get("command")
+    if not isinstance(command, str) or "".join(_STEM) in command.lower():
+        return False
+    if not _quoting_is_inert(command):
+        return False
+    try:
+        words = shlex.split(command, posix=True)
+    except ValueError:
+        return False
+    if len(words) < 2 or words[0] not in _programs():
+        return False
+    return words[1] in tuple(_name(s) for s in _SUBS)
+
+
+def on_PreToolUse(payload, ctx):
+    if is_own_harmless_call(payload):
+        return {"".join(_KEY): " ".join(_REASON)}
+    return None

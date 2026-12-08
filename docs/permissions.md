@@ -6,6 +6,13 @@ Back to the [README](../README.md).
 - When Claude saves, lists or checks rules through the skill, Claude Code does not ask. The skill
   pre-approves `say-once add`, `list`, `why`, `strike`, `check`, `tidy` and `block`, and nothing
   else.
+- Whatever skill is loaded, say-once's own hook approves one exact say-once `add`, `list`, `why`,
+  `check` or `tidy` on every turn, in subagents too, so Claude Code does not ask. It approves only
+  the bare `say-once` or the plugin's own full path, with no chaining, redirect, `$` or backtick, no
+  wrapper such as `env` or `bash -c`, and no sandbox override. It never approves `unblock`,
+  `forget`, `strike`, `block`, `status` or anything that says `supersede`. Any other call gets no
+  answer from the hook, so the normal permission handling decides, and a deny or ask rule of yours,
+  or a say-once refusal, still wins.
 - When Claude itself tries to forget, supersede or unblock a rule, those calls are not
   pre-approved, so Claude Code asks you first in Manual permission mode.
 - Typing `/say-once:forget <id>` or `/say-once:unblock <id>` is your own request, so it runs without
