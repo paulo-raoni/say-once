@@ -128,9 +128,10 @@ the sources. `PreToolUse` on a project with no rules, median of 21 runs, 2026-12
 for the first hook after an install or upgrade, with the cache folder empty (the prefix also holds the
 standard library's compiled files, which `-B` read from the standard library's own folder, so that
 first call compiles them too). Limits: the first hook after an install or an upgrade is slower;
-the cache of an old plugin version is not removed; and anything that can write `pycache/` can run code
-in every hook, the same as writing the plugin folder (a process running as the same user can always
-change the plugin or its data). The numbers below were measured before this change.
+the cache of an old plugin version is not removed; and a file planted in `pycache/` runs in every hook of every
+project (the cache is shared by all projects). The cache also holds the standard library's compiled
+files, so a planted one survives a plugin upgrade or reinstall. say-once refuses Claude's own writes
+to its data folder (from #132); deleting the `pycache/` folder clears the cache. The numbers below were measured before this change.
 
 The target is under 200 ms per hook. These are the numbers from the hook-speed change (PR #44),
 measured on a shallow clone of microsoft/TypeScript (69,823 files), on WSL2, as the median of 5
