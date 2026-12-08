@@ -1623,7 +1623,7 @@ _VAR_DATA = re.compile(r"\$(?:\{(?:SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA)\}|(?:SAY_ON
                        r"CLAUDE_PLUGIN_DATA)(?![A-Za-z0-9_]))")
 _VAR_ROOT = re.compile(r"\$(?:\{CLAUDE_PLUGIN_ROOT\}|CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_]))")
 _STATE_FILE = re.compile(r"(?<![A-Za-z0-9_-])(?:session-(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}"
-                         r"-[0-9a-fA-F]{12}|unknown)|written)\.json" + _WORD_END)
+                         r"-[0-9a-fA-F]{12}))\.json" + _WORD_END)
 _HOME_FORM = re.compile(r"(?:(?<=[\s'\"=:(`])~|\$\{HOME\}|\$HOME(?![A-Za-z0-9_]))(?=/|['\"\s;|&)]|$)")
 _PROG_BEFORE = r"""(?:^|[;&|`\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*['"]?"""
 
@@ -1643,8 +1643,7 @@ def _contains(parent, child):
     return child == parent or child.startswith(parent + os.sep)
 
 
-_STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA|CLAUDE_CODE_SESSION_ID",
-                          re.I)
+_STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA", re.I)
 _QUIET_REDIRECT = re.compile(r"\d*>&\d+|&>\s*/dev/null|\d*>>?\s*/dev/null")
 _WRITE_OR_SCRIPT = re.compile(
     r"(?<![\w./-])(?:python[\d.]*|node(?:js)?|perl|ruby|php|tee|cp|mv|install|ln|dd|truncate)"
@@ -1686,9 +1685,76 @@ def _runs_a_hook(command):
     return False
 
 
+_PLUGIN_PATH = re.compile(r"""\.claude['"]?[/\\]+['"]?plugins""", re.I)
+_LOOKUP = (r"""["']?(?:\$\(\s*(?:command\s+-v|which|type|realpath)\s[^()]*say-once[^()]*\)"""
+           r"""|`\s*(?:command\s+-v|which|type|realpath)\s[^`]*say-once[^`]*`)["']?""")
+_MORE_WRITES = re.compile(
+    r"(?<![\w./-])(?:rm|chmod|chown|unlink|rmdir|rsync)(?![\w-])"
+    r"|(?<![\w-])find\s[^|;&]*-(?:exec|execdir|delete)(?![\w-])")
+
+
+def _writes_anything(command):
+    command = _QUIET_REDIRECT.sub(" ", command)
+    return bool(_WRITE_OR_SCRIPT.search(command) or _MORE_WRITES.search(command))
+
+
+def _writes_plugin_code(command):
+    """A command that writes and names the plugin's cache (`.claude/plugins`, however the home is
+    written, globs included), or writes to the place `say-once` is found by a lookup. The person's
+    own `$(command -v say-once) ...` program word is not a write target."""
+    if _PLUGIN_PATH.search(command) and _writes_anything(command):
+        return True
+    rest = re.sub("(" + _PROG_BEFORE + ")" + _LOOKUP, lambda m: m.group(1) + "say-once", command)
+    return bool(re.search(_LOOKUP, rest) and _writes_anything(rest))
+
+
+def _unblocks(text):
+    for words in _word_lists(text):
+        for first, second in zip(words, words[1:]):
+            if second == "unblock" and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
+                return True
+    return False
+
+
+def _strings(value, depth=0):
+    if isinstance(value, str):
+        return [value]
+    if depth > 6:
+        return []
+    items = value.values() if isinstance(value, dict) else value if isinstance(
+        value, (list, tuple)) else ()
+    return [s for item in items for s in _strings(item, depth + 1)]
+
+
+def _under_claude_home(root):
+    parts = [p.lower() for p in re.split(r"[/\\]+", root)]
+    return ".claude" in parts
+
+
 def _project_is_a_work_tree(project):
     home = os.path.realpath(os.path.expanduser("~"))
     return bool(project) and project != home and os.path.exists(os.path.join(project, ".git"))
+
+
+def _safe(check, text):
+    """A check of the text, where an error reads as "not a match"."""
+    try:
+        return check(text)
+    except Exception:
+        return False
+
+
+def _guard_root(ctx, root=None):
+    """False only when the plugin's code is the project's own (plugin development): the root lies
+    inside the project's git work tree, the project is not the home folder, and the root is not in
+    a `.claude` folder (the plugin cache). Any doubt guards."""
+    try:
+        root = root or plugin_root()
+        project = os.path.realpath(ctx.root) if getattr(ctx, "root", None) else ""
+        return not (_project_is_a_work_tree(project) and _contains(project, root)
+                    and not _under_claude_home(root))
+    except Exception:
+        return True
 
 
 def _self_marked(text, ctx, bash):
@@ -1697,8 +1763,7 @@ def _self_marked(text, ctx, bash):
     own `<root>/bin/say-once` program word alone."""
     data = os.environ.get("CLAUDE_PLUGIN_DATA") or ""
     root = plugin_root()
-    project = os.path.realpath(ctx.root) if getattr(ctx, "root", None) else ""
-    guard_root = not (_project_is_a_work_tree(project) and _contains(project, root))
+    guard_root = _guard_root(ctx, root)
     if not data and not guard_root:
         return None
     home = os.path.expanduser("~")
@@ -1748,6 +1813,15 @@ def self_verdict(tool, tool_input, ctx):
                 marked = _self_marked_safe(candidate, ctx, False)
                 if marked is not None and _in_store(marked):
                     return {"deny": SELF_REFUSAL}
+        if _guard_root(ctx):
+            texts = _strings({k: v for k, v in tool_input.items()
+                              if k not in ("file_path", "notebook_path")})
+            if any(_safe(_runs_a_hook, t) for t in texts):
+                return {"deny": HOOK_REFUSAL}
+            if any(_safe(_unblocks, t) or _safe(_writes_plugin_code, t) or (
+                    os.environ.get("CLAUDE_PLUGIN_DATA") and _safe(_names_state_with_write, t))
+                    for t in texts):
+                return {"deny": SELF_REFUSAL}
         return None
     command = tool_input.get("command")
     if tool != "Bash" or not isinstance(command, str):
@@ -1756,6 +1830,8 @@ def self_verdict(tool, tool_input, ctx):
     if _runs_a_hook(flat):
         return {"deny": HOOK_REFUSAL}
     if os.environ.get("CLAUDE_PLUGIN_DATA") and _names_state_with_write(flat):
+        return {"deny": SELF_REFUSAL}
+    if _safe(_writes_plugin_code, flat):
         return {"deny": SELF_REFUSAL}
     marked = _self_marked_safe(flat, ctx, True)
     if marked is not None and bash_writes_store(marked):

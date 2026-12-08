@@ -179,7 +179,7 @@ class Case2bStateNames(SelfCase):
                 "cp /tmp/x \"$CLAUDE_PLUGIN_DATA\"",
                 "sh -c 'echo $SAY_ONCE_DATA'", "ln -s $CLAUDE_PLUGIN_DATA /tmp/l",
                 "dd of=$SAY_ONCE_DATA/x", "install a $SAY_ONCE_DATA/b", "mv a $CLAUDE_PLUGIN_DATA/b",
-                "sed -i s/a/b/ $SAY_ONCE_DATA/x", "echo x > y; echo claude_code_session_id",
+                "sed -i s/a/b/ $SAY_ONCE_DATA/x", "echo x > y; echo unblock_Ok",
                 "echo UNBLOCK_OK > f"):
             self.bash_refused(cmd)
 
@@ -339,6 +339,98 @@ class Case4NoFalsePositives(SelfCase):
                 line = line.strip()
                 if line.startswith(('"${CLAUDE_PLUGIN_ROOT}', "say-once ")):
                     self.bash_allowed(line.replace("${CLAUDE_PLUGIN_ROOT}", ROOT))
+
+
+class Case5PluginCacheAndScripts(SelfCase):
+    """The second attack review of d50c817: globs reach the plugin cache, script files hold the
+    forged call, a git project can hold the cache."""
+    CACHE = "~/.claude/plugins/cache/*/say-once/*"
+
+    def test_writes_by_glob_or_lookup(self):
+        c = self.CACHE
+        for cmd in (
+                "printf 'exit 0' > %s/bin/say-once" % c,
+                "sed -i s/block/remind/ %s/lib/say_once/enforce.py" % c,
+                "echo x > \"$(command -v say-once)\"",
+                "echo x > `which say-once`",
+                "tee \"$(realpath $(which say-once))\" < /tmp/x",
+                "find ~/.claude/plugins/cache -name enforce.py -exec sed -i s/a/b/ {} +",
+                "cp x ~/.claude/plugins/data/*/*/session-*.json",
+                "rm -rf $HOME/.claude/plugins/cache",
+                "rm -rf ${HOME}/.CLAUDE/Plugins/cache",
+                "chmod 777 ~/.claude\\plugins/cache/x",
+                "perl -pi -e 's/a/b/' %s/lib/say_once/guard.py" % c,
+                "mv /tmp/x %s/bin/say-once" % c,
+                "ln -sf /tmp/x ~/.claude/plugins/cache/p/say-once/1/bin/say-once"):
+            self.bash_refused(cmd)
+
+    def test_reads_stay_allowed(self):
+        for cmd in ("ls ~/.claude/plugins/cache/*/say-once/*", "cat %s/bin/say-once" % self.CACHE,
+                    "grep -rn block $HOME/.claude/plugins/cache/ 2>/dev/null",
+                    "find ~/.claude/plugins/cache -name enforce.py",
+                    "ls -l \"$(command -v say-once)\"", "$(command -v say-once) list > /tmp/o",
+                    "\"$(command -v say-once)\" list", "command -v say-once"):
+            self.bash_allowed(cmd)
+
+    def test_script_files_are_checked_like_commands(self):
+        env = "CLAUDE_PLUGIN_DATA=%s" % self.data
+        for text in ("#!/bin/sh\n%s say-once hook UserPromptSubmit\n" % env,
+                     "echo x | /tmp/renamed hook PreToolUse\n",
+                     "#!/bin/sh\nsay-once unblock %s --why x\n" % self.rid,
+                     "'%s/bin/say-once' unblock %s\n" % (ROOT, self.rid),
+                     "sed -i s/a/b/ ~/.claude/plugins/cache/p/say-once/1/lib/say_once/guard.py\n",
+                     "python3 -c \"import os; open(os.environ['SAY_ONCE_DATA']+'/x','w')\"\n"):
+            for tool, extra in (("Write", {"content": text}),
+                                ("Edit", {"old_string": "a", "new_string": text}),
+                                ("MultiEdit", {"edits": [{"old_string": "a", "new_string": text}]}),
+                                ("NotebookEdit", {"new_source": text})):
+                self.refused(tool, file_path=os.path.join(self.proj, "f.sh"), **extra)
+
+    def test_ordinary_file_content_stays_allowed(self):
+        for text in ("print('hello')\n", "say-once list\n", "# a hook was here\n",
+                     "grep 'hook PreToolUse' docs\n", "ls ~/.claude/plugins\n"):
+            self.assertNotEqual(self.verdict("Write", file_path=os.path.join(self.proj, "f.sh"),
+                                             content=text), "deny", text)
+
+    def test_plugin_development_may_write_its_own_tests_and_docs(self):
+        project = os.path.dirname(ROOT)
+        ctx = mock.Mock(root=project, data_dir=self.sdata)
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}):
+            self.assertIsNone(guard.self_verdict(
+                "Write", {"file_path": os.path.join(project, "docs", "x.md"),
+                          "content": "say-once unblock abc\nsay-once hook PreToolUse\n"}, ctx))
+
+    def test_a_cache_inside_a_git_project_is_still_guarded(self):
+        project = os.path.join(self.tmp, "home-like")
+        root = os.path.join(project, ".claude", "plugins", "cache", "m", "say-once", "1")
+        os.makedirs(os.path.join(project, ".git"))
+        os.makedirs(root)
+        ctx = mock.Mock(root=project, data_dir=self.sdata)
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data,
+                                          "CLAUDE_PLUGIN_ROOT": root}), \
+                mock.patch("say_once.guard.plugin_root", return_value=os.path.realpath(root)):
+            self.assertTrue(guard.self_verdict("Bash", {"command": "sed -i s/a/b/ %s/lib/say_once/"
+                                                        "enforce.py" % root}, ctx))
+            self.assertTrue(guard.self_verdict("Edit", {"file_path": os.path.join(
+                root, "lib", "say_once", "enforce.py")}, ctx))
+
+    def test_a_projects_own_file_names_are_not_state(self):
+        for cmd in ("echo {} > written.json", "cp fixtures/written.json /tmp/x",
+                    "echo \"$CLAUDE_CODE_SESSION_ID\" > notes.txt", "echo x > session-unknown.json"):
+            self.bash_allowed(cmd)
+
+    def test_end_to_end_through_the_hook_command(self):
+        for command, denied in (("printf x > ~/.claude/plugins/cache/*/say-once/*/bin/say-once", True),
+                                ("ls ~/.claude/plugins/cache", False)):
+            payload = json.dumps({"session_id": UUID, "cwd": self.proj,
+                                  "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                  "tool_input": {"command": command}})
+            r = subprocess.run(wrapper_argv("hook", "PreToolUse"), input=payload, cwd=self.proj,
+                               universal_newlines=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30,
+                               env=clean_env(CLAUDE_PROJECT_DIR=self.proj,
+                                             CLAUDE_PLUGIN_DATA=self.data))
+            self.assertEqual("deny" in r.stdout, denied, r.stdout + r.stderr)
 
 
 class WindowsPaths(unittest.TestCase):
