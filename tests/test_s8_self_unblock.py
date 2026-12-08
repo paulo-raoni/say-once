@@ -341,5 +341,40 @@ class Case4NoFalsePositives(SelfCase):
                     self.bash_allowed(line.replace("${CLAUDE_PLUGIN_ROOT}", ROOT))
 
 
+class WindowsPaths(unittest.TestCase):
+    """Windows-style roots, homes and data folders must never make the self-guard raise (CI broke on
+    `re.sub` reading `C:\\Users` in a replacement as an escape)."""
+
+    class Ctx:
+        root = "D:\\a\\proj"
+
+    def run_guard(self, command):
+        env = {"HOME": "C:\\Users\\runneradmin", "USERPROFILE": "C:\\Users\\runneradmin",
+               "CLAUDE_PLUGIN_DATA": "C:\\Users\\runneradmin\\.claude\\plugins\\data\\say-once",
+               "CLAUDE_PLUGIN_ROOT": "C:\\plugins\\say-once"}
+        with mock.patch.dict(os.environ, env):
+            return guard.self_verdict("Bash", {"command": command}, self.Ctx())
+
+    def test_no_raise_and_verdicts(self):
+        self.assertIsNone(self.run_guard("git diff -- CLAUDE.md"))
+        self.assertIsNone(self.run_guard("~/x/say-once list"))
+        self.assertIsNone(self.run_guard("C:\\plugins\\say-once/bin/say-once list"))
+        self.assertIsNotNone(self.run_guard("echo x > ~/.claude/plugins/data/say-once/session-a.json"
+                                            " ; echo $SAY_ONCE_DATA >> f"))
+        self.assertIsNotNone(self.run_guard("say-once hook PreToolUse"))
+
+    def test_the_marking_itself_does_not_raise(self):
+        env = {"HOME": "C:\\Users\\runneradmin", "CLAUDE_PLUGIN_DATA": "C:\\Users\\x\\data",
+               "CLAUDE_PLUGIN_ROOT": "C:\\plugins\\say-once"}
+        with mock.patch.dict(os.environ, env):
+            out = guard._self_marked("echo > ~/x ; C:\\plugins\\say-once/bin/say-once list",
+                                     self.Ctx(), True)
+        self.assertIsNotNone(out)
+
+    def test_an_error_in_the_path_work_is_not_a_match(self):
+        with mock.patch.object(guard, "_self_marked", side_effect=ValueError("boom")):
+            self.assertIsNone(guard.self_verdict("Bash", {"command": "git status"}, self.Ctx()))
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

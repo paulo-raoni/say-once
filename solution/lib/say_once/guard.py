@@ -1702,7 +1702,7 @@ def _self_marked(text, ctx, bash):
     if not data and not guard_root:
         return None
     home = os.path.expanduser("~")
-    out = _HOME_FORM.sub(home, text) if home not in ("", "~") else text
+    out = _HOME_FORM.sub(lambda _m: home, text) if home not in ("", "~") else text
     roots = [(root_form, STORE_DIR) for root_form in _folder_forms(root)] if guard_root else []
     if guard_root and os.environ.get("CLAUDE_PLUGIN_ROOT"):
         roots += [(f, STORE_DIR) for f in _folder_forms(os.environ["CLAUDE_PLUGIN_ROOT"])]
@@ -1710,7 +1710,7 @@ def _self_marked(text, ctx, bash):
         prog = "|".join(re.escape(f) for f in [f for f, _ in roots]
                         + ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"])
         out = re.sub("(" + _PROG_BEFORE + ")(?:" + prog + r")/bin/say-once" + _WORD_END,
-                     r"\1say-once", out)
+                     lambda m: m.group(1) + "say-once", out)
     changed = out != text
     patterns = []
     if data:
@@ -1727,6 +1727,15 @@ def _self_marked(text, ctx, bash):
     return out if changed else None
 
 
+def _self_marked_safe(text, ctx, bash):
+    """`_self_marked`, but an error in its path work reads as "not a match", never as a raise that
+    would stop the guards after it."""
+    try:
+        return _self_marked(text, ctx, bash)
+    except Exception:
+        return None
+
+
 def self_verdict(tool, tool_input, ctx):
     """The refusal for a hook run from Bash, or a write to the plugin's data folder or code."""
     if tool in FILE_TOOLS:
@@ -1736,7 +1745,7 @@ def self_verdict(tool, tool_input, ctx):
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         if isinstance(path, str) and path:
             for candidate in _paths(path, ctx.root):
-                marked = _self_marked(candidate, ctx, False)
+                marked = _self_marked_safe(candidate, ctx, False)
                 if marked is not None and _in_store(marked):
                     return {"deny": SELF_REFUSAL}
         return None
@@ -1748,7 +1757,7 @@ def self_verdict(tool, tool_input, ctx):
         return {"deny": HOOK_REFUSAL}
     if os.environ.get("CLAUDE_PLUGIN_DATA") and _names_state_with_write(flat):
         return {"deny": SELF_REFUSAL}
-    marked = _self_marked(flat, ctx, True)
+    marked = _self_marked_safe(flat, ctx, True)
     if marked is not None and bash_writes_store(marked):
         return {"deny": SELF_REFUSAL}
     return None
