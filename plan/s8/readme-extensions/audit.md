@@ -13,3 +13,6 @@ Claims added and their source (facts.md section, or plan/look.md "Verified (2026
 
 ## Revision 1
 The line cap was dropped. README.md was rebuilt from main with only three changes: the one-line in-session install, the Extensions table, and the removed CLAUDE.md sentence. The reshaping in the earlier lines (Limits, What it writes, Troubleshooting, More, rules.png, Windows sentence) is restored word for word. `git diff main -- README.md` shows only those three. The docs/ changes stay.
+
+## Revision 2
+Applied the six wordings of TASK.md Revision 2: compaction row (details link dropped; "checked by running the hooks, not yet in a live session", facts.md section 1), the line above the table, the "Turn a command that keeps failing" row now "named on a card (over a dimmed still of job 4)" (job 4 has no footage in the cut), the CLAUDE.md row wording, the subagent line in docs/limits.md (facts.md section 2) and the in-session install line in docs/limits.md.
