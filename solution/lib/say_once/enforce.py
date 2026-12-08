@@ -25,7 +25,7 @@ import shlex
 import stat
 import time
 
-from say_once import common, gitrun, guard, remember, scope, secrets, state
+from say_once import common, gitrun, guard, paths, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
 
@@ -639,12 +639,12 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     else:
         picks = sorted([r for r in rules if store_mod.is_global(r)],
                        key=lambda r: r["said_at"], reverse=True)[:3]
-    line = ("say-once: if this is about a saved rule being broken, strike the existing rule with "
+    line = (paths.own_commands("say-once: if this is about a saved rule being broken, strike the existing rule with "
             "`say-once strike <id> --command \"<command prefix>\"` or `--path \"<glob>\"` (what "
             "broke it) and `--why \"<what happened>\"`. For a rule about code inside a folder, "
             "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
-            "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
+            "rule, never write a CLAUDE.md line for it, and do not add a second copy."))
     line += (" say-once counts a break it sees on its own: strike only the breaks it did not "
              "count, and nothing for a rule that is already blocked.")
     if picks:
@@ -652,8 +652,8 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
             "%s (%s%s) %s" % (r["id"], scrub(" ".join(r["text"].split())),
                               ", " + _written_where(r, scrub) if r.get("written") else "",
                               _counted(r)) for r in picks) + "."
-    line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
-             "say-once block: save it first with `say-once add … --by person`, then strike it.")
+    line += paths.own_commands(" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
+                               "say-once block: save it first with `say-once add … --by person`, then strike it.")
     if wrules:
         line += (" A rule whose id starts with `w-` is a line of the project's own CLAUDE.md "
                  "files, so the last step does not apply to it: say-once counts its breaks "

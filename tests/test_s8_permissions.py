@@ -43,7 +43,7 @@ def allowed(path):
 
 class SkillGrant(unittest.TestCase):
     def test_exactly_the_seven_routine_subcommands(self):
-        self.assertEqual(allowed(SKILL), ["Bash(say-once %s *)" % s for s in ROUTINE])
+        self.assertEqual(allowed(SKILL), ["Bash(%s %s *)" % (FULL, s) for s in ROUTINE])
 
     def test_never_unblock_forget_or_supersede(self):
         text = " ".join(allowed(SKILL))

@@ -7,10 +7,23 @@ Back to the [README](../README.md).
 Each limit is one line. Where a limit says "on purpose", it is a decision the owner took.
 
 **Prompts and permissions**
-- The skill's pre-approval lasts only the turn in which Claude invoked the skill; in a later turn a
-  `say-once why` may ask again unless the skill is invoked again.
-- `say-once add --supersedes <id>` retires the old rule with no prompt, because `add` is
-  pre-approved. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
+- The skill's pre-approval lasts only the turn in which Claude invoked the skill. In a later turn
+  `strike` and `block` may ask again. `add`, `list`, `why`, `check` and `tidy` do not, in any turn
+  and in subagents too, because say-once's hook approves them when Claude runs them by the
+  plugin's full path, as the skill and say-once's own hints tell it to (see
+  [permission prompts](permissions.md)). A bare `say-once` call is never approved.
+- On native Windows the hook approves a say-once call only if its path has no backslash inside
+  double quotes, and say-once's own hints there give a double-quoted backslash path, so in practice
+  the commands Claude is told to run keep prompting. This does not mean the hook can never approve
+  anything there.
+- If `CLAUDE_PLUGIN_ROOT` names a different path from the real one (a symlinked install), the hook
+  matches only the `CLAUDE_PLUGIN_ROOT` path. The skill and the hook's hints use that path, so they
+  are approved; only the hints the command line prints itself, which use the real path, are not.
+- Claude can save a rule in your name without asking you first, on any turn, subagents included.
+- `say-once check`, and `add` with `--path` or `--forbid`, run `git ls-files`; if the project's git
+  config names a `core.fsmonitor` program, that program now runs with no prompt.
+- `say-once add --supersedes <id>` retires the old rule with no prompt inside the skill's turn,
+  because the skill pre-approves `add`; the hook itself never approves it. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
   still shows the old one.
 - In auto mode, Claude Code's classifier, not you, decides whether to ask before Claude runs
   `unblock`. say-once's own hook then stops Claude lifting a block: it refuses unless your own
