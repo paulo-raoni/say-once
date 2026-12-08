@@ -94,3 +94,32 @@ decided (under delegation) to record one short shot.
 - **Gates:** `./check`, `python3 -B tests/run_parallel.py`.
 - **Report:** the output path, its length and size, whether Part A worked, the timeline in short,
   what you looked at, and anything blocked.
+
+---
+
+## Revision 1 (author, after `critique.md`: rework Part A, accept Part B with changes; this section wins)
+
+1. **Part A is dropped.** The proposed line is not a rule. A fresh written rule is only struck,
+   never refused, and Claude Code itself loads CLAUDE.md, so a shot would show Claude Code
+   declining, not say-once. Make no new tape and no `record.sh` change. The list line "enforces
+   simple rules you already wrote there" gets a 1-2 s list card with no footage. Commit subject:
+   `docs: an edit script for the demo video`.
+2. **Length.** Only the 3:00 cap binds; do not pad to 2:50. Estimate speech at 140 words a minute
+   on the words inside the v3 text block. Count only words, not marks: `/`, `//`, `_` and
+   `[...]` notes are not words. `/` = 0.3 s, `//` = 1 s, plus a 2 s lead and a 3 s tail.
+3. **Voice hook.**
+   - `times.txt` is keyed by the timeline's element id, not by the anchor word.
+   - A second file, `keep.txt`, lists the kept audio segments (start and end in the audio file,
+     in order). The edit cuts the audio to those segments and joins them, then lays the result
+     under the picture. The times in `times.txt` are on the joined audio.
+   - The voice version has no burned narration captions; cards and on-screen notes stay.
+   - Make both files' formats plain and write them down in `docs/video/edit/README` comments, at
+     the top of `edit.sh`.
+4. **ffmpeg.**
+   - Render one segment per timeline row, then join the segments with the concat demuxer.
+   - Dim and highlight with split + crop + overlay + drawbox.
+   - Draw text with `textfile=` (no trailing newline) and `expansion=none`.
+5. **Readability.** Every terminal zoom is at least 1.5x (crop width at most 1280). Phone check:
+   single frames scaled to 640 wide, one per scene, looked at one by one.
+6. **Frame checks.** Confirm that no frame shows the slash-command pop-up and none shows the
+   scene-7 Stop-hook box.
