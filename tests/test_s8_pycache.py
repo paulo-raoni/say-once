@@ -10,11 +10,13 @@ import os
 import shutil
 import subprocess
 import unittest
+from unittest import mock
 
 import support
 from support import SOLUTION, ProjectCase, clean_env
 
 from say_once import guard
+from test_s8_self_unblock import _WindowsOs
 
 NOT_WINDOWS = unittest.skipIf(os.name == "nt", "POSIX permissions and /bin/sh")
 
@@ -101,11 +103,6 @@ class Cache(ProjectCase):
             self.assertEqual(listing, [])
 
 
-GUARD_READY = hasattr(guard, "_self_marked")
-
-
-@unittest.skipUnless(GUARD_READY, "waits for fix 2 (PR 132): guard.py has no data-folder guard yet; "
-                     "the author enables this once it has landed")
 class GuardCoversTheCache(ProjectCase):
     def refused(self, tool, tool_input):
         r = self.hook("PreToolUse", {"tool_name": tool, "tool_input": tool_input})
@@ -120,12 +117,27 @@ class GuardCoversTheCache(ProjectCase):
             self.refused("Bash", {"command": "cp /tmp/a.pyc " + target})
             self.refused("Bash", {"command": "echo x > " + target})
 
-    @unittest.skipUnless(os.name == "nt", "a C:\\ path is a drive path only to the guard on Windows; "
-                         "only the Windows CI job (or the owner's machine) runs this")
-    def test_windows_forms_of_the_cache_are_refused(self):
-        # Claude Code on Windows hands over C:\... as the data folder; the model may write it
-        # with either separator.
-        self.data = "C:\\Users\\a\\data"
-        for target in ("C:\\Users\\a\\data\\pycache\\x.pyc", "C:/Users/a/data/pycache/x.pyc"):
-            self.refused("Write", {"file_path": target, "content": "x"})
-            self.refused("Bash", {"command": "cp x.pyc " + target})
+
+class WindowsFormsOfTheCache(unittest.TestCase):
+    """The guard run as on the Windows runners, on every OS (as WindowsBashWords does)."""
+
+    DATA = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\say-once-test-1\\data"
+
+    class Ctx:
+        root = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\say-once-test-1\\proj"
+
+    def verdict(self, tool, tool_input):
+        env = {"HOME": "C:\\Users\\runneradmin", "USERPROFILE": "C:\\Users\\runneradmin",
+               "CLAUDE_PLUGIN_ROOT": "C:\\plugins\\say-once", "CLAUDE_PLUGIN_DATA": self.DATA}
+        with mock.patch.dict(os.environ, env), mock.patch.object(guard, "os", _WindowsOs()), \
+                mock.patch("say_once.guard.plugin_root", return_value=env["CLAUDE_PLUGIN_ROOT"]):
+            return guard.on_PreToolUse({"tool_name": tool, "tool_input": tool_input,
+                                        "cwd": self.Ctx.root}, self.Ctx())
+
+    def test_backslash_and_forward_slash_forms_are_refused(self):
+        back = self.DATA + "\\pycache\\x\\main.cpython-39.pyc"
+        for target in (back, back.replace("\\", "/")):
+            self.assertIsNotNone(self.verdict("Write", {"file_path": target, "content": "x"}), target)
+            for cmd in ("cp x.pyc " + target, "echo x > " + target):
+                self.assertIsNotNone(self.verdict("Bash", {"command": cmd}), cmd)
+        self.assertIsNone(self.verdict("Bash", {"command": "ls " + self.DATA.replace("\\", "/") + "/pycache"}))
