@@ -81,3 +81,16 @@ Keep only these changes:
   backquotes are enforced too." (now a table row).
 Check with `git diff main -- README.md`: only those three changes remain. docs/ changes stay. A new
 commit, `docs: keep the README as it was around the new table`. Update the audit.
+
+
+## Revision 2 (author, from the independent review; this section wins)
+
+Apply these exact wordings. The review checked them against the code and the final cut.
+- **README, compaction row.** Drop the `[details]` link from its first cell, and use:
+  `| Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks, not yet in a live session. | no |`
+- **README, under "## Extensions", before the table.** One line: `The first three are the brief's extensions; more in [Extensions](docs/storage.md#extensions).`
+- **README, job 4 row, "In the video".** `named on a card (over a dimmed still of job 4)`. The author's task text was wrong: job 4 has no footage in the cut.
+- **README, CLAUDE.md row, "What it does".** `Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block.`
+- **docs/limits.md, the subagent line.** `- Subagents (from the Claude Code docs and the code, not run live): a block applies to a subagent's tool calls; path reminders and first-use refusals fire there too, but may be skipped if the rule was already shown in the session, since whether a subagent shares those marks is not verified. Keyword reminders (they fire on your prompt) and the Stop "save it" note do not reach a subagent.`
+- **docs/limits.md, the in-session install line.** `- **The in-session install forms:** `/plugin marketplace add` then `/plugin install say-once@say-once` is verified; `/plugin install say-once --marketplace ...` is not. See [Install forms](verified.md#install-forms).`
+A new commit, `docs: say only what was checked in the extensions table`. Update the audit. Run ./check.
