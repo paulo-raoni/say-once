@@ -10,3 +10,6 @@ Claims added and their source (facts.md section, or plan/look.md "Verified (2026
 - docs/limits.md subagent line: facts.md section 2 table (blocks and path refusals: docs plus code; keyword reminder and Stop note do not; session_id sharing unknown). Not run live.
 - README was 86 lines; to stay near the limit, the Limits and What it writes bullets became short paragraphs, the Troubleshooting section was folded into More, the rules.png image became a link, and the Windows sentence was shortened. Six-jobs table untouched. The sentence on hand-written CLAUDE.md rules under the table was replaced by the Extensions row.
 - Windows sentence no longer says "(the Native Windows group)"; the link still goes to Known limits.
+
+## Revision 1
+The line cap was dropped. README.md was rebuilt from main with only three changes: the one-line in-session install, the Extensions table, and the removed CLAUDE.md sentence. The reshaping in the earlier lines (Limits, What it writes, Troubleshooting, More, rules.png, Windows sentence) is restored word for word. `git diff main -- README.md` shows only those three. The docs/ changes stay.

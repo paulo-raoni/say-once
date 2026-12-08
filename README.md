@@ -11,6 +11,7 @@ it: say-once saves the rule with who said it, when and why, brings it back where
 turns a rule that keeps being broken into a block that only you can lift.
 
 ![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
+
 *Recorded with vhs from real sessions; waits cut.*
 
 ## Install
@@ -22,9 +23,10 @@ claude plugin install say-once --marketplace paulo-raoni/say-once
 Or inside a session (verified): `/plugin marketplace add paulo-raoni/say-once`, then
 `/plugin install say-once@say-once`.
 
-macOS, Linux, or Windows (Git for Windows; WSL2 also works), Python 3.9+; native Windows was checked
-by hand on one machine ([Verified](docs/verified.md); needs and limits in
-[Known limits](docs/limits.md#known-limits)). Start a new session after installing.
+macOS, Linux, or Windows (with Git for Windows; WSL2 also works), Python 3.9+; native Windows was checked
+by hand in Claude Code on one machine ([Verified](docs/verified.md)). Start a new session after installing.
+Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
+(the Native Windows group).
 
 ## Try it
 
@@ -32,8 +34,9 @@ by hand on one machine ([Verified](docs/verified.md); needs and limits in
    project folder and the rule counts.
 2. Say: "From now on we use pnpm, because the lockfile is shared." Claude saves it with `say-once add`
    through Bash.
-3. Run `/say-once:rules` to see the rule, who said it, when and why
-   ([screenshot](docs/img/rules.png)).
+3. Run `/say-once:rules` to see the rule, who said it, when and why.
+
+   ![The output of /say-once:rules](docs/img/rules.png)
 
 ## The six jobs
 
@@ -60,27 +63,35 @@ How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-
 
 ## What it writes
 
-Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them. Its own state goes
-to the plugin data folder under `~/.claude/plugins/data/`. It never edits `CLAUDE.md` itself: Claude
-proposes the change and you accept it. It makes no network calls and no model calls, and secrets are
-scrubbed before anything is stored or shown. More in
-[What it writes](docs/storage.md#what-it-writes-and-where), [Network](docs/storage.md#network) and
-[Secrets](docs/secrets.md).
+- Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them.
+- Its own state goes to the plugin data folder, under `~/.claude/plugins/data/`.
+- It never edits `CLAUDE.md` itself: Claude proposes the change and you accept it.
+
+It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from
+what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where),
+[Network](docs/storage.md#network) and [Secrets](docs/secrets.md).
 
 ## Limits
 
-A rule scoped to a wide folder such as `src` comes up on unrelated edits under it. A rule held until
-something other than a branch, a date, a path, a pull request or a git tag is asked about once per
-session. All of it is in [Known limits](docs/limits.md#known-limits).
+- A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
+- A rule held until anything other than a branch, a date, a path, a pull request or a git tag is not
+  ended by the plugin; it asks you once per session.
+- A command rule that Claude always obeys never reaches a block, on purpose: a refused attempt is
+  not a break.
+
+Keep only rules in `.say-once/`. All the limits are in [Known limits](docs/limits.md#known-limits).
+
+## Troubleshooting
+
+**Without Python 3.9+:** hooks and `say-once` do nothing and exit 0, and Claude is told "say-once is
+off" at session start. Install Python 3.9 or later, then start a new session. Every other case is in
+[Troubleshooting](docs/limits.md#troubleshooting).
 
 ## More
 
-Without Python 3.9+, hooks and `say-once` do nothing and Claude is told "say-once is off"; install it
-and start a new session. Other cases: [Troubleshooting](docs/limits.md#troubleshooting).
-
-[How it works](docs/how-it-works.md), [commands](docs/commands.md), [permission prompts](docs/permissions.md),
-[known limits and troubleshooting](docs/limits.md), [design, uninstall](docs/design.md) and
-[decision records](docs/adr/README.md).
+[How it works](docs/how-it-works.md), [commands](docs/commands.md) and
+[permission prompts](docs/permissions.md), [known limits and troubleshooting](docs/limits.md), [design
+decisions, uninstall, how it is built](docs/design.md) and the [decision records](docs/adr/README.md).
 
 ## License
 
