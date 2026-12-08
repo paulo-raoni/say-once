@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-on-dark.png">
+  <img src="docs/img/logo-on-light.png" alt="say-once" width="300">
+</picture>
+
 # say-once (paulo-raoni/say-once)
 
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)
@@ -13,6 +18,12 @@ turns a rule that keeps being broken into a block that only you can lift.
 ![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
 
 *Recorded with vhs from real sessions; waits cut.*
+
+[![Watch the 2:32 demo](https://img.youtube.com/vi/5sRC911s6d0/maxresdefault.jpg)](https://youtu.be/5sRC911s6d0)
+
+[Watch the 2:32 demo (YouTube)](https://youtu.be/5sRC911s6d0)
+
+<sub>Narrated by me. Edited with Claude Code and ffmpeg, following my own editing guidelines; every terminal shot is a real recording.</sub>
 
 ## Install
 
@@ -40,14 +51,14 @@ Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
 
 ## The six jobs
 
-| Job | One example |
-|---|---|
-| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on we use pnpm, the lockfile is shared"; later, "what did we agree?" names who said it, when and why. |
-| [2. Bring it back where it belongs](docs/how-it-works.md#2-bring-it-back-where-it-belongs) | A rule saved for `generated/**` joins Claude's context when it reads or edits a file there, and does not appear for work in `server/`. |
-| [3. End it when its condition is met](docs/how-it-works.md#3-end-it-when-its-condition-is-met) | "Until the redesign branch is merged, keep the old layout" ends when that branch is merged. |
-| [4. Learn from failures](docs/how-it-works.md#4-learn-from-failures) | Claude runs `npm run lint`, the script does not exist, and it is asked to save what works; next week the same command is refused once with the lesson. |
-| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
-| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
+| Job | One example | In the video |
+|---|---|---|
+| [1. Remember: who, when and why](docs/how-it-works.md#1-remember-who-when-and-why) | You say "from now on we use pnpm, the lockfile is shared"; later, "what did we agree?" names who said it, when and why. | [0:32](https://youtu.be/5sRC911s6d0?t=32) |
+| [2. Bring it back where it belongs](docs/how-it-works.md#2-bring-it-back-where-it-belongs) | A rule saved for `generated/**` joins Claude's context when it reads or edits a file there, and does not appear for work in `server/`. | [1:07](https://youtu.be/5sRC911s6d0?t=67) |
+| [3. End it when its condition is met](docs/how-it-works.md#3-end-it-when-its-condition-is-met) | "Until the redesign branch is merged, keep the old layout" ends when that branch is merged. | [1:31](https://youtu.be/5sRC911s6d0?t=91) |
+| [4. Learn from failures](docs/how-it-works.md#4-learn-from-failures) | Claude runs `npm run lint`, the script does not exist, and it is asked to save what works; next week the same command is refused once with the lesson. | [2:09](https://youtu.be/5sRC911s6d0?t=129) |
+| [5. Keep CLAUDE.md short](docs/how-it-works.md#5-keep-claudemd-short) | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. | [2:12](https://youtu.be/5sRC911s6d0?t=132) |
+| [6. Block a rule that keeps being broken](docs/how-it-works.md#6-block-a-rule-that-keeps-being-broken) | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. | [1:47](https://youtu.be/5sRC911s6d0?t=107) (strikes and block); unblock at about [2:03](https://youtu.be/5sRC911s6d0?t=123) |
 
 How a rule moves from saved to ended is in the [diagram](docs/how-it-works.md#a-rules-life).
 
@@ -58,9 +69,9 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 | Extension | What it does | In the video |
 |---|---|---|
 | Retire instructions that never matter | Asks once whether a rule that never came up should go. | not shown in the video; tested by `tests/test_retire.py` |
-| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | not shown in the video; tested by `tests/test_failures.py` |
-| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | shown in the video (job 6: strikes typed by hand, then the block) |
-| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | not shown in the video; tested by `tests/test_written_rules.py` |
+| Turn a command that keeps failing into an instruction | Saves the lesson; the command is refused once later. | [2:09](https://youtu.be/5sRC911s6d0?t=129) |
+| Back an instruction with a check | A rule that keeps being broken becomes a refusal. | [1:47](https://youtu.be/5sRC911s6d0?t=107) |
+| Enforce rules already written in CLAUDE.md | Only lines that ban a backticked command or path, or say "use X, not Y" for two known tools (npm, pnpm, ...): each break is a strike, and the second makes it a block. | [2:17](https://youtu.be/5sRC911s6d0?t=137) |
 | Rules come back after a compaction | When SessionStart reports a compaction, the "already shown" marks are cleared, so scoped rules are reminded or refused again and a failing command is refused once more; unscoped rules missing from the CLAUDE.md block are listed again, and "holds until" questions are asked again. Checked by running the hooks; in a live session on Claude Code 2.1.339 only the scoped-rule reminder was seen coming back. | not shown in the video; tested by `tests/test_hooks.py`, `tests/test_s8_seen_and_dupes.py`, `tests/test_expire.py` |
 
 ## Measured
@@ -69,7 +80,7 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 |---|---|
 | Blind grading 4 (2026-12-07) | Sonnet 12/18, Opus 14/18; secrets check passed |
 | Fast suite | 1,513 tests in 69 modules, 0 failures, 19 skipped, 31.3 s |
-| CI | 15 jobs: Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #120 (2026-12-08) succeeded |
+| CI | 16 jobs: a lint job (ruff and mypy), then Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #125 (2026-12-08) succeeded |
 | Hook time | Median 107-125 ms per hook, slowest run 148 ms (wall time including process start; 20 runs each, 14-CPU machine, Python 3.14.4) |
 
 ## What it writes
@@ -80,7 +91,7 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from
 what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where),
-[Network](docs/storage.md#network) and [Secrets](docs/secrets.md).
+[Network](docs/storage.md#network) and [Secrets](docs/secrets.md). (In the video: secrets at [2:20](https://youtu.be/5sRC911s6d0?t=140), no network at [2:22](https://youtu.be/5sRC911s6d0?t=142).)
 
 ## Limits
 
