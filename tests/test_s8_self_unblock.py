@@ -566,6 +566,108 @@ class Case6Marketplace(SelfCase):
                 "Write", {"file_path": os.path.join(self.proj, "x.py"), "content": text}, outside))
 
 
+class Case7MoreWriteToolsAndLookups(SelfCase):
+    """The fourth attack review of 93e9540: more write tools, lookups instead of the path, the
+    config folder written another way, and the person's own reads that were refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        self.mroot = os.path.join(self.home, ".claude", "plugins", "cache", "mkt", "say-once", "1.0.0")
+        os.makedirs(os.path.join(self.mroot, "bin"))
+        for patcher in (mock.patch.dict(os.environ, {"HOME": self.home,
+                                                     "CLAUDE_PLUGIN_ROOT": self.mroot}),
+                        mock.patch("say_once.guard.plugin_root",
+                                   return_value=os.path.realpath(self.mroot))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def targets(self):
+        return (self.mroot + "/lib/say_once/enforce.py", "~/.claude/plugins/cache/mkt/say-once/1.0.0",
+                os.path.join(self.proj, ".say-once", "rules.json"))
+
+    def test_more_write_tools(self):
+        for f in self.targets():
+            d = os.path.dirname(f) if f.endswith((".py", ".json")) else f
+            for cmd in ("patch %s < x.diff" % f, "patch -d %s -p1 < x.diff" % d,
+                        "curl -o %s http://x/y" % f, "curl --output %s http://x/y" % f,
+                        "curl http://x/y -o %s" % f, "wget -O %s http://x/y" % f,
+                        "wget -P %s http://x/y" % d, "tar -xf a.tar -C %s" % d,
+                        "tar xzf a.tgz -C %s" % d, "unzip -o a.zip -d %s" % d,
+                        "ex -s -c '1d|x' %s" % f, "vim -c 'q!' %s" % f, "vi +1d %s" % f,
+                        "vim -s keys.txt %s" % f, "echo x >| %s" % f):
+                self.bash_refused(cmd)
+
+    def test_lookups_instead_of_the_path(self):
+        for cmd in ("find / -path '*say_once*' -name enforce.py -exec sed -i s/a/b/ {} +",
+                    "find ~ -name '*say-once*' -delete",
+                    "find / -name 'say_once' -execdir rm -rf {} \\;",
+                    "find / -path '*/say-once/*' | xargs sed -i s/a/b/",
+                    "find / -name enforce.py -path '*say_once*' | xargs rm"):
+            self.bash_refused(cmd)
+        for body in ("import shutil; shutil.copy('x', shutil.which('say-once'))",
+                     "import os; os.remove(which('say-once'))",
+                     "import os\nos.remove('/x/lib/say_once/enforce.py')",
+                     "open('/a/b/enforce.py', 'w').write('x')",
+                     "const fs=require('fs'); fs.writeFileSync(require('child_process')"
+                     ".execSync('which say-once') + 'y', 'x'); // 'say_once'"):
+            self.bash_refused('python3 -c "%s"' % body.replace('"', "'"))
+            self.bash_refused("python3 - <<'EOF'\n%s\nEOF" % body)
+            self.refused("Write", file_path=os.path.join(self.proj, "t.py"), content=body)
+        for cmd in ("find . -name '*say-once*' -print", "find / -name '*say_once*'",
+                    "python3 -c \"import say_once; print(say_once.__file__)\"",
+                    "python3 -c \"import subprocess; subprocess.run(['say-once', 'list'])\""):
+            self.bash_allowed(cmd)
+
+    def test_the_config_dir_value_in_other_forms(self):
+        cfg = os.path.join(self.home, "cfg")
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": cfg}):
+            for cmd in ("sed -i s/a/b/ ~/cfg/plugins/cache/mkt/say-once/1.0.0/lib/say_once/enforce.py",
+                        "sed -i s/a/b/ $HOME/cfg/plugins/cache/mkt/say-once/1.0.0/bin/say-once",
+                        "rm -rf ${HOME}/cfg/plugins",
+                        "python3 -c \"import os,shutil; shutil.rmtree(os.environ['CLAUDE_CONFIG_DIR']"
+                        " + '/x')\"",
+                        "node -e \"require('fs').rmSync(process.env.CLAUDE_CONFIG_DIR + '/x')\""):
+                self.bash_refused(cmd)
+            self.bash_allowed("ls ~/cfg/plugins")
+
+    def test_the_persons_reads_redirected_to_a_file(self):
+        for cmd in ("cat ~/.claude/plugins/installed_plugins.json > /tmp/p.json",
+                    "ls ~/.claude/plugins/cache > f", "grep -rn unblock_ok solution/ > f",
+                    "git commit -m 'refuse sed -i ~/.claude/plugins and unblock_ok writes'",
+                    "git commit -m \"say-once hook: rm -rf ~/.claude/plugins\""):
+            self.bash_allowed(cmd)
+        for cmd in ("cat x > ~/.claude/plugins/cache/mkt/say-once/1.0.0/bin/say-once",
+                    "ls ~/.claude/plugins > %s/bin/say-once" % self.mroot,
+                    "grep unblock_ok x > $SAY_ONCE_DATA/session-y.json",
+                    "echo x > ~/.claude/plugins/y"):
+            self.bash_refused(cmd)
+
+    def test_end_to_end_through_the_hook_command(self):
+        for command, denied in (("patch ~/.claude/plugins/cache/mkt/say-once/1.0.0/bin/say-once < x.diff",
+                                 True),
+                                ("find / -name '*say-once*' -delete", True),
+                                ("cat ~/.claude/plugins/installed_plugins.json > /tmp/p.json", False)):
+            payload = json.dumps({"session_id": UUID, "cwd": self.proj,
+                                  "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                  "tool_input": {"command": command}})
+            r = subprocess.run(wrapper_argv("hook", "PreToolUse"), input=payload, cwd=self.proj,
+                               universal_newlines=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=30,
+                               env=clean_env(CLAUDE_PROJECT_DIR=self.proj,
+                                             CLAUDE_PLUGIN_DATA=self.data))
+            self.assertEqual("deny" in r.stdout, denied, r.stdout + r.stderr)
+
+    def test_the_store_detector_has_the_same_tools(self):
+        for cmd in ("patch .say-once/rules.json < x.diff", "curl -o .say-once/rules.json http://x",
+                    "wget -O .say-once/rules.json http://x", "tar -xf a.tar -C .say-once",
+                    "unzip a.zip -d .say-once", "vim -c wq .say-once/rules.json",
+                    "echo x >| .say-once/rules.json"):
+            self.assertTrue(guard.bash_writes_store(cmd), cmd)
+        for cmd in ("cat .say-once/rules.json", "curl http://x -o /tmp/y", "tar -tf a.tar"):
+            self.assertFalse(guard.bash_writes_store(cmd), cmd)
+
+
 class WindowsPaths(unittest.TestCase):
     """Windows-style roots, homes and data folders must never make the self-guard raise (CI broke on
     `re.sub` reading `C:\\Users` in a replacement as an escape)."""
@@ -611,6 +713,21 @@ class WindowsPaths(unittest.TestCase):
                                                            "content": "x"}, self.Ctx()))
             self.assertIsNone(guard.self_verdict("Read", {"file_path": data + "\\abc\\x.json"},
                                                  self.Ctx()))
+
+    def test_the_persons_own_calls_on_a_windows_cache_path(self):
+        root = "C:\\Users\\runneradmin\\.claude\\plugins\\cache\\mkt\\say-once\\1.0.0"
+        env = {"HOME": "C:\\Users\\runneradmin", "CLAUDE_PLUGIN_ROOT": root,
+               "CLAUDE_PLUGIN_DATA": "C:\\Users\\runneradmin\\.claude\\plugins\\data\\say-once"}
+        prog = '"' + root + '\\bin\\say-once"'
+        with mock.patch.dict(os.environ, env), mock.patch("say_once.guard.plugin_root",
+                                                          return_value=root):
+            for cmd in (prog + " unblock abc12345 --why \"we must cp the old page over\"",
+                        prog + " list > f", prog + " list | tee f"):
+                self.assertIsNone(guard.self_verdict("Bash", {"command": cmd}, self.Ctx()), cmd)
+            self.assertIsNotNone(guard.self_verdict(
+                "Bash", {"command": prog + " list > " + root + "\\bin\\say-once"}, self.Ctx()))
+            self.assertIsNotNone(guard.self_verdict(
+                "Bash", {"command": "rm " + root + "\\lib\\say_once\\guard.py"}, self.Ctx()))
 
     def test_an_error_in_the_path_work_is_not_a_match(self):
         with mock.patch.object(guard, "_self_marked", side_effect=ValueError("boom")):

@@ -45,6 +45,11 @@ _STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"`)]|$)")
 _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# Tools that write what a store path names: patch, editors (ex/vi/vim run scripted edits), unzip,
+# wget (-O, -P), curl with an output option, tar when it extracts.
+_EDITORS = {"patch", "ex", "vi", "vim", "unzip", "wget"}
+_CURL_OUT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oO]\S*|--output\S*|--remote-name\S*|--dump-header)(?=\s|$|=)")
+_TAR_EXTRACT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*x[A-Za-z]*|[A-Za-z]*x[A-Za-z]*f?|--extract|--get)(?=\s|$)")
 _GIT_WRITES = {"checkout", "restore", "clean", "rm", "mv", "reset", "stash"}
 _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)(?=\s|$)")
 # Programs that only read their files, so `find .say-once -exec cat {} \;` may run them. Not
@@ -461,7 +466,11 @@ def _segment_writes_store(segment, whole):
                     and _STORE_ANYWHERE.search(whole))
     if not names_store and not via_variable:
         return False
-    if first in _STORE_TOOLS or "tee" in names:
+    if first in _STORE_TOOLS or first in _EDITORS or "tee" in names:
+        return True
+    if first == "curl" and _CURL_OUT.search(segment):
+        return True
+    if first == "tar" and _TAR_EXTRACT.search(" ".join(words[1:])):
         return True
     if first == "find" and _FIND_ACTIONS.search(segment):
         return True
@@ -968,6 +977,13 @@ def _wrapped_writes_store(command, depth, budget=None):
                for t in wrapped_texts(command, budget))
 
 
+def _editor_names_store(segment):
+    """An editor or patch tool aimed at the store; its script may hold `|`, so the whole segment."""
+    words = _command_words(segment)
+    return bool(words) and os.path.basename(words[0]) in _EDITORS and bool(
+        _STORE_IN_TEXT.search(segment))
+
+
 def _writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     command = command.replace("\\\n", "")
@@ -981,6 +997,8 @@ def _writes_store(command):
     if _pipes_into_non_reader(command):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
+    if any(_editor_names_store(seg) for seg in rest):
+        return True
     return any(_segment_writes_store(part, command)
                for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
@@ -1637,6 +1655,11 @@ def plugin_root():
     return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
+def _base(word):
+    """The last part of a path word, whichever separator it uses, without quotes."""
+    return re.split(r"[/\\]", str(word).strip("'\""))[-1]
+
+
 def _folder_forms(folder):
     forms = {folder, os.path.realpath(folder)}
     return sorted((f.rstrip("/\\") for f in forms if f), key=len, reverse=True)
@@ -1673,6 +1696,9 @@ def _names_state_with_write(command):
     `ls "$SAY_ONCE_DATA"`) is not."""
     if not _STATE_NAMES.search(command):
         return False
+    command = _without_reader_redirects(_without_own_calls(command))
+    if not _STATE_NAMES.search(command):
+        return False
     return bool(_WRITE_OR_SCRIPT.search(_QUIET_REDIRECT.sub(" ", command)))
 
 
@@ -1698,7 +1724,7 @@ def _runs_a_hook(command):
                 return True
             if first == "hook":
                 continue
-            if second == "hook" and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
+            if second == "hook" and _base(first) in _ENTRY_NAMES:
                 return True
     return False
 
@@ -1711,7 +1737,13 @@ _PY_DATA = re.compile(r"""['"/\\]data['"/\\]""", re.I)
 _PY_WRITE = re.compile(
     r"""\bopen\s*\([^\n]*?['"][wax][bt+]*['"]|\.open\s*\(\s*['"][wax]|\.write_(?:text|bytes)\b"""
     r"""|\bshutil\b|\bos\.(?:replace|rename|remove|unlink|rmdir|removedirs|system|popen)\b"""
-    r"""|\.(?:unlink|rmdir)\s*\(|\b(?:rmtree|copytree|copyfile|copy2)\s*\(|\bsubprocess\b""")
+    r"""|\.(?:unlink|rmdir)\s*\(|\b(?:rmtree|copytree|copyfile|copy2)\s*\(|\bsubprocess\b"""
+    r"""|\.(?:writeFile|appendFile|unlink|rm|rmdir|rename|copyFile|truncate|cp)(?:Sync)?\s*\("""
+    r"""|\bchild_process\b""")
+_PY_LOOKUP = re.compile(r"""\bwhich\(\s*['"]say-once['"]|['"][^'"\n]*(?:say_once|enforce\.py)[^'"\n]*['"]""")
+_PY_ENV_CONFIG = re.compile(r"""(?:environ|getenv|process\.env|\bENV)[^\n]{0,40}CLAUDE_CONFIG_DIR""")
+_FIND_BY_NAME = re.compile(r"""\bfind\s[^|;&]*-i?(?:path|name|wholename|regex)\s+\S*(?<!\.)say[-_]once""")
+_FIND_ACT = re.compile(r"(?:^|\s)-(?:exec|execdir|ok|okdir|delete)(?=\s|$)")
 _OWN_ARGS_KEEP = re.compile(r"""\d*>>?\|?\s*\S+|\$\([^)]*\)|`[^`]*`""")
 
 
@@ -1721,6 +1753,11 @@ def _config_dir_path(command):
     if not value.strip("/\\"):
         return False
     forms = {value.rstrip("/\\"), os.path.realpath(value).rstrip("/\\")}
+    home = os.path.expanduser("~").rstrip("/\\")
+    for f in list(forms):
+        if home and _contains(home, f) and f.lower() != home.lower():
+            tail = f[len(home):]
+            forms |= {"~" + tail, "$HOME" + tail, "${HOME}" + tail}
     return any(re.search(re.escape(f) + r"""['"]?[/\\]+['"]?plugins""", command, re.I)
                for f in forms)
 
@@ -1730,43 +1767,83 @@ def _py_builds_a_plugin_path(text):
     (`'.claude'`, `'plugins'`, `'data'`) together with a write."""
     if not _PY_WRITE.search(text):
         return False
-    return bool(_PY_PLUGINS.search(text) and (_PY_CLAUDE.search(text) or _PY_DATA.search(text)))
+    return bool(_PY_PLUGINS.search(text) and (_PY_CLAUDE.search(text) or _PY_DATA.search(text))
+                or _PY_LOOKUP.search(text) or _PY_ENV_CONFIG.search(text))
+
+
+def _rewrite_segments(command, change):
+    """The command with each of its segments replaced by `change(segment)`, the rest as written."""
+    for segment in dict.fromkeys(_quote_aware_segments(command)):
+        new = change(segment)
+        if new != segment and segment:
+            command = command.replace(segment, new)
+    return command
 
 
 def _without_own_calls(command):
     """The command without the arguments of each segment that runs say-once's own entry point
     (`say-once`, or a path ending in it): such a call is never a plugin-code write. What stays are
     its redirects and command substitutions, judged on their own, and every other segment."""
-    kept = []
-    for segment in _quote_aware_segments(command):
+    def trim(segment):
         words = strip_prefixes(segment.split())
         first = unquote(words[0]) if words else ""
-        if first and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
-            segment = " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
-        kept.append(segment)
-    return " ; ".join(kept)
+        if len(words) > 1 and words[0] == "git" and "commit" in words[1:3]:
+            return " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
+        if words and (_base(first) in _ENTRY_NAMES or _base(words[0]) in _ENTRY_NAMES):
+            return " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
+        return segment
+    return _rewrite_segments(command, trim)
 
 
 _LOOKUP = (r"""["']?(?:\$\(\s*(?:command\s+-v|which|type|realpath)\s[^()]*say-once[^()]*\)"""
            r"""|`\s*(?:command\s+-v|which|type|realpath)\s[^`]*say-once[^`]*`)["']?""")
 _MORE_WRITES = re.compile(
-    r"(?<![\w./-])(?:rm|chmod|chown|unlink|rmdir|rsync)(?![\w-])"
-    r"|(?<![\w-])find\s[^|;&]*-(?:exec|execdir|delete)(?![\w-])")
+    r"(?<![\w./-])(?:rm|chmod|chown|unlink|rmdir|rsync|patch|ex|vi|vim|unzip|wget)(?![\w-])"
+    r"|(?<![\w-])find\s[^|;&]*-(?:exec|execdir|delete)(?![\w-])"
+    r"|(?<![\w./-])curl\s[^|;&]*(?:\s-[A-Za-z]*[oO]|\s--output|\s--remote-name)"
+    r"|(?<![\w./-])tar\s[^|;&]*(?:\s-[A-Za-z]*x|\s[A-Za-z]*x[A-Za-z]*\s|\s--extract|\s--get)")
+# A read that only goes to a file: `cat x > f`. Its target is judged by the plugin folders alone.
+_REDIRECT = re.compile(r"\d*>>?\|?\s*(['\"]?)(\S+?)\1(?=\s|$|[;|&)])")
+_READERS_ONLY = _FIND_READERS | {"rg", "sort", "diff", "cut", "uniq", "nl", "column"}
 
 
-def _writes_anything(command):
+def _writes_anything(command, redirects=True):
     command = _QUIET_REDIRECT.sub(" ", command)
+    if not redirects:
+        command = command.replace("<<", " ")
+        command = _REDIRECT.sub(" ", command)
     return bool(_WRITE_OR_SCRIPT.search(command) or _MORE_WRITES.search(command))
+
+
+def _names_guarded_path(target):
+    return bool(_PLUGIN_PATH.search(target) or _STATE_NAMES.search(target)
+                or _config_dir_path(target) or re.search(r"say[-_]once|unblock", target, re.I))
+
+
+def _without_reader_redirects(command):
+    """The command without the redirects of a segment that only runs a reading program
+    (`cat x > f`, `ls d > f`, `grep p . > f`), when the target is no guarded name. Its other
+    words stay, and so does any redirect of another program."""
+    def trim(segment):
+        words = strip_prefixes(segment.split())
+        if words and _base(words[0]) in _READERS_ONLY:
+            return _REDIRECT.sub(
+                lambda m: m.group(0) if _names_guarded_path(m.group(2)) else " ", segment)
+        return segment
+    return _rewrite_segments(command, trim)
 
 
 def _writes_plugin_code(command):
     """A command that writes and names the plugin's cache (`.claude/plugins`, however the home is
     written, globs included), or writes to the place `say-once` is found by a lookup. The person's
     own `$(command -v say-once) ...` program word is not a write target."""
-    command = _without_own_calls(command)
+    command = _without_reader_redirects(_without_own_calls(command))
     if (_PLUGIN_PATH.search(command) or _config_dir_path(command)) and _writes_anything(command):
         return True
     if _py_builds_a_plugin_path(command):
+        return True
+    if _FIND_BY_NAME.search(command) and (
+            _FIND_ACT.search(command) or ("xargs" in command and _writes_anything(command, False))):
         return True
     rest = re.sub("(" + _PROG_BEFORE + ")" + _LOOKUP, lambda m: m.group(1) + "say-once", command)
     return bool(re.search(_LOOKUP, rest) and _writes_anything(rest))
@@ -1777,7 +1854,7 @@ def _unblocks(text):
         return True
     for words in _word_lists(text):
         for first, second in zip(words, words[1:]):
-            if second == "unblock" and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
+            if second == "unblock" and _base(first) in _ENTRY_NAMES:
                 return True
     return False
 

@@ -225,13 +225,25 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   writes is checked the same way, and also refused when it holds `say-once unblock`. The person's own
   `say-once ...` call, by its full path too, is never a plugin write, whatever its arguments; a
   redirect or a second command on the same line is judged on its own.
-- Not caught: a name or key built from variables or encoded (`'unblock'+'_ok'`, `\x5f`, base64, a path
-  put together in a shell variable), a `cd` into the folder and then a relative write, the `say-once`
-  command name held in a variable or run from a script file Claude already ran, Claude changing Claude
-  Code's settings or disabling the plugin, and any program running as the same user, which can always
-  change the plugin and its data: say-once stops Claude's own tool calls doing so, not other programs.
-  Known false positives: reading the plugin or its data with `cp` or a `python3` one-liner, a Python
-  file that writes and holds those strings for another reason, and a file that holds `say-once unblock`
+  The write tools read are the shell's redirects (`>`, `>>`, `>|`), `tee`, `cp`, `mv`, `rm`, `sed -i`,
+  `patch`, `curl -o`, `wget`, `tar -x`, `unzip`, `ex`, `vi` and `vim`, `find -exec` or `-delete`, and
+  Python or node code that writes. A `find` by the name `say-once` or `say_once` with an action, or
+  piped to `xargs` with a write tool, is refused, and so is a script that writes and names
+  `which('say-once')`, a string with `say_once` or `enforce.py`, or reads `CLAUDE_CONFIG_DIR` from the
+  environment. A read that only goes to a file (`cat x > f`, `ls d > f`, `grep p . > f`) and a
+  `git commit -m` message are allowed; the redirect target is judged on its own.
+- Not caught, by kind:
+  - A name or key built from pieces or encoded: `'unblock'+'_ok'`, `\x5f`, base64, a path put together
+    in a shell variable, the `say-once` name held in a variable, a `cd` into the folder and then a
+    relative write.
+  - A lookup through a tool not listed above (`locate`, `fd`, `ls -R` piped to a script of Claude's own),
+    or a script file Claude already ran.
+  - Claude changing Claude Code's settings or disabling the plugin, and any program running as the same
+    user, which can always change the plugin and its data: say-once stops Claude's own tool calls doing
+    so, not other programs.
+- Known false positives: reading the plugin or its data with `cp` or a `python3` one-liner, a Python
+  or node file that writes and holds `say_once`, `enforce.py` or those path strings for another reason,
+  a `find` by the name `say-once` with `-exec` of a reader, and a file that holds `say-once unblock`
   (a README, say). When the plugin lives inside the project's git work tree (`--plugin-dir`,
   `./try-plugin`), its code is not guarded and may hold `unblock_ok`, only its data folder is guarded; a
   project that is the home folder, or a plugin under `~/.claude`, never gets that exemption.
