@@ -8,12 +8,18 @@ Only rule ids go into the session state; nothing from a tool's input or a prompt
 Every outgoing string is scrubbed again, so a rule file edited by hand is never echoed raw.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
 
 from say_once import common, expire, paths, secrets, state, usage
 from say_once import store as store_mod
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
@@ -592,7 +598,7 @@ def field_scrubber(ctx):
 
 # ---------------------------------------------------------------- hooks
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         contexts, denies = [], []
         scrub = field_scrubber(ctx)
@@ -616,7 +622,7 @@ def on_PreToolUse(payload, ctx):
         return None
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not prompt:

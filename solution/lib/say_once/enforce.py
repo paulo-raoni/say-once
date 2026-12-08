@@ -16,6 +16,8 @@ edited by hand is never echoed raw. Without a data dir (no state) this module de
 counts nothing.
 """
 
+from __future__ import annotations
+
 import fnmatch
 import os
 import re
@@ -26,6 +28,10 @@ import time
 from say_once import common, gitrun, guard, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 STRUCK = "struck"          # ids struck automatically this turn
 ANNOUNCED = "announced"    # ids whose block was announced this session
@@ -583,7 +589,7 @@ def _in_context(ctx, rule):
 
 # ---------------------------------------------------------------- hooks
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -655,7 +661,7 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     return line
 
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -673,7 +679,7 @@ def on_PreToolUse(payload, ctx):
         contexts, denies = [], []
         scrub = scope.field_scrubber(ctx)
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
-            seen = set()
+            seen = set()  # type: ignore[var-annotated]  # same
             any_blocked = any(r["mode"] == "block" for r in rules + wrules)
             person_asked = bool(state.get(ctx, UNBLOCK_OK))
             for verb, rid in lift_targets(tool_input["command"]):
@@ -1010,21 +1016,21 @@ def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
     return lines
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         return _count(payload, ctx, post=True)
     except Exception:
         return None
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         return _count(payload, ctx)
     except Exception:
         return None
 
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -1039,7 +1045,7 @@ def on_SessionStart(payload, ctx):
         return None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if _has_state(ctx):
             _written().note_saved(ctx, common.store(ctx).list("active"))
