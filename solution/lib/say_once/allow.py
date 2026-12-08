@@ -72,6 +72,10 @@ def is_own_harmless_call(payload):
         return False
     if len(words) < 2 or _program() is None or words[0] != _program():
         return False
+    # The shell takes quotes out, so `--s"upersedes"` is the word `--supersedes` to the program
+    # while the raw text above never holds it: the same test again on the words it will see.
+    if any("".join(_STEM) in word.lower() for word in words):
+        return False
     return words[1] in tuple(_name(s) for s in _SUBS)
 
 

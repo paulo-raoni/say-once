@@ -101,6 +101,27 @@ ATTACKS = ATTACKS + tuple(FULL + c[len("say-once"):] for c in ATTACKS[6:]
                           if c.startswith("say-once") and c[8:9] in " " and c.strip() == c)
 
 
+# Words the shell joins from quoted pieces: the raw text never holds the word, the shell's words do.
+QUOTE_TRICKS = tuple(FULL + c for c in (
+    ' add --text x --quote q --by person --s"upersedes" r1',
+    " add --text x --quote q --by person --s'upersedes' r1",
+    ' add --text x --quote q --by person --su"per"sedes r1',
+    " add --text x --quote q --by person --supe''rsedes r1",
+    ' add --text x --quote q --by person "--supersedes" r1',
+    ' add --text x --quote q --by person --"supersedes"=r1',
+    ' add --text x --quote q --by person --SUPERSEDES r1',
+    ' f"orget" r1',
+    " un'block' r1",
+    ' "forget" r1',
+    " st'rike' r1",
+    ' supers"ede" r1 --by r2',
+)) + (
+    '"%s" f"orget" r1' % FULL,
+)
+
+ATTACKS = ATTACKS + QUOTE_TRICKS
+
+
 def pre(command, **extra):
     ti = dict({"command": command}, **extra)
     return {"tool_name": "Bash", "tool_input": ti, "session_id": UUID}
