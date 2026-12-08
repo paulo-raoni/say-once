@@ -10,9 +10,24 @@ import sys
 _ADD_BY_HINT = ("--by", "is", "person", "or", "claude;", "the", "name", "of", "who", "decided", "it",
                 "goes", "in", "--said-by")
 
+# The scope sentences of `add --help`, as words of a tuple for the same reason.
+_ADD_SCOPE_HELP = (
+    ("A", "project-wide", "convention", "is", "saved", "without", "scope,", "even", "when", "it",
+     "names", "a", "command:", "the", "package", "manager", '("we', 'use', 'pnpm"),', "the",
+     "language,", "formatting,", "how", "tests", "run,", "and", "data", "conventions", "(time",
+     "zones", "such", "as", "UTC,", "units,", "money", "in", "cents,", "naming)."),
+    ("A", "--keyword", "brings", "the", "rule", "back", "only", "when", "that", "exact", "word",
+     "is", "in", "the", "person's", "message,", "so", "a", "convention", "gets", "no", "keyword."),
+)
+
 
 class Parser(argparse.ArgumentParser):
     """An ArgumentParser that never echoes a rejected value: it names the option only."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.prog == "say-once add" and self.epilog is None:
+            self.epilog = "\n\n".join(" ".join(w) for w in _ADD_SCOPE_HELP)
 
     def error(self, message):
         m = re.match(r"argument ([^:]+):", message)

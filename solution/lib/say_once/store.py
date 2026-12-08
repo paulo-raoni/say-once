@@ -54,6 +54,21 @@ def stamp(now):
     return now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def scope_path_key(path):
+    """A path scope with its spelling removed, to compare two scopes: `src`, `src/`, `./src` and
+    `src/**` all give `src`. `src/*` and `srcx` stay different."""
+    text = re.sub(r"/{2,}", "/", str(path).replace("\\", "/"))
+    while text.startswith("./"):
+        text = text[2:]
+    while True:
+        if text.endswith("/**"):
+            text = text[:-3]
+        elif text.endswith("/") and len(text) > 1:
+            text = text[:-1]
+        else:
+            return text
+
+
 def is_global(rule):
     scope = rule.get("scope") or {}
     return not (scope.get("paths") or scope.get("commands") or scope.get("keywords"))
@@ -631,7 +646,8 @@ class Store(object):
             if is_global(rule) and is_global(other):
                 out.append(other)
                 continue
-            if (set(mine["paths"]) & set(theirs["paths"])
+            if ({scope_path_key(x) for x in mine["paths"]}
+                    & {scope_path_key(x) for x in theirs["paths"]}
                     or set(mine["commands"]) & set(theirs["commands"])
                     or {k.lower() for k in mine["keywords"]} & {k.lower() for k in theirs["keywords"]}):
                 out.append(other)
