@@ -142,3 +142,24 @@ decided (under delegation) to record one short shot.
    least 28 px, clear of the counter.
 After the fixes, repeat the look checks (one frame per scene at 640 wide, looked at one by one),
 then commit as a new commit, `docs: the demo edit shows whole lines`. Update the audit.
+
+## Revision 3 (author, after the independent frame review: personal data clean; this section wins)
+
+1. **Captions follow the picture.** Split each caption at its `/` marks and show each part from the
+   start of the element it talks about, never before. Today these run ahead of the picture:
+   - 1:12.8, "Working in the server" over the generated/ card;
+   - 1:18.7, "the moment Claude opens a generated file" over the server edit;
+   - 1:39.0, "In the next session" over `git merge`; add a small "new session" badge there, as in
+     job 1;
+   - 2:07.6, the whole scene-7 list sentence before its cards. Each list card appears with its
+     clause.
+2. **No half-cut line at a strip edge** (0:48-0:50 top and bottom, 1:56-1:58.7 bottom, 1:58.8
+   bottom, and the top edge touching the red-framed line). Move the crop edges to fall between
+   lines, with a few pixels of margin.
+3. **1:30.9-1:37.4.** End the scene-5 strip before "I saved both rules with say-once:", or show
+   the lines that follow it. Never stop on a colon.
+4. **Cross-fades.** Captions switch cleanly, with no frame showing two sentences.
+5. **Caption size.** Use one caption font size everywhere.
+Rebuild, look at every scene's first and last frame and one frame per caption part (at 640 wide,
+one by one), then commit as a new commit, `docs: demo captions follow the picture`. Update the
+audit.
