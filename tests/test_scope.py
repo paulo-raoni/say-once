@@ -179,7 +179,7 @@ class Hooks(ScopeCase):
         reason = out["permissionDecisionReason"]
         self.assertIn("say-once: before this, the rule for `api/**`: Every handler validates", reason)
         self.assertIn("why: bad input crashed production; the person, ", reason)
-        self.assertIn("id %s). This is a reminder, not a block: if your call follows the rule, make it again and it goes through." % rid, reason)
+        self.assertIn("id %s). This call was paused once so you see the rule; nothing is blocked. If it already follows the rule, make the same call again and it goes through." % rid, reason)
         self.assertEqual(self.pre("Write", file_path=path, content="y = 2\n"), {})
         c = Ctx(self.proj, os.path.join(self.data, os.listdir(self.data)[0]), UUID, None)
         self.assertTrue(scope.was_shown(c, rid))

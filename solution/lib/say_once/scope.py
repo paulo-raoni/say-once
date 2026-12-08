@@ -560,8 +560,9 @@ def body(rule, scrub=plain):
 
 
 def refusal_line(rule, scope, scrub=plain):
-    return ("say-once: before this, the rule for `%s`: %s. This is a reminder, not a block: "
-            "if your call follows the rule, make it again and it goes through."
+    return ("say-once: before this, the rule for `%s`: %s. This call was paused once so you see the "
+            "rule; nothing is blocked. If it already follows the rule, make the same call again and it "
+            "goes through."
             % (scrub(scope), body(rule, scrub)))
 
 
