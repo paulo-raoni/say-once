@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shlex
@@ -1608,12 +1609,14 @@ SELF_REFUSAL = ("say-once: the plugin's own data folder and code change only thr
                 "and `say-once`, never by editing them directly.")
 HOOK_REFUSAL = ("say-once: hooks run only from Claude Code itself, never from a Bash command. "
                 "Only the person lifts a block, with /say-once:unblock.")
-_EVENTS = (r"(?:UserPrompt\w*|Pre[A-Z]\w*|Post[A-Z]\w*|Session\w+|Stop|Subagent\w+|Notification|"
-           r"PermissionRequest|Compact\w*|Elicitation\w*|Teammate\w+|Task\w+|Config\w+)")
-# `say-once hook ...` by any path, and the word `hook` followed by a hook event name whatever the
-# program is called (a renamed copy, `run(['hook', 'UserPromptSubmit'])`).
-_HOOK_VERB = re.compile(r"(?:say-once|say_once_run\.py)['\"]?\s+['\"]?hook\b")
-_HOOK_EVENT = re.compile(r"\bhook\b[^\w\n]{0,8}" + _EVENTS + r"\b")
+_EVENT_NAMES = frozenset(n.lower() for n in (
+    "UserPromptSubmit", "UserPromptExpansion", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+    "PermissionRequest", "PermissionDenied", "Notification", "SubagentStart", "SubagentStop", "Stop",
+    "StopFailure", "TeammateIdle", "TaskCreated", "TaskCompleted", "SessionStart", "SessionEnd",
+    "PreCompact", "PostCompact", "Setup", "InstructionsLoaded", "ConfigChange", "CwdChanged",
+    "FileChanged", "WorktreeCreate", "WorktreeRemove", "Elicitation", "ElicitationResult"))
+_ENTRY_NAMES = ("say-once", "say_once_run.py")
+# A Python call that runs the entry point with `hook` is read on the raw text.
 _HOOK_CALL = re.compile(r"\b(?:run|main|run_hook|dispatch)\(\s*\[?\s*['\"]hook['\"]")
 _WORD_END = r"""(?=['"\s;|&)]|$)"""
 _VAR_DATA = re.compile(r"\$(?:\{(?:SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA)\}|(?:SAY_ONCE_DATA|"
@@ -1640,6 +1643,54 @@ def _contains(parent, child):
     return child == parent or child.startswith(parent + os.sep)
 
 
+_STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA|CLAUDE_CODE_SESSION_ID",
+                          re.I)
+_QUIET_REDIRECT = re.compile(r"\d*>&\d+|&>\s*/dev/null|\d*>>?\s*/dev/null")
+_WRITE_OR_SCRIPT = re.compile(
+    r"(?<![\w./-])(?:python[\d.]*|node(?:js)?|perl|ruby|php|tee|cp|mv|install|ln|dd|truncate)"
+    r"(?![\w-])|(?<![\w-])(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c|(?<![\w-])eval(?![\w-])"
+    r"|(?<![\w-])sed\s+(?:-\w+\s+)*(?:-\w*i|--in-place)|<<|>")
+
+
+def _names_state_with_write(command):
+    """A command naming the plugin's session state (the variables of the data folder or the session
+    id, or the lift key) together with a write or a script. A plain read (`echo $SAY_ONCE_DATA`,
+    `ls "$SAY_ONCE_DATA"`) is not."""
+    if not _STATE_NAMES.search(command):
+        return False
+    return bool(_WRITE_OR_SCRIPT.search(_QUIET_REDIRECT.sub(" ", command)))
+
+
+def _word_lists(command, depth=0):
+    """The shell words of each command in the text, and of each command it hands to a shell."""
+    lists = []
+    for tokens in scope.split_segments(command):
+        lists.append([t for t in tokens if isinstance(t, str)])
+    if depth < MAX_NESTING:
+        for inner in wrapped_texts(command):
+            lists += _word_lists(inner, depth + 1)
+    return lists
+
+
+def _runs_a_hook(command):
+    if _HOOK_CALL.search(command):
+        return True
+    for words in _word_lists(command):
+        for first, second in zip(words, words[1:]):
+            if second.lower() in _EVENT_NAMES and first == "hook":
+                return True
+            if first == "hook":
+                continue
+            if second == "hook" and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
+                return True
+    return False
+
+
+def _project_is_a_work_tree(project):
+    home = os.path.realpath(os.path.expanduser("~"))
+    return bool(project) and project != home and os.path.exists(os.path.join(project, ".git"))
+
+
 def _self_marked(text, ctx, bash):
     """The text with each named form of the plugin's data folder and code read as `.say-once`, or
     None when it names neither. `bash` also reads the state file names, and leaves the person's
@@ -1647,7 +1698,7 @@ def _self_marked(text, ctx, bash):
     data = os.environ.get("CLAUDE_PLUGIN_DATA") or ""
     root = plugin_root()
     project = os.path.realpath(ctx.root) if getattr(ctx, "root", None) else ""
-    guard_root = not (project and _contains(project, root))
+    guard_root = not (_project_is_a_work_tree(project) and _contains(project, root))
     if not data and not guard_root:
         return None
     home = os.path.expanduser("~")
@@ -1679,6 +1730,9 @@ def _self_marked(text, ctx, bash):
 def self_verdict(tool, tool_input, ctx):
     """The refusal for a hook run from Bash, or a write to the plugin's data folder or code."""
     if tool in FILE_TOOLS:
+        if "unblock_ok" in json.dumps({k: v for k, v in tool_input.items()
+                                       if k not in ("file_path", "notebook_path")}).lower():
+            return {"deny": SELF_REFUSAL}
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         if isinstance(path, str) and path:
             for candidate in _paths(path, ctx.root):
@@ -1690,8 +1744,10 @@ def self_verdict(tool, tool_input, ctx):
     if tool != "Bash" or not isinstance(command, str):
         return None
     flat = command.replace("\\\n", "")
-    if _HOOK_VERB.search(flat) or _HOOK_EVENT.search(flat) or _HOOK_CALL.search(flat):
+    if _runs_a_hook(flat):
         return {"deny": HOOK_REFUSAL}
+    if os.environ.get("CLAUDE_PLUGIN_DATA") and _names_state_with_write(flat):
+        return {"deny": SELF_REFUSAL}
     marked = _self_marked(flat, ctx, True)
     if marked is not None and bash_writes_store(marked):
         return {"deny": SELF_REFUSAL}

@@ -214,11 +214,15 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   saying so; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
-- Claude's own Bash and file calls are refused when they run `say-once hook`, or write to the plugin's
-  data folder or its code, in the forms say-once can read (named paths and variables, the plugin's own
-  entry point). A script that computes the path, Claude changing Claude Code's settings or disabling the
-  plugin, and any other program running as the same user can still change them. When the plugin lives
-  inside the project (`--plugin-dir`, `./try-plugin`), its code is not guarded, only its data folder.
+- Claude's own calls are refused when they run a hook (`say-once hook ...`, or `hook` followed by a hook
+  event name, in any program), write to the plugin's data folder or its code by a named path or by the
+  variables `$SAY_ONCE_DATA`, `$CLAUDE_PLUGIN_DATA` and `$CLAUDE_PLUGIN_ROOT`, or put the key `unblock_ok`,
+  or one of those variable names or `CLAUDE_CODE_SESSION_ID`, into a command that writes or runs a script.
+  Not refused: a script that builds the names in pieces, a `cd` into the folder and then a relative
+  write, Claude changing Claude Code's settings or disabling the plugin, and any other program running
+  as the same user. Also refused, a known false positive: reading the plugin or its data with `cp` or a
+  `python3` one-liner. When the plugin lives inside the project (`--plugin-dir`, `./try-plugin`), its
+  code is not guarded, only its data folder; a project that is the home folder never gets that exemption.
 
 **Native Windows** (needs Git for Windows; see Troubleshooting)
 - Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from

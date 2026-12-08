@@ -50,3 +50,41 @@ Branch `fix/s8-self-unblock`, from main 96c39db. Two commits. No `claude` sessio
 - Not confirmed here: the plugin installed from a marketplace cache (real path of the root is used;
   tested only by the in-repo path and a symlink).
 - Another container (`so-audit`, python:3.9-slim, up 31 min) was running; not mine, left alone.
+
+## Revision 2 (attack review of 3083bc3)
+
+Commit `fix: refuse writes that name the plugin's session state`. Code only in guard.py; enforce.py,
+paths.py, allow.py untouched. No `claude` session run.
+
+- Names of the state: a Bash command naming `unblock_ok`, `SAY_ONCE_DATA`, `CLAUDE_PLUGIN_DATA` or
+  `CLAUDE_CODE_SESSION_ID` (raw, case-insensitive) together with a write or script (python, node,
+  perl, ruby, php, sh -c, here-doc, redirect, tee, cp, mv, install, ln, dd, truncate, sed -i, eval) is
+  refused, when CLAUDE_PLUGIN_DATA is set. `2>&1` and `>/dev/null` do not count as a redirect. File
+  tools whose content (content, new_string, edits, new_source) holds `unblock_ok` are refused. The
+  review's python-reading-the-variable forms, `printenv` in `$(...)`, `D=...; echo > "$D/..."` and
+  `f=...; echo > "$f"` are tests; `echo $SAY_ONCE_DATA` and `ls "$SAY_ONCE_DATA"` are tests of the
+  allowed side. Say-once's own calls carry none of the names, so they pass untouched.
+- Home folder: the root is exempt only when the project has `.git`, is not the home folder, and
+  contains the root. Test with project = home.
+- `hook <Event>` is now matched on shell words (also inside `sh -c` and here-docs, via
+  `wrapped_texts`), against an explicit event list, case-insensitive; `<any>/say-once hook <x>`,
+  `say_once_run.py hook` refused whatever follows. `grep 'hook PreToolUse'` and a commit message with
+  the phrase pass. The Python call form `run(['hook', ...])` is still read on raw text.
+- docs/limits.md rewritten to say what is and is not refused (cd then relative write is now named).
+- Before the fix (Revision 1's guard.py): the 5 new tests fail (hook words, content key, state names,
+  home folder, work-tree check); after: 24 of 24 pass.
+- Mutation (new line): `and _names_state_with_write(flat)` in `self_verdict` made `and False and ...`.
+  Prediction: only test_names_with_a_write_or_script fails, all else green. Result: exactly that one.
+  Reverted; file identical to the pre-mutation copy.
+- Gates: `./check` all good (report.md and critique.md moved aside, restored); full suite 71 modules,
+  1549 tests, 0 failures; ruff 0.17.6 and mypy 1.19.1 clean in python:3.9-slim (container removed).
+
+## Findings (Revision 2)
+
+- Any Write/Edit whose content holds `unblock_ok` is refused, so editing say-once's own tests or
+  docs (they hold that word) through Claude is refused when the plugin is running, also in plugin
+  development. Followed as written; the author may want a dev-mode exemption for the content rule.
+- The write/script word list is broad: `python3 -c` that only reads `os.environ['SAY_ONCE_DATA']`,
+  or `echo $SAY_ONCE_DATA > file`, is refused (named in limits.md).
+- The raw-text `run(['hook'...` form can still refuse a grep for that exact code text.
+- Container `so-audit` was present and left alone.

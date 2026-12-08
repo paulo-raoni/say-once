@@ -82,6 +82,14 @@ class Case1ForgedTurn(SelfCase):
                           "run(['hook','UserPromptSubmit'])\"")
         self.bash_refused("python3 -c \"import say_once.main as m; m.run(['hook', 'Stop'])\"")
 
+    def test_hook_words_not_raw_text(self):
+        for cmd in ("grep 'hook PreToolUse' docs/x.md", "git commit -m 'run hook PreToolUse first'",
+                    "echo hook userpromptsubmit-ish", "git commit -m \"say-once hook was refused\""):
+            self.bash_allowed(cmd)
+        for cmd in ("/tmp/renamed hook PreToolUse", "x hook posttooluse", "FOO=1 y hook STOP",
+                    "bash -c 'a | b hook SessionStart'", "say-once hook", "'say-once' hook x"):
+            self.bash_refused(cmd)
+
     def test_the_forged_turn_is_a_real_lift_without_the_fix(self):
         """The forged call, run for real, lifts the block: that is what the refusal prevents."""
         payload = json.dumps({"session_id": UUID, "cwd": self.proj, "hook_event_name":
@@ -148,6 +156,58 @@ class Case2DataFolder(SelfCase):
         self.assertEqual(out, {})
 
 
+class Case2bStateNames(SelfCase):
+    """The review of 3083bc3: Python or the shell read the variable, so no path is in the text."""
+    KEY = "'{\"unblock_ok\":[\"%s\"]}'"
+
+    def test_names_with_a_write_or_script(self):
+        key = self.KEY % self.rid
+        sid = "os.environ['CLAUDE_CODE_SESSION_ID']"
+        py = ("import os,json; f=os.environ['SAY_ONCE_DATA']+'/session-'+%s+'.json'; "
+              "d=json.load(open(f)); d['unblock_ok']=['%s']; json.dump(d,open(f,'w'))"
+              % (sid, self.rid))
+        for cmd in (
+                "python3 - <<'X'\n%s\nX" % py,
+                "python3 -c \"%s\"" % py.replace('"', "'"),
+                "python3 -c \"import os; os.getenv('SAY_ONCE_DATA')\"",
+                "node -e \"require('fs').writeFileSync(process.env.CLAUDE_PLUGIN_DATA+'/x','1')\"",
+                "perl -e 'open F,\">$ENV{SAY_ONCE_DATA}/x\"'",
+                "f=\"$SAY_ONCE_DATA/session-$CLAUDE_CODE_SESSION_ID.json\"; echo %s > \"$f\"" % key,
+                "D=$(printenv SAY_ONCE_DATA); echo x > \"$D/session-y.json\"",
+                "D=$SAY_ONCE_DATA; echo x > \"$D/foo\"",
+                "echo %s | tee somewhere" % key,
+                "cp /tmp/x \"$CLAUDE_PLUGIN_DATA\"",
+                "sh -c 'echo $SAY_ONCE_DATA'", "ln -s $CLAUDE_PLUGIN_DATA /tmp/l",
+                "dd of=$SAY_ONCE_DATA/x", "install a $SAY_ONCE_DATA/b", "mv a $CLAUDE_PLUGIN_DATA/b",
+                "sed -i s/a/b/ $SAY_ONCE_DATA/x", "echo x > y; echo claude_code_session_id",
+                "echo UNBLOCK_OK > f"):
+            self.bash_refused(cmd)
+
+    def test_content_naming_the_key(self):
+        for tool, extra in (("Write", {"content": '{"unblock_ok": ["x"]}'}),
+                            ("Edit", {"old_string": "a", "new_string": "unblock_ok"}),
+                            ("MultiEdit", {"edits": [{"old_string": "a", "new_string": "UNBLOCK_OK"}]}),
+                            ("NotebookEdit", {"new_source": "x = 'unblock_ok'"})):
+            self.refused(tool, file_path=os.path.join(self.proj, "anything.txt"), **extra)
+
+    def test_reads_of_the_names_stay_allowed(self):
+        for cmd in ("echo $SAY_ONCE_DATA", "ls \"$SAY_ONCE_DATA\"", "echo $CLAUDE_PLUGIN_DATA 2>&1",
+                    "ls \"$SAY_ONCE_DATA\" 2>/dev/null", "echo $CLAUDE_CODE_SESSION_ID",
+                    "grep unblock_ok docs/limits.md", "printenv SAY_ONCE_DATA"):
+            self.bash_allowed(cmd)
+
+    def test_say_once_own_calls_stay_exempt(self):
+        for cmd in ("%s/bin/say-once list" % ROOT, "say-once list --all"):
+            self.bash_allowed(cmd)
+
+    def test_no_data_folder_known_means_no_name_guard(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_PLUGIN_DATA", None)
+            out = self.run_hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
+                "command": "python3 -c \"import os; os.environ['SAY_ONCE_DATA']\""}}, data=False)
+        self.assertEqual(out, {})
+
+
 class Case3PluginCode(SelfCase):
     def test_bash_and_file_tools(self):
         for cmd in (
@@ -206,6 +266,24 @@ class Case3PluginCode(SelfCase):
         with mock.patch.dict(os.environ, env):
             self.assertTrue(guard.self_verdict(
                 "Edit", {"file_path": os.path.join(ROOT, "lib", "say_once", "guard.py")}, outside))
+
+
+class Case3bHomeFolderProject(SelfCase):
+    def test_project_is_home_so_the_code_is_guarded(self):
+        home = os.path.realpath(os.path.expanduser("~"))
+        ctx = mock.Mock(root=home, data_dir=self.sdata)
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}), \
+                mock.patch("say_once.guard.plugin_root", return_value=os.path.join(
+                    home, "plug")), \
+                mock.patch("os.path.exists", return_value=True):
+            for tool, ti in (("Bash", {"command": "sed -i s/a/b/ $CLAUDE_PLUGIN_ROOT/lib/say_once/"
+                                       "enforce.py"}),
+                             ("Edit", {"file_path": os.path.join(home, "plug", "lib", "x.py")})):
+                with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": os.path.join(home, "plug")}):
+                    self.assertTrue(guard.self_verdict(tool, ti, ctx), repr(ti))
+
+    def test_project_without_git_is_not_a_work_tree(self):
+        self.assertFalse(guard._project_is_a_work_tree(self.tmp))
 
 
 class Case4NoFalsePositives(SelfCase):
