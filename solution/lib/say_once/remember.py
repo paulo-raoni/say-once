@@ -193,10 +193,10 @@ def _topic_lines(rules, env):
     kw.sort(key=lambda r: (r["said_at"], r["id"]), reverse=True)
     lines = []
     for r in kw[:TOPIC_MAX]:
-        text = " ".join(scrub(r["text"], env).split()).rstrip(".;")
+        text = " ".join(scrub(r["text"], env).split()).rstrip(".")
         if len(text) > TOPIC_TEXT_MAX:
             text = text[:TOPIC_TEXT_MAX - 3].rstrip() + "..."
-        words = ", ".join(scrub(k, env) for k in r["scope"]["keywords"])
+        words = ", ".join(" ".join(scrub(k, env).split()) for k in r["scope"]["keywords"])
         lines.append(("- " + " ".join((text + ";",) + _TOPIC_LABEL + (words,)))[:TOPIC_LINE_MAX])
     if lines:
         lines.insert(0, " ".join(_TOPIC_HEAD))
@@ -593,15 +593,13 @@ def on_SessionStart(payload, ctx):
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
                          % (r["text"], r["why"], common.who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
-    topics = _topic_lines(rules, secrets.load_env_values(ctx.root))
-    if topics:
-        parts.append("\n".join(topics))
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
             parts.append(BLOCK_DIFFERS)
-    return {"context": "\n\n".join(parts), "fields_scrubbed": True}
+    topics = _topic_lines(rules, secrets.load_env_values(ctx.root))
+    return {"context": "\n\n".join(parts), "last": "\n".join(topics), "fields_scrubbed": True}
 
 
 def own_commands():
