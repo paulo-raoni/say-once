@@ -281,6 +281,8 @@ freeze. Details in plan/s8/grading-3-triage.md.
 
 ## Video transcriber (2026-12-08, about 00:10 UTC): your OK before installing
 
+**Answered (owner, 2026-12-08):** not needed; the owner supplied word timestamps. Nothing installed.
+
 Word timestamps for your one-take narration need a transcriber; none is installed (no GPU here).
 Recommended: **whisper.cpp**, built from source from its official repository
 (github.com/ggml-org/whisper.cpp, MIT licence; needs only g++ and make, already present), with the
