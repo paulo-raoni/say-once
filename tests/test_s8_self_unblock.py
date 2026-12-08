@@ -6,6 +6,7 @@ must still hold. The forged-turn repro is also run for real, against the CLI.
 
 import glob
 import json
+import ntpath
 import os
 import subprocess
 import sys
@@ -682,6 +683,76 @@ class Case7MoreWriteToolsAndLookups(SelfCase):
             self.assertTrue(guard.bash_writes_store(cmd), cmd)
         for cmd in ("cat .say-once/rules.json", "curl http://x -o /tmp/y", "tar -tf a.tar"):
             self.assertFalse(guard.bash_writes_store(cmd), cmd)
+
+
+class _WindowsPath(object):
+    """`os.path` as a Windows machine answers it: ntpath, `~` read from USERPROFILE, and a real
+    path that turns the 8.3 form RUNNER~1 into the long name."""
+
+    def __getattr__(self, name):
+        return getattr(ntpath, name)
+
+    @staticmethod
+    def realpath(path, *args, **kwargs):
+        return ntpath.normpath(path).replace("RUNNER~1", "runneradmin")
+
+    @staticmethod
+    def expanduser(path):
+        if path == "~" or path.startswith(("~/", "~\\")):
+            return os.environ.get("USERPROFILE", "") + path[1:]
+        return path
+
+
+class _WindowsOs(object):
+    path = _WindowsPath()
+    sep = "\\"
+    altsep = "/"
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+
+class WindowsBashWords(unittest.TestCase):
+    """The guard run as on the Windows runners, on every OS: `os.path` is ntpath, the temp folder is
+    in 8.3 form, HOME is a Windows path or its /c/Users form (Git Bash), USERPROFILE another. The
+    commands are those of Case7MoreWriteToolsAndLookups that failed only on Windows."""
+
+    TMP = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\say-once-test-84y339m3"
+
+    class Ctx:
+        root = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\say-once-test-84y339m3\\proj"
+
+    def verdict(self, command, home, config=True):
+        env = {"HOME": home, "USERPROFILE": "C:\\Users\\runneradmin",
+               "CLAUDE_PLUGIN_ROOT": self.TMP + "\\home\\.claude\\plugins\\cache\\mkt\\say-once\\1.0.0",
+               "CLAUDE_PLUGIN_DATA": self.TMP + "\\data"}
+        if config:
+            env["CLAUDE_CONFIG_DIR"] = self.TMP + "\\home\\cfg"
+        with mock.patch.dict(os.environ, env), mock.patch.object(guard, "os", _WindowsOs()), \
+                mock.patch("say_once.guard.plugin_root", return_value=env["CLAUDE_PLUGIN_ROOT"]):
+            return guard.on_PreToolUse({"tool_name": "Bash", "tool_input": {"command": command},
+                                        "cwd": self.Ctx.root}, self.Ctx())
+
+    def homes(self):
+        return (self.TMP + "\\home", "/c/Users/RUNNER~1/AppData/Local/Temp/say-once-test-84y339m3/home")
+
+    def test_the_config_folder_in_tilde_form_with_forward_slashes(self):
+        for home in self.homes():
+            for cmd in ("sed -i s/a/b/ ~/cfg/plugins/cache/mkt/say-once/1.0.0/lib/say_once/enforce.py",
+                        "sed -i s/a/b/ $HOME/cfg/plugins/cache/mkt/say-once/1.0.0/bin/say-once",
+                        "rm -rf ${HOME}/cfg/plugins"):
+                self.assertIsNotNone(self.verdict(cmd, home), cmd)
+        self.assertIsNone(self.verdict("ls ~/cfg/plugins", self.homes()[0]))
+
+    def test_a_backslash_store_path_in_a_bash_word(self):
+        store = self.Ctx.root + "\\.say-once\\rules.json"
+        for home in self.homes():
+            for cmd in ("patch %s < x.diff" % store, "vim -c 'q!' %s" % store,
+                        "curl -o %s http://x/y" % store, "wget -O %s http://x/y" % store,
+                        "tar -xf a.tar -C %s" % store.rsplit("\\", 1)[0] + "\\.say-once",
+                        "echo x >| %s" % store, "rm %s" % store):
+                self.assertIsNotNone(self.verdict(cmd, home), cmd)
+        self.assertIsNone(self.verdict("cat %s" % store, self.homes()[0]))
 
 
 class WindowsPaths(unittest.TestCase):

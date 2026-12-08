@@ -28,7 +28,7 @@ _INSTRUCTION_SECRET_REFUSAL = (
 _TOO_NESTED = ("say-once: this command has too many nested commands (or one too long) to check "
                "for secrets. Split it into smaller commands and run them one at a time.")
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
-_STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
+_STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:[/\\]|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 # Shell splitters in this module: _SEGMENT_SPLIT (this one), _quote_aware_segments and Parsed. They
 # stay separate because each answers a different question and must not over- or under-split for
@@ -41,7 +41,7 @@ _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 # `.say-once` ends at a slash, a space, a quote, a backtick or `)` (the end of a substitution such
 # as $(echo .say-once)), or the end of the text.
-_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"`)]|$)")
+_STORE_IN_TEXT = re.compile(r"\.say-once(?:[/\\]|\s|['\"`)]|$)")
 _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -1685,13 +1685,15 @@ def _contains(parent, child):
     return b[:len(a)] == a and (bool(a) or child.startswith(("/", "\\")))
 
 
-def _folder_regex(folder):
+def _folder_regex(folder, end=None):
     """A pattern for the folder as written, whichever separator each side uses, any case, ended
-    where the word ends or a separator follows."""
+    where the word ends or a separator follows (or by `end`, a pattern, when given)."""
     parts = _parts(folder)
     lead = r"[/\\]+" if folder.startswith(("/", "\\")) else ""
-    return re.compile(lead + r"[/\\]+".join(re.escape(p) for p in parts)
-                      + r"((?:[/\\][^\s'\";|&)`]*)?)(?=['\"\s;|&)`]|$)", re.I)
+    body = lead + r"[/\\]+".join(re.escape(p) for p in parts)
+    if end:
+        return re.compile(body + end, re.I)
+    return re.compile(body + r"((?:[/\\][^\s'\";|&)`]*)?)(?=['\"\s;|&)`]|$)", re.I)
 
 
 _STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA", re.I)
@@ -1767,11 +1769,18 @@ def _config_dir_path(command):
     forms = {value.rstrip("/\\"), os.path.realpath(value).rstrip("/\\")}
     home = _home().rstrip("/\\")
     for f in list(forms):
-        if home and _contains(home, f) and f.lower() != home.lower():
-            tail = f[len(home):]
-            forms |= {"~" + tail, "$HOME" + tail, "${HOME}" + tail}
-    return any(re.search(re.escape(f) + r"""['"]?[/\\]+['"]?plugins""", command, re.I)
-               for f in forms)
+        if home and _contains(_drive_form(home), _drive_form(f)) \
+                and _parts(_drive_form(f)) != _parts(_drive_form(home)):
+            tail = _parts(f)[len(_parts(home)):]
+            for head in ("~", "$HOME", "${HOME}"):
+                forms.add("/".join([head] + tail))
+    return any(_folder_regex(f, r"""['"]?[/\\]+['"]?plugins""").search(command) for f in forms)
+
+
+def _drive_form(path):
+    """A Git Bash drive path (`/c/Users/x`) as the Windows form (`C:\\Users\\x`), so both compare."""
+    m = re.match(r"^/([A-Za-z])(?:/|$)(.*)", path or "")
+    return "%s:\\%s" % (m.group(1).upper(), m.group(2).replace("/", "\\")) if m else path
 
 
 def _py_builds_a_plugin_path(text):
