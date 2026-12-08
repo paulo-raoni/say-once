@@ -60,3 +60,24 @@ docs/*.md). Executor: Sonnet. After the feature freeze; owner-approved as docs-o
    limit`. No attribution, no push, no stash, no worklog entries. Never edit or delete TASK.md.
 6. **Audit** at `plan/s8/readme-extensions/audit.md`: each claim added, with its source (facts.md
    section or plan/look.md line).
+
+
+## Revision 1 (author, after reading the diff; this section wins)
+
+The "about 85 lines" cap in step 4 was the author's mistake: drop it. The README may grow by the
+new lines. Restore, word for word as on main (`git show main:README.md`), everything that was only
+reshaped to fit:
+- the rules.png image under step 3;
+- "## What it writes" as its three bullets and its paragraph;
+- "## Limits" with all three bullets (the always-obeyed command rule included) and "Keep only rules
+  in `.say-once/`...";
+- "## Troubleshooting" with its "**Without Python 3.9+:**" paragraph;
+- the "More" link list;
+- the Windows requirement sentence exactly as on main, "(the Native Windows group)" included.
+Keep only these changes:
+- the one-line in-session install;
+- the Extensions table;
+- the removal of the sentence "Lines you already wrote in CLAUDE.md that forbid a command or path in
+  backquotes are enforced too." (now a table row).
+Check with `git diff main -- README.md`: only those three changes remain. docs/ changes stay. A new
+commit, `docs: keep the README as it was around the new table`. Update the audit.
