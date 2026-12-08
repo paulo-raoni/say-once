@@ -230,7 +230,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 ## Troubleshooting
 
-- **Needs:** macOS, Linux, or native Windows with Git for Windows (its Git Bash runs the hooks; if Git is in an unusual place, Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` points to `bash.exe`), and Python 3.9 or later. On native Windows the wrapper tries `py -3`, `python`, then `python3` on the PATH that Git Bash sees, and skips a `python` or `python3` in a `WindowsApps` folder (where the Microsoft Store's stub lives, and also a Store-installed Python's aliases, so install Python from python.org, which brings `py`); this has not been run inside Claude Code on Windows yet. Files are locked with `fcntl` on macOS and Linux and `msvcrt` on Windows. On Linux, `python3` must be
+- **Needs:** macOS, Linux, or native Windows with Git for Windows (its Git Bash runs the hooks; if Git is in an unusual place, Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` points to `bash.exe`), and Python 3.9 or later. On native Windows the wrapper tries `py -3`, `python`, then `python3` on the PATH that Git Bash sees, and skips a `python` or `python3` in a `WindowsApps` folder (where the Microsoft Store's stub lives, and also a Store-installed Python's aliases, so install Python from python.org, which brings `py`); this was checked by hand inside Claude Code on one Windows machine (see [Verified](verified.md)). Files are locked with `fcntl` on macOS and Linux and `msvcrt` on Windows. On Linux, `python3` must be
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
