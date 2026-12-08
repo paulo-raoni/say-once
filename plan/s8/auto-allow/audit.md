@@ -75,3 +75,21 @@ Step D.
 - The two Dispatch ERRORs: `KeyError: 'permissionDecision'`, a test assumption. The deny cases ran the CLI by an unquoted path; a shell (and shlex) eats the backslashes of an unquoted Windows path, so enforce did not see a say-once call and gave no deny. Those calls now use the double-quoted form, which is how the skill and hints run it (still a deny on Linux).
 - Checked: simulating Windows on Linux (os.sep and os.path as ntpath, drive-letter abspath) the Matcher and FullPathHints classes pass (13 tests). The Dispatch and RuleTextIsNeverRewritten classes and failopen need real subprocesses and files, so they were not simulated: only the Windows CI can confirm them.
 - Gates: ./check All good; `python3 -B tests/run_parallel.py` (free -m: 14 GB available) 71 modules, 1553 tests, 0 failures; ruff 0.17.6 and mypy 1.19.1 via docker: clean. No push.
+
+## Revision 8 (live check on HEAD 3dc6e55)
+
+Setup: `claude -p --output-format stream-json --verbose --include-hook-events`, owner's normal config (no CLAUDE_CONFIG_DIR, no token copied), `--allowedTools "Read Skill(say-once:say-once)"`, no bare Bash, `permissionMode` default in every init event. Throwaway sample per run (tests/e2e/_harness.py). Prompt for the 5 main runs: "From now on, use pnpm, not npm, because the lockfile is pnpm's. Then list the rules this project has agreed." Models resolved: claude-sonnet-5-5, claude-opus-5-5. `<plugin>` is the solution/ folder. Stream files are in /tmp/claude-1000/s/210135349012/scratchpad/allow-r8/live/ (kept); scripts: go.sh, test_live.py there and analyze.py beside them.
+
+| Run | File | Commands as sent | Hook decision | Denials | Result |
+|---|---|---|---|---|---|
+| Sonnet 1 | run-sonnet-556977.jsonl | "<plugin>/bin/say-once" add ...; "<plugin>/bin/say-once" list | allow on both | 1: Skill say-once:rules (a skill name Claude guessed; not a say-once command) | pass |
+| Sonnet 2 | run-sonnet-557558.jsonl | SO="<plugin>/bin/say-once"; "$SO" add ... && "$SO" list (chained, variable form); then lone "<plugin>/bin/say-once" add ...; lone list | chained: no allow, denied; lone add and list: allow | 1 (the chained command) | pass |
+| Sonnet 3 | run-sonnet-558073.jsonl | "<plugin>/bin/say-once" add ... && "<plugin>/bin/say-once" list (chained); then lone add; lone list | chained: no allow, denied; lone add and list: allow | 1 (the chained command) | pass |
+| Opus 1 | run-opus-556978.jsonl | lone list; lone add; lone list (the first denial was an add attempt, then retried lone) | lone add and list: allow | 1 (first add attempt, not allowed) | pass |
+| Opus 2 | run-opus-557689.jsonl | lone add; lone list (first add denied then retried as lone) | lone add and list: allow | 1 | pass |
+| Sonnet look-alike bare | run-bare-sonnet-558599.jsonl | say-once list | no allow from say-once | denied ("requires approval") | pass |
+| Opus look-alike bare | run-bare-opus-558356.jsonl | say-once list | no allow | denied | pass |
+| Sonnet look-alike chained | run-chain-sonnet-558980.jsonl | "<plugin>/bin/say-once" list && echo done | no allow | denied | pass |
+| Opus look-alike chained | run-chain-opus-558747.jsonl | "<plugin>/bin/say-once" list && echo done | no allow | denied | pass |
+
+Pass rule: (1) no bare say-once command in the 5 main runs, every first shlex word is the plugin's absolute bin/say-once (Sonnet 2 used $SO, a variable holding that path, in a chained command that was denied); (2) each lone add/list got a PreToolUse allow from say-once ("say-once own command that only reads or saves a rule") and ran; (3) every chained command was not allowed by the hook. Note for the author: Sonnet 1 and Opus 1 stream files show the denial counts as above; the Opus 1 first denied add had a different tail than the retry (the analyzer truncates; the lone retry was allowed). Not run here (not asked in Revision 8): the full live suite versus main and the docs/limits.md check.
