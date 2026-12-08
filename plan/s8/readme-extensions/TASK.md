@@ -1,0 +1,62 @@
+# Task: README extensions table, install forms verified, subagent limit
+
+Branch `docs/s8-readme-extensions`, worktree `.worktrees/readme-extensions`. Docs only (README.md,
+docs/*.md). Executor: Sonnet. After the feature freeze; owner-approved as docs-only.
+
+## Why (owner, 2026-12-08)
+
+1. In-session install forms: if both forms work, mark them verified in the README and
+   docs/verified.md. Both worked (see `plan/look.md`, "Verified (2026-12-08 ...)": exact outputs,
+   Claude Code 2.1.339).
+2. Add a short "Extensions" table to the README, with an "In the video" column. List:
+   - the extensions in docs/storage.md "Extensions";
+   - the enforcing of rules already written in CLAUDE.md;
+   - the re-serving of rules after compaction.
+   expire.py and remember.py handle `source=compact`: say it, as checked.
+3. Subagents: write one line in docs/limits.md for what does not reach a subagent's tool calls.
+   This is not a feature.
+(The video link goes near the top later, when the owner uploads it. Do not add a placeholder.)
+
+## Facts (read them all, cite nothing beyond them)
+
+- `plan/s8/readme-extensions/facts.md`: compaction (§1), subagents (§2), hand-written CLAUDE.md
+  rules (§3), the extension names (§4).
+- `plan/s8/video/script-check.md`: what the video shows, with timestamps, including its last
+  section "v2 audio kept, fixed on screen".
+- The video shows these in footage:
+  - job 4, a failing command turned into an instruction;
+  - job 6, an instruction backed by a check (strikes typed by hand).
+  It names, on a card only, "Enforces simple rules already in your CLAUDE.md". It does not show
+  compaction or "retire instructions that never matter".
+
+## What to do
+
+1. **Install.** In `README.md`, the Install section may mention the in-session form in one line
+   (`/plugin marketplace add paulo-raoni/say-once`, then `/plugin install say-once@say-once`) as
+   verified. Keep the shell form first. In `docs/verified.md`:
+   - move "The in-session `/plugin` install forms" from not verified to verified (2.1.339, by an
+     agent on the owner's config, once);
+   - rewrite line 24's "Not verified yet" paragraph. Only `/plugin marketplace add` then
+     `/plugin install say-once@say-once` was run. If line 25 lists another form
+     (`--marketplace`), keep that one as not verified.
+2. **Extensions table** in `README.md`, after the six-jobs table. Columns: Extension | What it
+   does | In the video. Rows:
+   - the three from docs/storage.md, by their names there;
+   - "Enforce rules already written in CLAUDE.md": only lines that ban a backticked command or
+     path, or say "use X, not Y"; struck, then blocked after two breaks;
+   - "Rules come back after a compaction": the rules marked as already shown are cleared, so a
+     scoped rule is refused or reminded again; unscoped rules missing from the CLAUDE.md block
+     are listed again; CLAUDE.md itself is reloaded by Claude Code.
+   "In the video" is "yes (job N)", "named on a card", or "no", exactly per the facts above. Each
+   row is one short line. Link docs/storage.md#extensions.
+3. **docs/limits.md**: one line in Known limits on subagents, from facts.md §2:
+   - blocks and path refusals apply to a subagent's tool calls;
+   - keyword reminders (they fire on the person's prompt) and the Stop "save it" note do not;
+   - whether a subagent shares the session's "already shown" marks is not verified.
+   Plain words.
+4. **README length.** The README stays short: about 85 lines or less. Check the six-jobs table is
+   untouched.
+5. **Gates:** `./check`. One commit, `docs: extensions table, install forms verified, subagent
+   limit`. No attribution, no push, no stash, no worklog entries. Never edit or delete TASK.md.
+6. **Audit** at `plan/s8/readme-extensions/audit.md`: each claim added, with its source (facts.md
+   section or plan/look.md line).

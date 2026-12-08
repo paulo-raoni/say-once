@@ -13,7 +13,23 @@ say-once@say-once (scope: user)" and `claude plugin list` showed it enabled:
 - `claude plugin marketplace add paulo-raoni/say-once`, then `claude plugin install say-once@say-once`;
 - `claude plugin install say-once --marketplace paulo-raoni/say-once`.
 
-Not verified: the two in-session forms below. Run them in an empty folder:
+**Verified (2026-12-08, by an agent on the owner's normal config, with the owner's leave to trust
+/tmp/look-install only; Claude Code 2.1.339):** both in-session forms work.
+- Folder trust: "Quick safety check: Is this a project you created or one you trust?", answered
+  "Yes, I trust this folder" (the only approval).
+- `/plugin marketplace add paulo-raoni/say-once`: "Added marketplace: say-once", then plugins were
+  reloaded on their own.
+- `/plugin install say-once@say-once`: a scope menu (user, project, local); user chosen; "✓ Installed
+  say-once. Plugin is now active." No restart note.
+- `/exit`, a new session, typing `/say-once` lists `/say-once:say-once`, `:rules`, `:forget` and
+  `:status`; `/say-once:rules` answered "This project has no active rules saved yet."
+- An unrelated "Teach auto mode about your environment?" prompt then appeared; it was declined.
+- Afterwards say-once was uninstalled and its marketplace removed, as before the check;
+  /tmp/look-install and the tmux session are gone. The trusted-folder entry for /tmp/look-install
+  stays in the owner's `~/.claude.json`. `cc-plugin-easel@builtin` appeared in the plugin list during
+  the check; it is a Claude Code built-in, not installed by the check.
+
+The steps as written for the owner:
 
 1. `mkdir /tmp/look-install && cd /tmp/look-install && claude`. If say-once is already installed
    for your user, uninstall it first (`claude plugin uninstall say-once@say-once`), so the test
