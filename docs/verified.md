@@ -17,7 +17,7 @@ Both shell forms were run for real on Claude Code 2.1.336 and 2.1.337, with an e
 `CLAUDE_CONFIG_DIR` and no sign-in. Each said "Successfully installed plugin: say-once@say-once
 (scope: user)", and `claude plugin list` showed it enabled.
 
-- One line (verified): `claude plugin install say-once --marketplace paulo-raoni/say-once`
+- One line (verified; run again on Claude Code 2.1.339 on an empty config with no sign-in): `claude plugin install say-once --marketplace paulo-raoni/say-once`
 - Two steps (verified): `claude plugin marketplace add paulo-raoni/say-once`, then
   `claude plugin install say-once@say-once`
 
@@ -25,6 +25,12 @@ In-session (verified once, Claude Code 2.1.339, by an agent on the owner's confi
 add paulo-raoni/say-once` added the marketplace, then `/plugin install say-once@say-once` installed it
 (user scope) and it was active in a new session. Not verified: `/plugin install say-once --marketplace
 paulo-raoni/say-once`; use the other forms. Native Windows is in the table above: it needs Git for Windows and was checked by hand inside Claude Code on one machine (jobs 1, 2, 5 and 6 and secrets); WSL2 also works.
+
+## Compaction, live
+
+Claude Code 2.1.339, 2026-12-08: `claude -p --resume <id> "/compact"` on a session that had a reminder
+shown. SessionStart got source=compact and cleared the shown marks; the next Write in the resumed
+session was reminded again.
 
 ## Blind gradings
 
@@ -38,6 +44,8 @@ run before the fixes of PRs #53 to #57; neither was run again. Claude Code versi
 | Second grading | 9 | 11 |
 
 The secrets check passed on both models in both gradings.
+
+Blind grading 4 (2026-12-07, `plan/s8/blind-grading-4.md`): Sonnet 5.5 12 of 18, Opus 5.5 14 of 18; the secrets check passed.
 
 Tests: the fast suite is 1,513 tests in 69 modules (19 skipped on Linux), run in CI on Ubuntu, macOS and Windows (Windows is informational), Python 3.9 to 3.13. The fast tests run in about 22 seconds on a 14-core machine with the parallel runner
 (`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
