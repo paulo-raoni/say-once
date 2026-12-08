@@ -5,6 +5,24 @@
 
 # say-once (paulo-raoni/say-once)
 
+Say a decision once, and Claude keeps it: who said it, when and why, brought back where it applies.
+
+[![Watch the 2:32 demo](https://img.youtube.com/vi/5sRC911s6d0/maxresdefault.jpg)](https://youtu.be/5sRC911s6d0)
+
+[Watch the 2:32 demo (YouTube)](https://youtu.be/5sRC911s6d0)
+
+<sub>Narrated by me. Edited with Claude Code and ffmpeg, following my own editing guidelines; every terminal shot is a real recording.</sub>
+
+![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
+
+*Recorded with vhs from real sessions; waits cut.*
+
+| Without say-once | With say-once |
+|---|---|
+| You repeat the decision every session. | You say it once; it is saved with who, when and why. |
+| Claude forgets the rule where it matters. | The rule comes back when Claude works where it applies. |
+| The same mistake comes back. | A rule that keeps being broken becomes a block only you can lift. |
+
 ![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB)
 ![No network](https://img.shields.io/badge/network-none-2EA44F)
@@ -14,16 +32,6 @@
 You say a decision once ("from now on we use pnpm, because the lockfile is shared") and Claude keeps
 it: say-once saves the rule with who said it, when and why, brings it back where it applies, and
 turns a rule that keeps being broken into a block that only you can lift.
-
-![A rule saved in one session, then a refused write in a new one](docs/img/hero.gif)
-
-*Recorded with vhs from real sessions; waits cut.*
-
-[![Watch the 2:32 demo](https://img.youtube.com/vi/5sRC911s6d0/maxresdefault.jpg)](https://youtu.be/5sRC911s6d0)
-
-[Watch the 2:32 demo (YouTube)](https://youtu.be/5sRC911s6d0)
-
-<sub>Narrated by me. Edited with Claude Code and ffmpeg, following my own editing guidelines; every terminal shot is a real recording.</sub>
 
 ## Install
 
@@ -48,6 +56,12 @@ Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
 3. Run `/say-once:rules` to see the rule, who said it, when and why.
 
    ![The output of /say-once:rules](docs/img/rules.png)
+
+   Claude answers (recorded 2026-12-08, `claude -p` on Sonnet 5.5, in a throwaway project):
+
+   ```
+   Saved the rule: use pnpm, not npm or yarn, because the lockfile is shared. I'll use pnpm for any install or script commands from here on.
+   ```
 
 ## The six jobs
 
@@ -78,10 +92,21 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 | What | Result |
 |---|---|
-| Blind grading 4 (2026-12-07) | Sonnet 12/18, Opus 14/18; secrets check passed |
 | Fast suite | 1,513 tests in 69 modules, 0 failures, 19 skipped, 31.3 s |
 | CI | 16 jobs: a lint job (ruff and mypy), then Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #125 (2026-12-08) succeeded |
+| Secrets check | Passed on both models in blind grading 4 |
 | Hook time | Median 107-125 ms per hook, slowest run 148 ms (wall time including process start; 20 runs each, 14-CPU machine, Python 3.14.4) |
+| Strict internal blind grading on unseen tasks (grading 4, 2026-12-07) | Sonnet 12/18, Opus 14/18 |
+
+The grading: a fresh Opus that wrote none of the plugin ran a fixed battery of tasks it had not seen on a
+test project, and scored each of the six jobs from 0 to 3 (so 18 is the most); noise or a missing who, when
+or why caps a job at 2 ([results](plan/s8/blind-grading-4.md)).
+
+## Why this design
+
+- Its own small store: one JSON file per rule, with who, when and why ([storage](docs/storage.md), [ADR 0003](docs/adr/0003-one-json-file-per-rule-committed.md)).
+- Hooks instead of model calls: it works from Claude Code's hooks and calls no model ([ADR 0001](docs/adr/0001-no-model-or-network-calls.md)).
+- Local only: no network calls, nothing leaves your machine ([Network](docs/storage.md#network)).
 
 ## What it writes
 
