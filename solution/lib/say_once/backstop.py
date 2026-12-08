@@ -418,7 +418,7 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
             if pk not in files and not _inside(path, root):
                 files[pk] = entry
     book.files = files
-    for pk, entry in files.items():
+    for _pk, entry in files.items():
         path = entry.get("path", "")
         inside = _inside(path, root)
         for hit in entry.get("hits", []):

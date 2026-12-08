@@ -15,7 +15,6 @@ import re
 import shlex
 
 from say_once import common, expire, scope, secrets, state, usage
-from say_once import store as store_mod
 
 FAILED = "failed"
 REFUSED = "fails_refused"
@@ -693,7 +692,7 @@ def on_PreToolUse(payload, ctx):
             # joined line as a secret phrase and hides the reason. The line then passes on
             # without the prose pass, which is what "fields_scrubbed" says.
             env = secrets.load_env_values(ctx.root)
-            field = lambda t: secrets.scrub(t, env)[0]  # noqa: E731
+            field = lambda t, env=env: secrets.scrub(t, env)[0]  # noqa: E731
             line = DENY % (
                 field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
                 field(common.who(rule)), rule["said_at"][:10], rule["id"], rule["id"],

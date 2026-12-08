@@ -1568,7 +1568,7 @@ def _copied_secret(bash, form, ctx):
     # a top-level import changes which modules load, and so what secrets.own_text returns.
     from say_once import backstop
     env_values = secrets.load_env_values(ctx.root) if ctx.root else []
-    read = count = 0
+    read = 0
     sources = bash.sources(form)
     if bash.unread is not None:
         return {"deny": _UNREAD_REFUSAL % unquote(bash.unread[0])}

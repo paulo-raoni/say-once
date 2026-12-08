@@ -882,7 +882,7 @@ def _find_removals(words, cwd, files):
     if not tests:
         return []
     hit = []
-    for real, rel in files:
+    for real, _rel in files:
         for start in starts or ["."]:
             base = _real(start, cwd)
             if real != base and not real.startswith(base.rstrip(os.sep) + os.sep):
