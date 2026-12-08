@@ -1598,11 +1598,38 @@ def _copied_secret(bash, form, ctx):
     return None
 
 
+# ------------------------------------------------ the plugin's own data folder and code
+# Claude must not lift a block by forging a prompt through `say-once hook`.
+
+HOOK_REFUSAL = ("say-once: hooks run only from Claude Code itself, never from a Bash command. "
+                "Only the person lifts a block, with /say-once:unblock.")
+_EVENTS = (r"(?:UserPrompt\w*|Pre[A-Z]\w*|Post[A-Z]\w*|Session\w+|Stop|Subagent\w+|Notification|"
+           r"PermissionRequest|Compact\w*|Elicitation\w*|Teammate\w+|Task\w+|Config\w+)")
+# `say-once hook ...` by any path, and the word `hook` followed by a hook event name whatever the
+# program is called (a renamed copy, `run(['hook', 'UserPromptSubmit'])`).
+_HOOK_VERB = re.compile(r"(?:say-once|say_once_run\.py)['\"]?\s+['\"]?hook\b")
+_HOOK_EVENT = re.compile(r"\bhook\b[^\w\n]{0,8}" + _EVENTS + r"\b")
+_HOOK_CALL = re.compile(r"\b(?:run|main|run_hook|dispatch)\(\s*\[?\s*['\"]hook['\"]")
+
+def self_verdict(tool, tool_input, ctx):
+    """The refusal for a hook run from Bash."""
+    command = tool_input.get("command")
+    if tool != "Bash" or not isinstance(command, str):
+        return None
+    flat = command.replace("\\\n", "")
+    if _HOOK_VERB.search(flat) or _HOOK_EVENT.search(flat) or _HOOK_CALL.search(flat):
+        return {"deny": HOOK_REFUSAL}
+    return None
+
+
 def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     tool = payload.get("tool_name")
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
+    self_deny = self_verdict(tool, tool_input, ctx)
+    if self_deny:
+        return self_deny
     if tool in FILE_TOOLS:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         if not isinstance(path, str):
