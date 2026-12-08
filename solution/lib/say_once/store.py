@@ -112,7 +112,7 @@ def _date(value, field):
     try:
         datetime.date.fromisoformat(value)
     except ValueError:
-        raise RuleError("%s must be a real date" % field)
+        raise RuleError("%s must be a real date" % field) from None
     return value
 
 
@@ -356,7 +356,7 @@ def scrub_record(rec, env_values, trusted=None):
         try:
             rec = json.loads(clean)
         except ValueError:
-            raise RuleError("a secret could not be removed cleanly: rephrase the rule")
+            raise RuleError("a secret could not be removed cleanly: rephrase the rule") from None
     _put_system(rec, system)
     return validate(rec), sorted(hits)
 
