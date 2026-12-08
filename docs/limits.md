@@ -161,6 +161,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A value after a `--password`-style flag that is a plain word, a number of 1 to 3 digits or a
   placeholder is not redacted. A secret `.env` value under 4 characters glued to other letters is
   not redacted either.
+- A `.env` file is read as UTF-8, UTF-16 LE or UTF-16 BE by its byte-order mark; UTF-16 without a mark and UTF-32 are not read, so their values are not collected.
 - A `.env` value that is a plain word of up to 16 letters, or a number, under a key that does not
   look secret is kept, so such a word can reach CLAUDE.md through `echo`. A letters-only value under 6
   letters under a key that looks secret only through a short ending such as PW or PIN is kept. Both
@@ -214,6 +215,42 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   saying so; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
+- Claude's own calls are refused when they run a hook (`say-once hook ...`, `hook` followed by a hook
+  event name in any program, or the same two words as neighbouring strings in a Python argument list),
+  run `say-once unblock` through such a list, write to the plugin's data folder or its code by a named
+  path, by the variables `$SAY_ONCE_DATA`, `$CLAUDE_PLUGIN_DATA` and `$CLAUDE_PLUGIN_ROOT`, by the plugin
+  cache (`.claude/plugins`, or `$CLAUDE_CONFIG_DIR/plugins`, with globs, `~` or `$HOME`) or by a
+  `$(command -v say-once)` lookup, or put the key `unblock_ok`, or one of the two data variables, into a
+  command that writes or runs a script. A Python script that holds `'.claude'` and `'plugins'` (or
+  `'plugins'` and `'data'`) as separate strings together with a write is refused too. A file Claude
+  writes is checked the same way, and also refused when it holds `say-once unblock`. The person's own
+  `say-once ...` call, by its full path too, is never a plugin write, whatever its arguments; a
+  redirect or a second command on the same line is judged on its own.
+  The write tools read are the shell's redirects (`>`, `>>`, `>|`), `tee`, `cp`, `mv`, `rm`, `sed -i`,
+  `patch`, `curl -o`, `wget`, `tar -x`, `unzip`, `ex`, `vi` and `vim`, `find -exec` or `-delete`, and
+  Python or node code that writes. A `find` by the name `say-once` or `say_once` with an action, or
+  piped to `xargs` with a write tool, is refused, and so is a script that writes and names
+  `which('say-once')`, a string with `say_once` or `enforce.py`, or reads `CLAUDE_CONFIG_DIR` from the
+  environment. A read that only goes to a file (`cat x > f`, `ls d > f`, `grep p . > f`) and a
+  `git commit -m` message are allowed; the redirect target is judged on its own.
+- Not caught, by kind:
+  - A name or key built from pieces or encoded: `'unblock'+'_ok'`, `\x5f`, base64, a path put together
+    in a shell variable, the `say-once` name held in a variable, a `cd` into the folder and then a
+    relative write.
+  - A lookup through a tool not listed above (`locate`, `fd`, `ls -R` piped to a script of Claude's own),
+    or a script file Claude already ran.
+  - Claude changing Claude Code's settings or disabling the plugin, and any program running as the same
+    user, which can always change the plugin and its data: say-once stops Claude's own tool calls doing
+    so, not other programs.
+  - An in-place editor or formatter the guard does not know: `awk -i inplace` (and `gawk`),
+    `emacs --batch`, `black`, `prettier --write`. The guard reads only the write tools it knows, so
+    another one can change the plugin's code or `.say-once/` (the latter also on earlier versions).
+- Known false positives: reading the plugin or its data with `cp` or a `python3` one-liner, a Python
+  or node file that writes and holds `say_once`, `enforce.py` or those path strings for another reason,
+  a `find` by the name `say-once` with `-exec` of a reader, and a file that holds `say-once unblock`
+  (a README, say). When the plugin lives inside the project's git work tree (`--plugin-dir`,
+  `./try-plugin`), its code is not guarded and may hold `unblock_ok`, only its data folder is guarded; a
+  project that is the home folder, or a plugin under `~/.claude`, never gets that exemption.
 
 **Native Windows** (needs Git for Windows; see Troubleshooting)
 - Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from
