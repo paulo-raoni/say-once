@@ -7,6 +7,7 @@ the entry exits 87 (too old). PATH holds only the fakes and the tools the wrappe
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -50,6 +51,16 @@ exit 0
 
 def ENTRY_UNDER_ROOT(root):
     return os.path.join(os.path.realpath(root), "lib", "say_once_run.py")
+
+
+def same_form(line):
+    """One path form for a logged argv line, applied to the expected and the logged line alike:
+    under Git Bash the fake sees `/c/Users/x` where the test holds `C:\\Users\\x`, and the prefix
+    joins its folder with `/`. Backslashes become `/` and a leading `/c/` becomes `c:/`, drive
+    letter lower-cased; every word of the argv is still compared."""
+    line = line.replace("\\", "/")
+    line = re.sub(r"(^|[\s=])/([A-Za-z])/", lambda m: m.group(1) + m.group(2) + ":/", line)
+    return re.sub(r"(^|[\s=])([A-Za-z]):/", lambda m: m.group(1) + m.group(2).lower() + ":/", line)
 
 
 def fake_argv(argv):
@@ -127,9 +138,9 @@ class WinWrapper(unittest.TestCase):
         r = self.run_w("status")
         self.assertEqual(r.returncode, 0, r.stderr)
         # CLAUDE_PLUGIN_DATA is absolute here: the cache folder is passed, not -B.
-        self.assertEqual(self.lines(), [
+        self.assertEqual([same_form(l) for l in self.lines()], [same_form(
             "py -3 -s -E -X pycache_prefix=%s %s status" % (
-                os.path.join(self.tmp, "d", "pycache"), ENTRY_UNDER_ROOT(self.root))])
+                os.path.join(self.tmp, "d", "pycache"), ENTRY_UNDER_ROOT(self.root)))])
         self.assertNotEqual(r.stdout, STATUS_OFF)
 
     def test_no_data_folder_keeps_dash_b(self):
@@ -141,7 +152,8 @@ class WinWrapper(unittest.TestCase):
             os.path.exists(self.log) and os.remove(self.log)
             r = self.run_w("status", data=value)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.lines(), ["py -3 -s -E -B %s status" % ENTRY_UNDER_ROOT(self.root)],
+            self.assertEqual([same_form(l) for l in self.lines()],
+                             [same_form("py -3 -s -E -B %s status" % ENTRY_UNDER_ROOT(self.root))],
                              value)
 
     def test_windows_drive_paths_pass_the_prefix(self):
@@ -153,8 +165,9 @@ class WinWrapper(unittest.TestCase):
             os.path.exists(self.log) and os.remove(self.log)
             r = self.run_w("status", data=value)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(self.lines(), ["py -3 -s -E -X pycache_prefix=%s %s status" % (
-                want, ENTRY_UNDER_ROOT(self.root))], value)
+            self.assertEqual([same_form(l) for l in self.lines()], [same_form(
+                "py -3 -s -E -X pycache_prefix=%s %s status" % (
+                    want, ENTRY_UNDER_ROOT(self.root)))], value)
 
     def test_python_before_python3(self):
         self.good("a", "python")
