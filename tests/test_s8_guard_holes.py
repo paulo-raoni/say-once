@@ -16,7 +16,10 @@ from say_once import backstop, guard
 
 NL = "\n"
 BS = "\\"
-POSIX = unittest.skipIf(os.name == "nt", "a backslash is a path separator on Windows")
+BACKSLASH_PATH = unittest.skipIf(
+    os.name == "nt", "the command holds a backslash path, which Windows reads as a separator")
+SYMLINK = unittest.skipIf(
+    os.name == "nt", "the test makes a symlink, which Windows allows only with a privilege")
 
 
 class Hook(ProjectCase):
@@ -44,7 +47,6 @@ class Hook(ProjectCase):
         self.write(name, "nothing secret here" + NL)
 
 
-@POSIX
 class Case1EarlierCopyHidesTheSource(Hook):
     """A copy into a folder, or a later write to the source, in another segment hid the copy."""
 
@@ -76,7 +78,6 @@ class Case1EarlierCopyHidesTheSource(Hook):
         self.allowed("cp -t . other.txt; cp other.txt notes.txt")
 
 
-@POSIX
 class Case2BackslashNewline(Hook):
     def test_between_words(self):
         self.secret()
@@ -96,7 +97,6 @@ class Case2BackslashNewline(Hook):
         self.allowed("cp " + BS + NL + "other.txt CLAUDE.md")
 
 
-@POSIX
 class Case3DollarQuotes(Hook):
     def test_dollar_single_quotes(self):
         self.secret()
@@ -154,6 +154,7 @@ class Case3DollarQuotes(Hook):
         self.assertEqual(guard.unquote("$'caf" + BS + "303" + BS + "251'"), "caf\u00e9")
         self.assertEqual(guard.unquote("$'" + BS + "U0001F600'"), "\U0001F600")
 
+    @SYMLINK
     def test_a_symlink_named_with_an_escaped_character_is_an_instruction_file(self):
         self.secret()
         self.write("CLAUDE.md", "rules" + NL)
@@ -171,8 +172,8 @@ class Case3DollarQuotes(Hook):
         self.allowed("cat $'caf\u00e9.txt' >> CLAUDE.md")
 
 
-@POSIX
 class Case4OperatorInAName(Hook):
+    @BACKSLASH_PATH
     def test_escaped_semicolon(self):
         self.secret("a;b.txt")
         self.refused("cp a" + BS + ";b.txt CLAUDE.md")
@@ -186,6 +187,7 @@ class Case4OperatorInAName(Hook):
         self.secret("notes & todo.txt")
         self.refused('cp "notes & todo.txt" CLAUDE.md')
 
+    @BACKSLASH_PATH
     def test_benign_twins(self):
         self.plain("a;b.txt")
         self.plain("notes & todo.txt")
@@ -194,8 +196,8 @@ class Case4OperatorInAName(Hook):
         self.allowed('cp "notes & todo.txt" CLAUDE.md')
 
 
-@POSIX
 class Case5SecondAliasForm(Hook):
+    @SYMLINK
     def test_second_form_is_checked(self):
         """Holds the second alias form, not a real write: `"A.md" > out` writes nothing to
         CLAUDE.md. The command is refused only because the text-wide rule sees CLAUDE.md and a
@@ -206,13 +208,13 @@ class Case5SecondAliasForm(Hook):
         os.symlink("CLAUDE.md", os.path.join(self.proj, "A.md"))
         self.refused('"A.md" > out; echo ' + gh_token() + " > out2")
 
+    @SYMLINK
     def test_benign_twin(self):
         self.write("CLAUDE.md", "rules" + NL)
         os.symlink("CLAUDE.md", os.path.join(self.proj, "A.md"))
         self.allowed('"A.md" > out; echo hello > out2')
 
 
-@POSIX
 class Case6NestedShells(Hook):
     def setUp(self):
         super(Case6NestedShells, self).setUp()
@@ -239,6 +241,7 @@ class Case6NestedShells(Hook):
         self.secret()
         self.refused("bash -c \"bash -c 'sh -c " + '\\"cp secret.txt CLAUDE.md\\"' + "'\"")
 
+    @SYMLINK
     def test_backslash_newline_before_a_quoted_or_symlinked_destination(self):
         self.secret()
         os.symlink("CLAUDE.md", os.path.join(self.proj, "A.md"))
@@ -246,6 +249,7 @@ class Case6NestedShells(Hook):
         self.refused("cp secret.txt " + BS + NL + "A.md")
         self.refused("cp secret.txt " + BS + NL + '"A.md"')
 
+    @SYMLINK
     def test_benign_twins(self):
         self.plain()
         os.symlink("CLAUDE.md", os.path.join(self.proj, "A.md"))
@@ -258,7 +262,6 @@ class Case6NestedShells(Hook):
         self.allowed("sh -c -- 'echo hi'")
 
 
-@POSIX
 class Case7Globs(Hook):
     def test_star_and_question_mark(self):
         self.secret()

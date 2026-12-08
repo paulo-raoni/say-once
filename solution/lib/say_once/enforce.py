@@ -398,7 +398,8 @@ def _segments(command, root, cwd):
         words, targets = scope._split_redirects(scope.strip_assignments(tokens))
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
-                cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                cwd = os.path.normpath(os.path.join(
+                    cwd, os.path.expanduser(scope.paths.from_bash(words[1]))))
             continue
         if words or targets:
             out.append((words, targets, cwd))

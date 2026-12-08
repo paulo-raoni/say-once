@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
+import support
 from support import BIN, REPO, SOLUTION, clean_env
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -29,13 +30,13 @@ class Wrapper(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for tool in ("dirname", "uname"):
-            os.symlink(shutil.which(tool), os.path.join(self.bin, tool))
+            support.fake_tool(self.bin, tool)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_without_python(self, *args):
-        return subprocess.run(["/bin/sh", BIN] + list(args), stdin=subprocess.DEVNULL,
+        return subprocess.run(support.wrapper_argv(*args, sh="/bin/sh"), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env={"PATH": self.bin, "SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS": "1"}, cwd=self.tmp)
 
@@ -61,12 +62,12 @@ class Wrapper(unittest.TestCase):
 
     def test_runs_from_path_without_plugin_root(self):
         env = clean_env(PATH=os.path.dirname(BIN) + os.pathsep + os.environ["PATH"])
-        r = subprocess.run(["say-once", "--help"], cwd=self.tmp, env=env,
+        r = subprocess.run(support.command_argv("say-once --help"), cwd=self.tmp, env=env,
                            stdout=subprocess.PIPE, universal_newlines=True)
         self.assertIn("add", r.stdout)
 
     def test_no_bytecode_written(self):
-        subprocess.run([BIN, "--help"], stdout=subprocess.DEVNULL, env=clean_env())
+        subprocess.run(support.wrapper_argv("--help"), stdout=subprocess.DEVNULL, env=clean_env())
         found = [d for d, _, _ in os.walk(SOLUTION) if os.path.basename(d) == "__pycache__"]
         self.assertEqual(found, [])
 
@@ -99,7 +100,7 @@ class Files(unittest.TestCase):
     def test_python39_syntax(self):
         for path in python_files():
             with self.subTest(path=os.path.relpath(path, REPO)):
-                with open(path) as f:
+                with open(path, encoding="utf-8") as f:
                     src = f.read()
                 tree = ast.parse(src, feature_version=(3, 9))
                 for node in ast.walk(tree):
@@ -122,7 +123,10 @@ class MakeSample(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_it(self, target):
-        return subprocess.run([self.SCRIPT, target], stdout=subprocess.PIPE,
+        # On Windows the script is a shell script: it runs through Git Bash, with the native path.
+        argv = ([self.SCRIPT, target] if os.name != "nt"
+                else [support._git_bash(), self.SCRIPT.replace("\\", "/"), target])
+        return subprocess.run(argv, cwd=self.tmp, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=clean_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost",
                                             GIT_COMMITTER_NAME="t",

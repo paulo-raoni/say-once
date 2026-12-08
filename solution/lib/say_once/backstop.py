@@ -18,7 +18,7 @@ import json
 import os
 import re
 
-from say_once import common, guard, secrets, state
+from say_once import common, guard, paths, secrets, state
 
 SKIP_DIRS = common.SKIP_DIRS  # one set for the .env walk (secrets) and this one
 MAX_FOLDERS = secrets.MAX_FOLDERS
@@ -454,14 +454,22 @@ def _has_baseline(ctx):
 # ---------------------------------------------------------------- what is said
 
 def _shown(path, ctx, env):
+    # What the person reads: the path from the project root, or from `~`, with `/` separators;
+    # any other path is shown as it came. On Windows the compare is made on one separator and
+    # without case, and only decides whether to shorten; on macOS and Linux nothing changes.
+    nt = os.name == "nt"
+    same = os.path.normpath(path) if nt else path
+    fold = os.path.normcase if nt else (lambda p: p)
     root = os.path.realpath(ctx.root)
-    if path.startswith(root + os.sep):
-        path = os.path.relpath(path, root)
+    if fold(same).startswith(fold(root + os.sep)):
+        path = paths.to_rule_form(os.path.relpath(same, root))
     else:
         home = os.path.expanduser("~")
         for form in (home, os.path.realpath(home)):  # HOME may sit behind a link
-            if path.startswith(form + os.sep):
-                path = "~" + path[len(form):]
+            if nt:
+                form = os.path.normpath(form)
+            if fold(same).startswith(fold(form + os.sep)):
+                path = "~" + paths.to_rule_form(same[len(form):])
                 break
     clean, _ = secrets.scrub(path, env, max_len=120)
     return clean

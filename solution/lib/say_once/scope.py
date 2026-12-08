@@ -12,7 +12,7 @@ import os
 import re
 import shlex
 
-from say_once import common, expire, secrets, state, usage
+from say_once import common, expire, paths, secrets, state, usage
 from say_once import store as store_mod
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -140,34 +140,10 @@ def in_scope(pattern, relpath, root=None):
 
 # ---------------------------------------------------------------- paths
 
-def _bases(root):
-    out = []
-    for base in (root, os.path.realpath(root)):
-        base = _clean(base).rstrip("/") or "/"
-        if base not in out:
-            out.append(base)
-    return out
-
-
-def relpath_of(path, root, cwd=None):
-    """`path` relative to the root, with `/` separators, or None when it lies outside."""
-    if not isinstance(path, str) or not path:
-        return None
-    path = _clean(os.path.expanduser(path))
-    if not path.startswith("/"):
-        path = _clean(cwd or root).rstrip("/") + "/" + path
-    bases = _bases(root)
-    # The direct compare comes first, so a link inside the project keeps its own name. Then the
-    # same file through a symlinked folder (macOS: /var is /private/var) counts as inside: the
-    # joined absolute path is resolved, never a raw relative one.
-    for form in (os.path.normpath(path), os.path.realpath(path)):
-        form = form.replace("\\", "/")
-        for base in bases:
-            if form == base:
-                return ""
-            if form.startswith(base.rstrip("/") + "/"):
-                return form[len(base.rstrip("/")) + 1:]
-    return None
+def relpath_of(path, root, cwd=None, flavour=None):
+    """`path` relative to the root, with `/` separators, or None when it lies outside. The one
+    place where a path from Claude Code becomes the form say-once compares: see `paths`."""
+    return paths.relpath_of(path, root, cwd, flavour)
 
 
 def fixed_folders(pattern):
@@ -311,12 +287,13 @@ def bash_touches(command, root, cwd=None):
         targets = [t for t in targets if t != "/dev/null"]  # the exact device writes nothing
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
-                new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                new = os.path.normpath(os.path.join(
+                    cwd, os.path.expanduser(paths.from_bash(words[1]))))
                 cwd = new
             out.append(("cd", [], words))
             continue
-        paths = _path_words(words[1:], cwd) + targets
-        rels = [r for r in (relpath_of(p, root, cwd) for p in paths) if r is not None]
+        found = [paths.from_bash(p) for p in _path_words(words[1:], cwd) + targets]
+        rels = [r for r in (relpath_of(p, root, cwd) for p in found) if r is not None]
         kind = "read" if words and _is_read(words) and not targets else "write"
         out.append((kind, rels, words))
     return out

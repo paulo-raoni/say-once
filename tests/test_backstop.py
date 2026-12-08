@@ -7,6 +7,7 @@ after the guard (PreToolUse) was asked and allowed the command.
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 
@@ -56,6 +57,7 @@ class Base(ProjectCase):
         for k in keep:
             del os.environ[k]
         values = dict(CLAUDE_PROJECT_DIR=self.proj, CLAUDE_PLUGIN_DATA=self.data, HOME=self.home,
+                      USERPROFILE=self.home,  # `~` on Windows is USERPROFILE, not HOME
                       CLAUDE_CONFIG_DIR=self.home)
         values.update(env)
         old = {k: os.environ.get(k) for k in values}
@@ -266,7 +268,8 @@ class Rules(Base):
         for dirpath, _, names in os.walk(self.data):
             if "backstop.key" in names:
                 mode = stat.S_IMODE(os.stat(os.path.join(dirpath, "backstop.key")).st_mode)
-                self.assertEqual(mode, 0o600)
+                if sys.platform != "win32":  # docs/limits.md, Native Windows: access lists, not mode 0600
+                    self.assertEqual(mode, 0o600)
                 return
         self.fail("no key file")
 

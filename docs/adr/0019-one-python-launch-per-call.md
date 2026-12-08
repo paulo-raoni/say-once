@@ -25,6 +25,14 @@ same (fail open). No say-once process waits on another: the wrapper becomes Pyth
 becomes the wrapper, so the process tree is as before and stdin is never read before the final
 Python.
 
+> **On Windows (Git Bash), added in S8 step W2.** Native Windows Python cannot hand back the
+> POSIX way: `os.execv` does not replace the process, and Git Bash rewrites the `SAY_ONCE_INTERNAL_*`
+> values on the way in. So on Windows only, the wrapper runs each candidate as a child process and
+> waits for it. When the wrapper started it, a too-old Python exits with code 87, and the wrapper
+> tries the next candidate, then gives the same off output as elsewhere. Any other exit code is
+> passed to the caller unchanged. On Windows, then, the wrapper process stays alive while say-once
+> runs; on macOS and Linux nothing changes.
+
 Behaviour change, accepted by the owner: a candidate that is executable but crashes before the entry
 runs (a broken install) is no longer skipped. Its error and exit code reach the caller; hooks still
 exit 0 through `; exit 0` in `hooks.json`. A too-old or non-executable candidate is skipped as before.

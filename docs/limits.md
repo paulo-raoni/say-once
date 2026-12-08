@@ -211,6 +211,16 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
 
+**Native Windows** (needs Git for Windows; see Troubleshooting)
+- Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from
+  scrubbing it for looking random) is off for the command: it cannot check a data folder's owner and mode, so it
+  keeps none. A path it wrote whose folder has since moved or gone is scrubbed again on a rescan, as a
+  hand-edited one is. The hooks still keep a digest for a check they derive when a rule strikes.
+- Files in the data folder take the folder's own access lists, not mode 0600; rule files in `.say-once/` take
+  the project folder's access lists.
+- A same-size edit to a rule file with its modification time put back is not noticed by the rescan: Windows
+  reports the creation time, not the change time, as the file's change time.
+
 **Not built**
 - Learning from a failure that is not a command that cannot run is not built.
 - Stale detection for learned rules is partly built: a learned rule (`--fails`) is anchored to the
@@ -220,7 +230,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 ## Troubleshooting
 
-- **Needs:** macOS or Linux (it uses `fcntl`) and Python 3.9 or later. On Linux, `python3` must be
+- **Needs:** macOS, Linux, or native Windows with Git for Windows (its Git Bash runs the hooks; if Git is in an unusual place, Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` points to `bash.exe`), and Python 3.9 or later. On native Windows the wrapper tries `py -3`, `python`, then `python3` on the PATH that Git Bash sees, and skips a `python` or `python3` in a `WindowsApps` folder (where the Microsoft Store's stub lives, and also a Store-installed Python's aliases, so install Python from python.org, which brings `py`); this was checked by hand inside Claude Code on one Windows machine (see [Verified](verified.md)). Files are locked with `fcntl` on macOS and Linux and `msvcrt` on Windows. On Linux, `python3` must be
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.

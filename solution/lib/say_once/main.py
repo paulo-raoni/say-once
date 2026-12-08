@@ -15,7 +15,7 @@ import shlex
 import stat
 import sys
 
-from say_once import cli, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
+from say_once import cli, paths, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
@@ -98,7 +98,7 @@ def _cli_data_dir(root, digest):
 def build_ctx(hook, payload=None):
     root = project_root()
     data_dir = None
-    digest = hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    digest = hashlib.sha256(paths.data_root(root).encode("utf-8", "surrogateescape")).hexdigest()[:16]
     if hook and os.environ.get("CLAUDE_PLUGIN_DATA"):
         data_dir = os.path.join(os.environ["CLAUDE_PLUGIN_DATA"], digest)
     paths_dir = data_dir if hook else _cli_data_dir(root, digest)

@@ -7,13 +7,13 @@ import subprocess
 import sys
 import unittest
 
-from support import BIN, SOLUTION, LIB
+from support import SOLUTION, LIB, wrapper_argv
 
 SKILL = os.path.join(SOLUTION, "skills", "say-once", "SKILL.md")
 
 
 def run(*args):
-    return subprocess.run([BIN] + list(args), capture_output=True, text=True, timeout=60)
+    return subprocess.run(wrapper_argv(*args), capture_output=True, text=True, timeout=60)
 
 
 class SkillScope(unittest.TestCase):

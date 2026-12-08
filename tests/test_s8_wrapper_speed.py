@@ -20,6 +20,11 @@ from support import BIN, LIB, SOLUTION
 
 ENTRY = os.path.join(LIB, "say_once_run.py")
 OFF = "say-once is off: Python 3.9+ not found"
+
+SKIP_ON_WINDOWS = unittest.skipIf(
+    os.name == "nt", "the POSIX hand-back (execv, ADR 0019) and /bin/sh; Windows runs candidates "
+    "as children and is covered by test_s8_win_wrapper")
+
 STATUS_OFF = "say-once is off: Python 3.9+ not found. See Troubleshooting in the README.\n"
 SYSTEM = "/usr/bin:/bin"
 
@@ -65,6 +70,7 @@ def run(argv, tmp, stdin="", timeout=20, **env):
                           universal_newlines=True, env=e, cwd=tmp, timeout=timeout)
 
 
+@SKIP_ON_WINDOWS
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="say-once-wspeed-")
@@ -331,6 +337,7 @@ class Entry(Base):
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
+@SKIP_ON_WINDOWS
 class WrapperSyntax(unittest.TestCase):
     def test_posix_sh_parses(self):
         for sh in ("/bin/sh", shutil.which("dash")):

@@ -27,7 +27,8 @@ DEFAULT_TIMEOUT = 300
 # Modules that hold wall-clock assertions. They run one at a time, after every other module has
 # finished, with nothing else running, because a loaded runner makes a timing limit fail without any
 # fault in the code (seen on 3-4 core CI machines). A module added here must also hold such an assertion.
-TIMED_MODULES = ("test_s8_fix_secret_nested.py", "test_hardening_3.py", "test_s8_redteam.py")
+TIMED_MODULES = ("test_s8_fix_secret_nested.py", "test_hardening_3.py", "test_s8_redteam.py",
+                 "test_blind_b.py")
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 RESULT = re.compile(r"^(OK|FAILED)(?: \((.*)\))?\s*$", re.M)
 

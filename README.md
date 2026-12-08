@@ -20,8 +20,10 @@ turns a rule that keeps being broken into a block that only you can lift.
 claude plugin install say-once --marketplace paulo-raoni/say-once
 ```
 
-macOS or Linux (on Windows, use WSL2), Python 3.9+. Start a new session after installing. What was
-and was not verified is in [Verified](docs/verified.md).
+macOS, Linux, or Windows (with Git for Windows; WSL2 also works), Python 3.9+; native Windows was checked
+by hand in Claude Code on one machine ([Verified](docs/verified.md)). Start a new session after installing.
+Windows needs and limits are in [Known limits](docs/limits.md#known-limits)
+(the Native Windows group).
 
 ## Try it
 

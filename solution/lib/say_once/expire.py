@@ -19,11 +19,12 @@ The session state holds rule ids and salted hashes only.
 
 import datetime
 import hashlib
+import ntpath
 import os
 import re
 import time
 
-from say_once import common, gitrun, secrets, state
+from say_once import common, gitrun, paths, secrets, state
 from say_once import store as store_mod
 
 # One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
@@ -671,7 +672,7 @@ def _index(ctx):
         depth = dirpath.rstrip(os.sep).count(os.sep) - base
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and depth < WALK_DEPTH)
         for name in sorted(filenames):
-            out.append(os.path.relpath(os.path.join(dirpath, name), ctx.root))
+            out.append(paths.to_rule_form(os.path.relpath(os.path.join(dirpath, name), ctx.root)))
             if len(out) >= WALK_MAX:
                 c.index = out
                 return out
@@ -883,14 +884,19 @@ def _existed(ctx, anchors, tok):
     return any(p.startswith(prefix) for p in history)
 
 
-def path_token(ctx, raw, quoted):
+def path_token(ctx, raw, quoted, flavour=None):
     """The project-relative path a CLAUDE.md token names, or None when it is not a path.
 
-    `quoted` is True for a backticked span or a link target, False for a bare word.
+    `quoted` is True for a backticked span or a link target, False for a bare word. On Windows
+    (`flavour` is `os.path` unless a test passes `ntpath`) a path with a drive letter counts when
+    it lies inside the project, and the token is returned with `/` separators.
     """
+    flavour = flavour or os.path
     if "://" in raw or "..." in raw:
         return None
     tok = _clean_token(raw)
+    if flavour is ntpath and tok and re.match(r"[A-Za-z]:[\\/]", tok):
+        tok = paths.relpath_of(tok, ctx.root, flavour=ntpath)
     if not tok or _BAD_CHARS.search(tok) or "..." in tok or ":" in tok:
         return None
     if tok.startswith("@") or tok.startswith("~"):
@@ -900,7 +906,7 @@ def path_token(ctx, raw, quoted):
         root = _root_real(ctx)
         if not real.startswith(root + os.sep):
             return None
-        tok = os.path.relpath(real, root)
+        tok = paths.to_rule_form(os.path.relpath(real, root))
     while tok.startswith("./"):
         tok = tok[2:]
     if not tok or tok.startswith("../") or tok == "..":

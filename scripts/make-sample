@@ -5,6 +5,8 @@ repo=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 fixture="$repo/tests/fixtures/sample-app"
 
 [ $# -eq 1 ] || { echo "usage: scripts/make-sample <dir>" >&2; exit 2; }
+# A native Windows path (C:\x or C:/x), as Git Bash receives it from a Windows program.
+command -v cygpath >/dev/null 2>&1 && case "$1" in [A-Za-z]:[/\\]*) set -- "$(cygpath -u "$1")" ;; esac
 case "$1" in /*) target=$1 ;; *) target=$(pwd -P)/$1 ;; esac
 parent=$(dirname -- "$target")
 [ -d "$parent" ] || { echo "make-sample: the parent folder does not exist" >&2; exit 2; }

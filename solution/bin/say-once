@@ -22,11 +22,63 @@ usable() {
   case ":$skip:" in *":$1:"*) return 1 ;; esac
 }
 
+# Git Bash (MSYS2 or Cygwin) on Windows: native Python cannot take over this process (os.execv does
+# not replace it) and MSYS rewrites POSIX-looking variables on the way to a native program, so
+# there is no hand-back here. Each candidate runs as a child; a too-old one exits 87 (RESERVED in
+# lib/say_once_run.py) and the next is tried; any other exit code reaches the caller as it is.
+# `py -3` is the launcher, then `python`, then `python3`. `python` and `python3` under a
+# WindowsApps folder are skipped: the Microsoft Store stubs live there and answer every call with
+# an error. `py` has no stub, so it is accepted anywhere. Command paths have no .exe under Git Bash.
+os=$(uname -s 2>/dev/null)
+case "$os" in
+  MINGW*|MSYS*|CYGWIN*)
+    win_off() {
+      if [ "${1-}" = hook ] && [ "${2-}" = SessionStart ]; then
+        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"say-once is off: Python 3.9+ not found"}}'
+      fi
+      if [ "${1-}" = status ]; then
+        printf '%s\n' 'say-once is off: Python 3.9+ not found. See Troubleshooting in the README.'
+      fi
+      exit 0
+    }
+    if [ -z "$root" ] || [ ! -f "$root/lib/say_once_run.py" ]; then
+      # Entry missing: the same output as the POSIX branch (status says off only when no Python).
+      if [ "${1-}" = hook ] && [ "${2-}" = SessionStart ]; then
+        printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"say-once is off: Python 3.9+ not found"}}'
+      fi
+      if [ "${1-}" = status ] && ! command -v py >/dev/null 2>&1 &&
+        ! command -v python >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+        printf '%s\n' 'say-once is off: Python 3.9+ not found. See Troubleshooting in the README.'
+      fi
+      exit 0
+    fi
+    SAY_ONCE_INTERNAL_WRAPPER=1
+    export SAY_ONCE_INTERNAL_WRAPPER
+    for name in py python python3; do
+      c=$(command -v "$name" 2>/dev/null) || continue
+      [ -x "$c" ] || continue
+      flag=
+      if [ "$name" = py ]; then
+        flag=-3
+      else
+        case "$c" in */[Ww]indows[Aa]pps/*) continue ;; esac
+      fi
+      "$c" ${flag:+"$flag"} -s -E -B "$root/lib/say_once_run.py" "$@"
+      rc=$?
+      # Bash sees only the low byte of a Windows exit code, so a crash whose code ends in 0x57 is
+      # taken as too old (rare; the next candidate then runs).
+      [ "$rc" -eq 87 ] && continue
+      exit "$rc"
+    done
+    win_off "$@"
+    ;;
+esac
+
 py=
 # SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS=1 exists only for the test suite: it skips every fixed
 # macOS path below (Homebrew, /usr/local, /usr/bin) and keeps only the PATH lookup, so the
 # no-Python tests also see no Python on a Mac that has one. Nothing else sets it.
-if [ "$(uname -s 2>/dev/null)" = Darwin ] && [ "${SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS-}" != 1 ]; then
+if [ "$os" = Darwin ] && [ "${SAY_ONCE_TEST_ONLY_NO_FIXED_PYTHON_PATHS-}" != 1 ]; then
   # Never touch the /usr/bin/python3 shim unless the Command Line Tools are installed:
   # without them it opens an install dialog.
   for c in /opt/homebrew/bin/python3 /usr/local/bin/python3; do

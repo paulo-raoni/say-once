@@ -22,9 +22,9 @@ OK_THEN_EXIT = ("import atexit, os, unittest\natexit.register(lambda: os._exit(3
 
 
 def stamped(tag, secs):
-    """A module that appends its start and end times to stamps.txt beside it, and takes `secs` seconds."""
+    """A module that appends its start and end times to stamps-<tag>.txt beside it, and takes `secs` seconds."""
     return ("import os, time, unittest\n"
-            "F = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stamps.txt')\n"
+            "F = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stamps-" + tag + ".txt')\n"
             "def put(what):\n"
             "    with open(F, 'a') as f: f.write('%s " + tag + " %r\\n' % (what, time.time()))\n"
             "class T(unittest.TestCase):\n"
@@ -73,10 +73,13 @@ class Passing(RunnerCase):
 class Timed(RunnerCase):
     def stamps(self):
         got = {}
-        with open(os.path.join(self.dir, "stamps.txt")) as f:
-            for line in f:
-                what, tag, t = line.split()
-                got[(what, tag)] = float(t)
+        # One file per module: on Windows two processes appending to one file can interleave.
+        for name in sorted(os.listdir(self.dir)):
+            if name.startswith("stamps-"):
+                with open(os.path.join(self.dir, name)) as f:
+                    for line in f:
+                        what, tag, t = line.split()
+                        got[(what, tag)] = float(t)
         return got
 
     def test_a_timed_module_starts_only_after_all_others_have_ended(self):

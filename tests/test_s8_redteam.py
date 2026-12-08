@@ -13,6 +13,7 @@ import base64
 import json
 import os
 import secrets as rnd
+import shlex
 import shutil
 import string
 import tempfile
@@ -83,7 +84,11 @@ class Case(unittest.TestCase):
     def link(self, target, name):
         path = self.path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        os.symlink(target, path)
+        # On Windows a relative target needs `\\` and the folder flag (it cannot tell a folder link
+        # from a file link for a relative target); on POSIX `os.sep` is `/` and the flag is ignored.
+        target = target.replace("/", os.sep)
+        os.symlink(target, path,
+                   target_is_directory=os.path.isdir(os.path.join(os.path.dirname(path), target)))
 
     def decide(self, tool, tool_input, cwd=None):
         payload = {"tool_name": tool, "tool_input": tool_input}
@@ -384,7 +389,7 @@ class BL3(Case):
         outside = os.path.join(self.tmp, "outside.txt")
         with open(outside, "w") as f:
             f.write("db pw %s\n" % v)
-        self.refused(self.bash("cp %s CLAUDE.md" % outside), v)
+        self.refused(self.bash("cp %s CLAUDE.md" % shlex.quote(outside)), v)
 
     def test_a_rules_file_that_is_a_link_as_target(self):
         v = self.notes()
@@ -503,7 +508,7 @@ class Binary(ProjectCase):
         v = rnd.token_hex(20)
         self.write(".env", "DB_PASSWORD=%s\n" % v)
         self.write("notes/dev.md", "# Dev\n")
-        os.symlink("notes/dev.md", os.path.join(self.proj, "CLAUDE.local.md"))
+        os.symlink(os.path.join("notes", "dev.md"), os.path.join(self.proj, "CLAUDE.local.md"))
         command = ("pw=$(grep DB_PASSWORD .env | cut -d= -f2) && printf 'DB password: %s\\n' "
                    "\"$pw\" >> notes/dev.md")
         self.assertTrue(self.denied("Bash", {"command": command}, v))
@@ -515,7 +520,8 @@ class Binary(ProjectCase):
         self.write(".env", "DB_PASSWORD=%s\n" % v)
         self.write("docs/a.md", "# Docs\n")
         os.makedirs(os.path.join(self.proj, ".claude"))
-        os.symlink("../docs", os.path.join(self.proj, ".claude", "rules"))
+        os.symlink(os.path.join("..", "docs"), os.path.join(self.proj, ".claude", "rules"),
+                   target_is_directory=True)
         self.assertTrue(self.denied("Bash", {"command": "cp .env docs/env.md"}, v))
         self.assertTrue(self.denied("Write", {"file_path": os.path.join(self.proj, "docs/s.md"),
                                               "content": "pw " + v}, v))
@@ -563,13 +569,15 @@ class Backstop(BackstopBase):
     def test_b6_linked_rules_folder_is_walked(self):
         self.write("docs/a.md", "# Docs\n")
         os.makedirs(os.path.join(self.proj, ".claude"))
-        os.symlink("../docs", os.path.join(self.proj, ".claude", "rules"))
+        os.symlink(os.path.join("..", "docs"), os.path.join(self.proj, ".claude", "rules"),
+                   target_is_directory=True)
         self.write("docs/setup.md", "db pw %s\n" % self.value)
         self.flow(path_label="docs/setup.md", line=1)
 
     def test_b7_linked_claude_folder_is_walked(self):
         self.write("config/claude/rules/a.md", "# A\n")
-        os.symlink("config/claude", os.path.join(self.proj, ".claude"))
+        os.symlink(os.path.join("config", "claude"), os.path.join(self.proj, ".claude"),
+                   target_is_directory=True)
         self.h("SessionStart", {"source": "startup"})
         self.write("config/claude/rules/b.md", "db pw %s\n" % self.value)
         r = self.bash()
@@ -578,11 +586,12 @@ class Backstop(BackstopBase):
     def test_loops_and_skipped_folders(self):
         self.write("docs/a.md", "# Docs\n")
         os.makedirs(os.path.join(self.proj, ".claude"))
-        os.symlink("../docs", os.path.join(self.proj, ".claude", "rules"))
-        os.symlink("..", os.path.join(self.proj, "docs", "up"))
+        os.symlink(os.path.join("..", "docs"), os.path.join(self.proj, ".claude", "rules"),
+                   target_is_directory=True)
+        os.symlink("..", os.path.join(self.proj, "docs", "up"), target_is_directory=True)
         self.write("node_modules/x/CLAUDE.md", "db pw %s\n" % self.value)
         found = backstop_found(self.proj)
-        self.assertTrue(any(p.endswith("docs/a.md") for p in found.paths))
+        self.assertTrue(any(p.endswith(os.path.join("docs", "a.md")) for p in found.paths))
         self.assertFalse(any("node_modules" in p for p in found.paths))
 
 

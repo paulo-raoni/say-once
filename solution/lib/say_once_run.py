@@ -12,6 +12,12 @@ if sys.version_info < (3, 9):
     _py = os.environ.get("SAY_ONCE_INTERNAL_PY", "")
     _wrapper = os.environ.get("SAY_ONCE_INTERNAL_WRAPPER", "")
     _skip = os.environ.get("SAY_ONCE_INTERNAL_SKIP", "")
+    if _wrapper == "1":
+        # Started by the wrapper's Windows branch (the only one that sets "1"): os.execv does not
+        # replace the process there, so there is no hand-back. The wrapper runs each candidate as
+        # a child and 87 means "too old, try the next one" (ADR 0019). This holds for a Cygwin or
+        # MSYS Python too, whose os.name is "posix".
+        sys.exit(87)
     # Not already rejected: the bound that stops a hand-back loop.
     if _py and _wrapper and _py not in _skip.split(":"):
         os.environ["SAY_ONCE_INTERNAL_SKIP"] = _skip + ":" + _py if _skip else _py
