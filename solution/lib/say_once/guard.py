@@ -1639,8 +1639,20 @@ def _folder_forms(folder):
 
 
 def _contains(parent, child):
-    parent = parent.rstrip("/\\")
-    return child == parent or child.startswith(parent + os.sep)
+    """Whether `child` is `parent` or inside it, read the same on both sides: either separator,
+    any case (Windows and macOS folders do not tell cases apart)."""
+    a = [p.lower() for p in _parts(parent)]
+    b = [p.lower() for p in _parts(child)]
+    return b[:len(a)] == a and (bool(a) or child.startswith(("/", "\\")))
+
+
+def _folder_regex(folder):
+    """A pattern for the folder as written, whichever separator each side uses, any case, ended
+    where the word ends or a separator follows."""
+    parts = _parts(folder)
+    lead = r"[/\\]+" if folder.startswith(("/", "\\")) else ""
+    return re.compile(lead + r"[/\\]+".join(re.escape(p) for p in parts)
+                      + r"((?:[/\\][^\s'\";|&)`]*)?)(?=['\"\s;|&)`]|$)", re.I)
 
 
 _STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA", re.I)
@@ -1757,6 +1769,12 @@ def _guard_root(ctx, root=None):
         return True
 
 
+def _as_store(match):
+    """`.say-once`, then what followed the folder, with `/` for every separator."""
+    tail = match.group(1) if match.re.groups else ""
+    return STORE_DIR + tail.replace("\\", "/")
+
+
 def _self_marked(text, ctx, bash):
     """The text with each named form of the plugin's data folder and code read as `.say-once`, or
     None when it names neither. `bash` also reads the state file names, and leaves the person's
@@ -1774,17 +1792,16 @@ def _self_marked(text, ctx, bash):
     if bash and guard_root:
         prog = "|".join(re.escape(f) for f in [f for f, _ in roots]
                         + ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"])
-        out = re.sub("(" + _PROG_BEFORE + ")(?:" + prog + r")/bin/say-once" + _WORD_END,
+        out = re.sub("(" + _PROG_BEFORE + ")(?:" + prog + r")[/\\]bin[/\\]say-once" + _WORD_END,
                      lambda m: m.group(1) + "say-once", out)
     changed = out != text
     patterns = []
     if data:
-        patterns += [_VAR_DATA] + [re.escape(f) for f in _folder_forms(data)]
+        patterns += [_VAR_DATA] + [_folder_regex(f) for f in _folder_forms(data)]
     if guard_root:
-        patterns += [_VAR_ROOT] + [re.escape(f) for f, _ in roots]
-    for pat in patterns:
-        rx = pat if hasattr(pat, "sub") else re.compile(pat + r"(?=/|['\"\s;|&)`]|$)")
-        out, n = rx.subn(STORE_DIR, out)
+        patterns += [_VAR_ROOT] + [_folder_regex(f) for f, _ in roots]
+    for rx in patterns:
+        out, n = rx.subn(_as_store, out)
         changed = changed or n > 0
     if bash and data:
         out, n = _STATE_FILE.subn(STORE_DIR + "/state", out)

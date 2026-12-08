@@ -463,6 +463,22 @@ class WindowsPaths(unittest.TestCase):
                                      self.Ctx(), True)
         self.assertIsNotNone(out)
 
+    def test_backslash_and_mixed_case_paths_are_guarded(self):
+        data = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\t\\data"
+        env = {"CLAUDE_PLUGIN_DATA": data, "CLAUDE_PLUGIN_ROOT": "D:\\a\\say-once\\solution"}
+        with mock.patch.dict(os.environ, env):
+            for path in (data + "\\abc\\session-%s.json" % UUID, data.lower() + "\\abc\\written.json",
+                         "D:\\a\\say-once\\solution\\bin\\say-once",
+                         "d:/a/say-once/solution/lib/say_once/guard.py", data + "/abc/x.json"):
+                self.assertTrue(guard.self_verdict("Write", {"file_path": path, "content": "x"},
+                                                   self.Ctx()), path)
+            self.assertTrue(guard.self_verdict("Bash", {"command": "rm -rf " + data + "\\abc"},
+                                               self.Ctx()))
+            self.assertIsNone(guard.self_verdict("Write", {"file_path": data + "-other\\x.json",
+                                                           "content": "x"}, self.Ctx()))
+            self.assertIsNone(guard.self_verdict("Read", {"file_path": data + "\\abc\\x.json"},
+                                                 self.Ctx()))
+
     def test_an_error_in_the_path_work_is_not_a_match(self):
         with mock.patch.object(guard, "_self_marked", side_effect=ValueError("boom")):
             self.assertIsNone(guard.self_verdict("Bash", {"command": "git status"}, self.Ctx()))
