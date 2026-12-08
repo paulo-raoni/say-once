@@ -99,3 +99,52 @@ no crop edge sliced a line. Not looked at: frames between those, and the half-se
 Known weak spot: `s6-typed` (109-111.4 s) shows the result of the first strike already, because the clip has no frame with
 the command typed and not yet run; the caption there is "A rule that keeps being broken gets blocked."
 All times are the 140 wpm estimate; real audio will move them (times.txt).
+
+# Revision 4: the voice version with the owner's narration
+
+Output `/home/raoni/say-once-demo/final/say-once.mp4`: 151.08 s (2:31), 1920x1080, 25 fps, H.264 yuv420p, AAC 48 kHz mono, 9.0 MB.
+Under the 3:00 cap with the closing card. The captions cut (`say-once-captions.mp4`) was not rebuilt and is as it was.
+Next to it in `final/`: `words-final.json` (290 kept words on the final audio), `voice-keep.txt`, `voice-times.txt` (working files
+written by `docs/video/edit/voice.py`, not in the repo). The owner's files in `voice/` were only read.
+
+## Audio (`docs/video/edit/voice.py` plus `edit.sh voice`)
+1. Cut "exactly" and the sentence "No stale instructions left behind." at the word timestamps.
+2. Pauses longer than 0.8 s shortened to 0.8 s (pauses found with ffmpeg silencedetect, -38 dB, since the transcript's word
+   starts often sit inside the pause: a start inside a silence is moved to the silence's end). A pause next to a cut keeps 0.8 s in all.
+3. 25 ms fades at every join, then `atempo=1.1` (pitch kept). 1.15 was not needed.
+4. Every word timestamp shifted through 1-3 into `words-final.json`. First word at 2.000 s (the 2 s lead is padded with silence);
+   last word ends at 148.10 s; video ends 151.08 s (3.0 s tail); the audio stream ends at 148.39 s, before the video.
+The transcript spellings ("Cloud Code", "PM", "Kipsclaw", "redesigned", "3.", "4.") are matched by order and position (`ANCHORS` in voice.py).
+
+## Picture
+`voice-times.txt` keys every timeline row to a spoken word plus a word shift (`ROWS` in voice.py), so the cards and boxes follow
+the spoken text, not the v3 estimate. Where the voice differs from v3, rows follow what is said: Two ("tries to edit a generated
+file ... Claude stops, with the rule and the reason, before the edit happens": the request is typed at "But the moment", Claude's
+answer is framed from "Claude stops"), "One strike, two strikes" (strike 1 at "One", strike 2 at "two"), "Enforce ... and refuses to
+store secrets" (the card keeps the script-check text "Enforces simple rules ..." and "Never stores secrets"). All on-screen fixes of
+script-check.md "v2 audio kept, fixed on screen" are kept: "Every session starts fresh", Claude's answer framed (not a refusal),
+the "has ended" sentence only, "strikes typed by hand" and the "blocked by rule" line, the scene 7 cards over the "not stored"
+frame (no Stop-hook box), the scene 3 JSON without status lines. No narration captions burned; cards and notes stay.
+Shortest rows: s5-rule-to-redesign 1.7 s, s6-strike2 0.9 s, s6-card 1.2 s (the voice says "4." and goes on).
+
+## Anchor and picture check (10 anchors; 1 s of the final audio from 0.05 s before the anchor)
+I cannot hear audio and no transcriber was installed, so each snippet was checked for speech (mean level, silence start) and the
+anchor time against the shifted word timestamps, not by listening. The owner or the author should listen to confirm.
+| anchor word | final time | on screen then | snippet |
+|---|---|---|---|
+| same (same mistake) | 10.06 s | s1-mistake: "Session 1 ... Session 2: same mistake" | speech all through, -18 dB |
+| Say (say-once is a plugin) | 18.38 s | s2-name: name card, three grey badges | speech, -15.6 dB |
+| One | 31.47 s | s3-card: "1 · Remember who, when and why" | only the tail of the word (-37 dB): the transcript's start for "One" is about 0.3 s late |
+| PM (pnpm) | 42.91 s | s3-pnpm: pnpm and the reason framed | speech, -17 dB |
+| who (who said it) | 63.41 s | s3-who: the answer with its who/when line framed | speech, -17 dB |
+| generated (a generated file) | 83.15 s | s4-version-typed: "Set VERSION in generated/version.ts" | speech, -15 dB |
+| ended | 104.80 s | s5-ended: Claude's "has ended" sentence framed | speech, -17 dB |
+| block | 115.62 s | s6-blocked: BLOCKED counter, "now a block" line framed | speech, -18.6 dB |
+| learns | 128.46 s | s7-learns: "Learns from failed commands" | speech, -14 dB |
+| Say (closing "Say once") | 144.88 s | s8-close: closing card | speech, -17 dB |
+Weak spot: the transcript's word times are about 0.3 s off in places, so a card can lead or lag its word by that much.
+
+## Looked at
+One frame per timeline element (41 elements, 0.6 s after each row's start, 640 wide, in four mosaics of up to 12 frames at native
+size, not one image per frame): all matched their row and their spoken idea; crops unchanged since Revision 3. Not looked at: the
+closing card in this build (same row as in the captions cut), and frames between the sampled ones.
