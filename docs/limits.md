@@ -241,6 +241,9 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   - Claude changing Claude Code's settings or disabling the plugin, and any program running as the same
     user, which can always change the plugin and its data: say-once stops Claude's own tool calls doing
     so, not other programs.
+  - An in-place editor or formatter the guard does not know: `awk -i inplace` (and `gawk`),
+    `emacs --batch`, `black`, `prettier --write`. The guard reads only the write tools it knows, so
+    another one can change the plugin's code or `.say-once/` (the latter also on earlier versions).
 - Known false positives: reading the plugin or its data with `cp` or a `python3` one-liner, a Python
   or node file that writes and holds `say_once`, `enforce.py` or those path strings for another reason,
   a `find` by the name `say-once` with `-exec` of a reader, and a file that holds `say-once unblock`
