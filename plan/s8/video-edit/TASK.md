@@ -123,3 +123,22 @@ decided (under delegation) to record one short shot.
    single frames scaled to 640 wide, one per scene, looked at one by one.
 6. **Frame checks.** Confirm that no frame shows the slash-command pop-up and none shows the
    scene-7 Stop-hook box.
+
+## Revision 2 (author, after looking at the captions cut; this section wins)
+
+1. **Badges.** Scene 2 shows three badges, **who · when · why**. The "why" badge is missing.
+2. **Scene 1 background.** Use a frame from job 1 (scene1 / clip 1-remember), dimmed, as script
+   v2 says. Today it is the job-3 answer about another rule.
+3. **Never cut a word or line.** Lines are cut mid-word: "Save i", "projec", "in ge", "(why: Th".
+   Revision 1's 1.5x minimum zoom yields to this. Show each key line whole. Where a line is too
+   long for 1.5x, show it at the largest zoom that fits it whole (1x is fine; text is about 27 px
+   at 1080p). Wrapped answers are shown as their whole lines, stacked.
+4. **Fill the frame.** A zoom shows the key lines with a few lines of context above and below,
+   dimmed, so the picture is not one thin strip in an empty frame. The frame box stays on the key
+   line.
+5. **Calm source frames.** No row shows a command half-typed (1:48 shows `--path 'gene`). Use the
+   frame after the command finished, or the result.
+6. **Note placement.** The "strikes typed by hand" note sits bottom right, above the caption, at
+   least 28 px, clear of the counter.
+After the fixes, repeat the look checks (one frame per scene at 640 wide, looked at one by one),
+then commit as a new commit, `docs: the demo edit shows whole lines`. Update the audit.
