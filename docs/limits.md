@@ -8,8 +8,13 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 **Prompts and permissions**
 - The skill's pre-approval lasts only the turn in which Claude invoked the skill. In a later turn
-  `strike`, `block` and a bare `say-once` call may ask again; the plugin's full-path `add`, `list`,
-  `why`, `check` and `tidy` do not, because say-once's hook approves them (see [permission prompts](permissions.md)).
+  `strike` and `block` may ask again. `add`, `list`, `why`, `check` and `tidy` do not, in any turn
+  and in subagents too, because say-once's hook approves them when Claude runs them by the
+  plugin's full path, as the skill and say-once's own hints tell it to (see
+  [permission prompts](permissions.md)). A bare `say-once` call is never approved.
+- Claude can save a rule in your name without asking you first, on any turn, subagents included.
+- `say-once check`, and `add` with `--path` or `--forbid`, run `git ls-files`; if the project's git
+  config names a `core.fsmonitor` program, that program now runs with no prompt.
 - `say-once add --supersedes <id>` retires the old rule with no prompt inside the skill's turn,
   because the skill pre-approves `add`; the hook itself never approves it. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
   still shows the old one.
