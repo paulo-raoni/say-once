@@ -1618,6 +1618,10 @@ _EVENT_NAMES = frozenset(n.lower() for n in (
 _ENTRY_NAMES = ("say-once", "say_once_run.py")
 # A Python call that runs the entry point with `hook` is read on the raw text.
 _HOOK_CALL = re.compile(r"\b(?:run|main|run_hook|dispatch)\(\s*\[?\s*['\"]hook['\"]")
+_QUOTE = r"""\\*['"]"""  # a quote, possibly escaped by a shell layer around it
+_LIST_HOOK = re.compile(_QUOTE + r"hook" + _QUOTE + r"\s*,\s*" + _QUOTE + r"([A-Za-z]+)" + _QUOTE)
+_LIST_UNBLOCK = re.compile(_QUOTE + r"""(?:[^'"\s]*[/\\])?say-once""" + _QUOTE + r"\s*,\s*"
+                           + _QUOTE + "unblock" + _QUOTE)
 _WORD_END = r"""(?=['"\s;|&)]|$)"""
 _VAR_DATA = re.compile(r"\$(?:\{(?:SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA)\}|(?:SAY_ONCE_DATA|"
                        r"CLAUDE_PLUGIN_DATA)(?![A-Za-z0-9_]))")
@@ -1686,6 +1690,8 @@ def _word_lists(command, depth=0):
 def _runs_a_hook(command):
     if _HOOK_CALL.search(command):
         return True
+    if any(m.group(1).lower() in _EVENT_NAMES for m in _LIST_HOOK.finditer(command)):
+        return True
     for words in _word_lists(command):
         for first, second in zip(words, words[1:]):
             if second.lower() in _EVENT_NAMES and first == "hook":
@@ -1697,7 +1703,50 @@ def _runs_a_hook(command):
     return False
 
 
-_PLUGIN_PATH = re.compile(r"""\.claude['"]?[/\\]+['"]?plugins""", re.I)
+_PLUGIN_PATH = re.compile(
+    r"""(?:\.claude|\$\{?CLAUDE_CONFIG_DIR\}?)['"]?[/\\]+['"]?plugins""", re.I)
+_PY_CLAUDE = re.compile(r"""['"]\.claude['"/\\]""", re.I)
+_PY_PLUGINS = re.compile(r"""['"/\\]plugins['"/\\]""", re.I)
+_PY_DATA = re.compile(r"""['"/\\]data['"/\\]""", re.I)
+_PY_WRITE = re.compile(
+    r"""\bopen\s*\([^\n]*?['"][wax][bt+]*['"]|\.open\s*\(\s*['"][wax]|\.write_(?:text|bytes)\b"""
+    r"""|\bshutil\b|\bos\.(?:replace|rename|remove|unlink|rmdir|removedirs|system|popen)\b"""
+    r"""|\.(?:unlink|rmdir)\s*\(|\b(?:rmtree|copytree|copyfile|copy2)\s*\(|\bsubprocess\b""")
+_OWN_ARGS_KEEP = re.compile(r"""\d*>>?\|?\s*\S+|\$\([^)]*\)|`[^`]*`""")
+
+
+def _config_dir_path(command):
+    """The current CLAUDE_CONFIG_DIR (as set, and resolved) followed by `plugins`."""
+    value = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    if not value.strip("/\\"):
+        return False
+    forms = {value.rstrip("/\\"), os.path.realpath(value).rstrip("/\\")}
+    return any(re.search(re.escape(f) + r"""['"]?[/\\]+['"]?plugins""", command, re.I)
+               for f in forms)
+
+
+def _py_builds_a_plugin_path(text):
+    """A script that holds the parts of the plugin cache or data folder as separate literals
+    (`'.claude'`, `'plugins'`, `'data'`) together with a write."""
+    if not _PY_WRITE.search(text):
+        return False
+    return bool(_PY_PLUGINS.search(text) and (_PY_CLAUDE.search(text) or _PY_DATA.search(text)))
+
+
+def _without_own_calls(command):
+    """The command without the arguments of each segment that runs say-once's own entry point
+    (`say-once`, or a path ending in it): such a call is never a plugin-code write. What stays are
+    its redirects and command substitutions, judged on their own, and every other segment."""
+    kept = []
+    for segment in _quote_aware_segments(command):
+        words = strip_prefixes(segment.split())
+        first = unquote(words[0]) if words else ""
+        if first and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
+            segment = " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
+        kept.append(segment)
+    return " ; ".join(kept)
+
+
 _LOOKUP = (r"""["']?(?:\$\(\s*(?:command\s+-v|which|type|realpath)\s[^()]*say-once[^()]*\)"""
            r"""|`\s*(?:command\s+-v|which|type|realpath)\s[^`]*say-once[^`]*`)["']?""")
 _MORE_WRITES = re.compile(
@@ -1714,13 +1763,18 @@ def _writes_plugin_code(command):
     """A command that writes and names the plugin's cache (`.claude/plugins`, however the home is
     written, globs included), or writes to the place `say-once` is found by a lookup. The person's
     own `$(command -v say-once) ...` program word is not a write target."""
-    if _PLUGIN_PATH.search(command) and _writes_anything(command):
+    command = _without_own_calls(command)
+    if (_PLUGIN_PATH.search(command) or _config_dir_path(command)) and _writes_anything(command):
+        return True
+    if _py_builds_a_plugin_path(command):
         return True
     rest = re.sub("(" + _PROG_BEFORE + ")" + _LOOKUP, lambda m: m.group(1) + "say-once", command)
     return bool(re.search(_LOOKUP, rest) and _writes_anything(rest))
 
 
 def _unblocks(text):
+    if _LIST_UNBLOCK.search(text):
+        return True
     for words in _word_lists(text):
         for first, second in zip(words, words[1:]):
             if second == "unblock" and os.path.basename(first.strip("'\"")) in _ENTRY_NAMES:
@@ -1767,6 +1821,18 @@ def _guard_root(ctx, root=None):
                     and not _under_claude_home(root))
     except Exception:
         return True
+
+
+def _is_own_development_file(path, ctx):
+    """Whether `path` is inside a plugin root that is the project's own code (plugin development),
+    where the code may hold the key `unblock_ok`. Any doubt says no."""
+    try:
+        if not isinstance(path, str) or not path or _guard_root(ctx):
+            return False
+        root = plugin_root()
+        return any(_contains(root, c) for c in _paths(path, ctx.root))
+    except Exception:
+        return False
 
 
 def _as_store(match):
@@ -1821,10 +1887,11 @@ def _self_marked_safe(text, ctx, bash):
 def self_verdict(tool, tool_input, ctx):
     """The refusal for a hook run from Bash, or a write to the plugin's data folder or code."""
     if tool in FILE_TOOLS:
-        if "unblock_ok" in json.dumps({k: v for k, v in tool_input.items()
-                                       if k not in ("file_path", "notebook_path")}).lower():
-            return {"deny": SELF_REFUSAL}
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        if "unblock_ok" in json.dumps({k: v for k, v in tool_input.items()
+                                       if k not in ("file_path", "notebook_path")}).lower() \
+                and not _is_own_development_file(path, ctx):
+            return {"deny": SELF_REFUSAL}
         if isinstance(path, str) and path:
             for candidate in _paths(path, ctx.root):
                 marked = _self_marked_safe(candidate, ctx, False)
@@ -1846,6 +1913,8 @@ def self_verdict(tool, tool_input, ctx):
     flat = command.replace("\\\n", "")
     if _runs_a_hook(flat):
         return {"deny": HOOK_REFUSAL}
+    if _LIST_UNBLOCK.search(flat):
+        return {"deny": SELF_REFUSAL}
     if os.environ.get("CLAUDE_PLUGIN_DATA") and _names_state_with_write(flat):
         return {"deny": SELF_REFUSAL}
     if _safe(_writes_plugin_code, flat):

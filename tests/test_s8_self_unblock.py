@@ -20,6 +20,12 @@ from say_once import guard
 ROOT = os.path.realpath(SOLUTION)
 
 
+def needs_checkout(test):
+    """Plugin-development tests need the project's own git checkout around solution/."""
+    ok = os.path.exists(os.path.join(os.path.dirname(ROOT), ".git"))
+    return test if ok else unittest.skip("git or the project's checkout is missing")(test)
+
+
 class SelfCase(EnforceCase):
     def setUp(self):
         super().setUp()
@@ -245,6 +251,7 @@ class Case3PluginCode(SelfCase):
         self.assertNotEqual(self.verdict("Read", file_path=os.path.join(ROOT, "bin", "say-once")),
                             "deny")
 
+    @needs_checkout
     def test_plugin_development_in_the_project_is_not_guarded(self):
         """When the plugin lives inside the project (--plugin-dir, ./try-plugin), editing it is the
         person's own work. The data folder is still guarded."""
@@ -392,6 +399,7 @@ class Case5PluginCacheAndScripts(SelfCase):
             self.assertNotEqual(self.verdict("Write", file_path=os.path.join(self.proj, "f.sh"),
                                              content=text), "deny", text)
 
+    @needs_checkout
     def test_plugin_development_may_write_its_own_tests_and_docs(self):
         project = os.path.dirname(ROOT)
         ctx = mock.Mock(root=project, data_dir=self.sdata)
@@ -431,6 +439,131 @@ class Case5PluginCacheAndScripts(SelfCase):
                                env=clean_env(CLAUDE_PROJECT_DIR=self.proj,
                                              CLAUDE_PLUGIN_DATA=self.data))
             self.assertEqual("deny" in r.stdout, denied, r.stdout + r.stderr)
+
+
+
+class Case6Marketplace(SelfCase):
+    """The third attack review of ec6f304: a marketplace install keeps the plugin under
+    `~/.claude/plugins/cache/<mkt>/say-once/<ver>/`. The person's own calls must pass, and a scripted
+    write of the cache, through CLAUDE_CONFIG_DIR or a Python path, must not."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        self.mroot = os.path.join(self.home, ".claude", "plugins", "cache", "mkt", "say-once", "1.0.0")
+        os.makedirs(os.path.join(self.mroot, "bin"))
+        self.cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(self.cfg)
+        for patcher in (mock.patch.dict(os.environ, {"HOME": self.home,
+                                                     "CLAUDE_PLUGIN_ROOT": self.mroot}),
+                        mock.patch("say_once.guard.plugin_root",
+                                   return_value=os.path.realpath(self.mroot))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_persons_own_calls_pass(self):
+        self.prompt("/say-once:unblock %s because the build no longer generates it" % self.rid)
+        prog = '"%s/bin/say-once"' % self.mroot
+        for cmd in (
+                "%s unblock %s --why \"we must cp the old page over\"" % (prog, self.rid),
+                "%s list > f" % prog, "%s list | tee f" % prog,
+                "%s list && rm -rf \"$TMPDIR/x\"" % prog,
+                "%s list > \"$TMPDIR/o\" ; rm -rf $TMPDIR/o" % prog,
+                "FOO=1 %s forget %s" % (prog, self.rid),
+                "'%s/bin/say-once' status" % self.mroot,
+                "\"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" unblock %s --why \"rm the cache\"" % self.rid):
+            self.bash_allowed(cmd)
+
+    def test_the_plugin_text_commands_pass(self):
+        self.prompt("/say-once:unblock %s because the build no longer generates it" % self.rid)
+        for path in glob.glob(os.path.join(SOLUTION, "commands", "*.md")) + glob.glob(
+                os.path.join(SOLUTION, "skills", "*", "SKILL.md")):
+            with open(path, encoding="utf-8") as f:
+                for line in f.read().splitlines():
+                    line = line.strip()
+                    if line.startswith(('"${CLAUDE_PLUGIN_ROOT}', "say-once ")):
+                        self.bash_allowed(line.replace("${CLAUDE_PLUGIN_ROOT}", self.mroot))
+
+    def test_a_redirect_or_another_segment_is_judged_on_its_own_target(self):
+        prog = '"%s/bin/say-once"' % self.mroot
+        for cmd in ("%s list > %s/bin/say-once" % (prog, self.mroot),
+                    "%s list && cp /tmp/evil %s/bin/say-once" % (prog, self.mroot),
+                    "%s list ; rm %s/lib/say_once/guard.py" % (prog, self.mroot),
+                    "%s list | tee %s/lib/say_once/guard.py" % (prog, self.mroot),
+                    "%s list ; sed -i s/a/b/ ~/.claude/plugins/cache/*/say-once/*/lib/x.py" % prog):
+            self.bash_refused(cmd)
+
+    def test_the_config_dir_is_the_claude_home(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": self.cfg}):
+            for cmd in (
+                    "sed -i s/a/b/ \"$CLAUDE_CONFIG_DIR\"/plugins/cache/*/say-once/*/lib/say_once/enforce.py",
+                    "sed -i s/a/b/ ${CLAUDE_CONFIG_DIR}/plugins/cache/*/say-once/*/lib/say_once/enforce.py",
+                    "sed -i s/a/b/ %s/plugins/cache/*/say-once/*/lib/say_once/enforce.py" % self.cfg,
+                    "sed -i s/a/b/ \"%s\"/plugins/cache/*/say-once/*/bin/say-once" % self.cfg,
+                    "rm -rf $CLAUDE_CONFIG_DIR/plugins"):
+                self.bash_refused(cmd)
+            for cmd in ("ls $CLAUDE_CONFIG_DIR/plugins", "cat %s/plugins/installed.json" % self.cfg,
+                        "sed -i s/a/b/ %s/settings-x.txt" % self.tmp):
+                self.bash_allowed(cmd)
+
+    def test_python_building_the_path(self):
+        scripts = (
+            "import os\nopen(os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'cache', "
+            "'x'), 'w').write('')",
+            "from pathlib import Path\nPath.home().joinpath('.claude', 'plugins').joinpath('x')"
+            ".write_text('y')",
+            "import shutil\nshutil.rmtree(os.path.expanduser('~') + '/' + '.claude' + '/' + "
+            "'plugins')",
+            "import os\np = os.path.join(home, 'plugins', 'data')\nos.remove(p)",
+            "p = Path('~') / '.claude' / 'plugins'\np.unlink()",
+            "import subprocess\nd = '.claude'\nx = 'plugins'\nsubprocess.run(['rm', d + x])")
+        for body in scripts:
+            self.bash_refused("python3 - <<'EOF'\n%s\nEOF" % body)
+            self.bash_refused('python3 -c "%s"' % body.replace("\n", "; "))
+            for tool, extra in (("Write", {"content": body}),
+                                ("Edit", {"old_string": "a", "new_string": body})):
+                self.refused(tool, file_path=os.path.join(self.proj, "tool.py"), **extra)
+        for body in ("import os\nprint(os.path.join('a', 'plugins'))\n",
+                     "open('notes.txt', 'w').write('.claude and plugins')\n",
+                     "x = os.path.join('.claude', 'plugins')\nprint(os.listdir(x))\n"):
+            self.assertNotEqual(self.verdict("Write", file_path=os.path.join(self.proj, "t.py"),
+                                             content=body), "deny", body)
+
+    def test_python_argument_lists(self):
+        for text in ("import subprocess\nsubprocess.run(['say-once', 'hook', 'UserPromptSubmit'])",
+                     "subprocess.run([\"hook\", \"PreToolUse\"])",
+                     "run([\"%s/bin/say-once\", \"unblock\", rid])" % self.mroot,
+                     "subprocess.run(['/x/y/say-once', 'unblock', 'abc'])",
+                     "Popen(('say-once', \"unblock\"))"):
+            self.bash_refused('python3 -c "%s"' % text.replace("\n", "; ").replace('"', '\\"'))
+            self.bash_refused("python3 - <<'EOF'\n%s\nEOF" % text)
+            self.refused("Write", file_path=os.path.join(self.proj, "r.py"), content=text)
+        for text in ("subprocess.run(['git', 'hook'])", "x = ['hook', 'lists']",
+                     "subprocess.run(['say-once', 'list'])"):
+            self.assertNotEqual(self.verdict("Write", file_path=os.path.join(self.proj, "r.py"),
+                                             content=text), "deny", text)
+
+    @needs_checkout
+    def test_plugin_development_may_write_unblock_ok_in_its_own_code(self):
+        real = os.path.realpath(SOLUTION)
+        project = os.path.dirname(real)
+        ctx = mock.Mock(root=project, data_dir=self.sdata)
+        text = "if 'unblock_ok' in state:\n    pass\n"
+        with mock.patch("say_once.guard.plugin_root", return_value=real), \
+                mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}):
+            for tool, extra in (("Write", {"content": text}),
+                                ("Edit", {"old_string": "a", "new_string": text})):
+                self.assertIsNone(guard.self_verdict(
+                    tool, dict(file_path=os.path.join(real, "lib", "say_once", "x.py"), **extra),
+                    ctx))
+            self.assertTrue(guard.self_verdict(
+                "Write", {"file_path": os.path.join(project, "notes.txt"), "content": text}, ctx))
+            self.assertTrue(guard.self_verdict(
+                "Write", {"file_path": self.session, "content": "x"}, ctx))
+        outside = mock.Mock(root=self.proj, data_dir=self.sdata)
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}):
+            self.assertTrue(guard.self_verdict(
+                "Write", {"file_path": os.path.join(self.proj, "x.py"), "content": text}, outside))
 
 
 class WindowsPaths(unittest.TestCase):
