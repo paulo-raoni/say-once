@@ -1,4 +1,11 @@
-# say-once: narrated video script, v2 (drafted by the video-pipeline session, adjusted by the planning session; approved by Paulo)
+# say-once: narrated video script, v3
+
+v2 was drafted by the video-pipeline session, adjusted by the planning session and approved by
+Paulo (git history of this file). v3 fixes every sentence that promised more than the 1080p take
+or the plugin shows: see `script-check.md` for each check and change. The author also changed
+"the way I'd say it to a colleague" to "in plain words", since the typed request adds "Save it for
+the whole project, in CLAUDE.md too". The scene list below is v2's; where it differs,
+`script-check.md` "Scene list changes" wins.
 
 Format: 16:9 for YouTube, dark screen. The terminal is shown **zoomed in on the lines that matter
 only**, with the key line in a coloured frame and everything else dimmed. One idea per scene,
@@ -21,17 +28,17 @@ Marks:
 - `[brackets]` how to say it
 
 ```
-_Every_ Claude Code session starts from zero. /
+_Every_ Claude Code session starts fresh. /
 You tell it something once, /
 and next week, / a new session makes the _same mistake_. /
 Or it keeps the rule, / but nobody remembers _who_ decided it, / or _why_. //
 
 [slower] _say-once_ is a Claude Code plugin. /
 It saves a decision with _who said it_, / _when_, / and _why_, /
-and brings it back / exactly where it applies. //
+and brings it back / where it applies. //
 
 _One_. / Remember who, when and why. /
-I say it the way I'd say it to a colleague: /
+I tell Claude, in plain words: /
 from now on we use _pnpm_, / because the lockfile is shared. /
 It's saved as a _file_ in the project, / and one line in CLAUDE.md. /
 Now, a _brand-new session_, / with no memory of the last one. /
@@ -41,24 +48,24 @@ _who said it_, / when, / and the reason. //
 _Two_. / Brought back where it belongs. /
 This rule is scoped to one folder: / never edit _generated_ files. /
 Working in the _server_, / the rule stays out of the way. /
-But the moment Claude tries to edit a _generated file_, /
-say-once steps in / with the rule and the reason, / _before_ the edit happens. //
+But the moment Claude opens a _generated file_, /
+say-once brings back the rule and the reason, / _before_ any edit happens. //
 
 _Three_. / Rules that end on their own. /
 Until the _redesign_ branch is merged, / keep the old layout. /
 I _merge_ the branch. /
 In the next session, / the rule has _ended_ by itself. /
-No stale instructions left behind. //
+It stops coming back. //
 
 _Four_. / A rule that keeps being broken gets blocked. /
-One _strike_. / Two strikes. / And now it's a _block_: /
+I log one _strike_. / Two strikes. / And now it's a _block_: /
 every matching change is _refused_. /
-Claude can't lift it on its own. / Only _you_ can, / and you say why. //
+Claude can't lift it on its own. / Only _you_ can, / and you can say why. //
 
 [faster, like a list] It also _learns_ from commands that fail, /
 keeps _CLAUDE.md_ short when a decision changes, /
-_enforces_ the rules you already wrote there, /
-and refuses to store _secrets_. /
+_enforces_ simple rules you already wrote there, /
+and never stores _secrets_. /
 No network calls. / No model calls. //
 
 [slower, closing] _say-once_. / Say it once.
