@@ -302,6 +302,12 @@ class FullPathHints(unittest.TestCase):
             self.assertEqual(paths.own_commands("run `say-once forget %s`", "r1"),
                              'run `"/opt/100%/x/bin/say-once" forget r1`')
 
+    def test_a_rule_field_filled_in_by_the_template_is_not_rewritten(self):
+        field = "run `say-once check` before pushing"
+        self.assertEqual(self.own("saved: %s", field), "saved: " + field)
+        self.assertEqual(self.own("run `say-once forget %s` for %s", "r1", field),
+                         "run `%s forget r1` for %s" % (self.QUOTED, field))
+
     def test_what_the_hint_names_is_what_the_allow_approves(self):
         hint = self.own("run `say-once list`")
         command = hint[len("run `"):-1]

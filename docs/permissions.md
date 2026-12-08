@@ -11,7 +11,7 @@ Back to the [README](../README.md).
   own entry point by its full path, which the skill and say-once's own hints now tell Claude to use
   (the bare `say-once` is not approved, because PATH could put another program first), with no chaining, redirect, `$` or backtick, no wrapper such as `env` or
   `bash -c`, and no sandbox override. It never approves `unblock`, `forget`, `strike`, `block`,
-  `status` or anything that says `supersede`. The skill's own grant is unchanged. Any other call
+  `status` or anything that says `supersede`. The skill's own grant covers the same subcommands, now in the full-path form. Any other call
   gets no answer from the hook, so the normal permission handling decides, and a deny or ask rule of
   yours, or a say-once refusal, still wins.
 - When Claude itself tries to forget, supersede or unblock a rule, those calls are not

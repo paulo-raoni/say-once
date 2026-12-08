@@ -12,10 +12,13 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   and in subagents too, because say-once's hook approves them when Claude runs them by the
   plugin's full path, as the skill and say-once's own hints tell it to (see
   [permission prompts](permissions.md)). A bare `say-once` call is never approved.
-- On native Windows the hook never approves a say-once call, because the plugin's path holds
-  backslashes, which its matcher refuses; the prompts stay as they were there.
+- On native Windows the hook approves a say-once call only if its path has no backslash inside
+  double quotes, and say-once's own hints there give a double-quoted backslash path, so in practice
+  the commands Claude is told to run keep prompting. This does not mean the hook can never approve
+  anything there.
 - If `CLAUDE_PLUGIN_ROOT` names a different path from the real one (a symlinked install), the hook
-  approves nothing, because it matches only the exact path Claude Code gives it; the prompts stay.
+  matches only the `CLAUDE_PLUGIN_ROOT` path. The skill and the hook's hints use that path, so they
+  are approved; only the hints the command line prints itself, which use the real path, are not.
 - Claude can save a rule in your name without asking you first, on any turn, subagents included.
 - `say-once check`, and `add` with `--path` or `--forbid`, run `git ls-files`; if the project's git
   config names a `core.fsmonitor` program, that program now runs with no prompt.
