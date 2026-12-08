@@ -7,3 +7,4 @@
 - docs/verified.md line 27: "has not been run inside Claude Code" now "was checked by hand inside Claude Code on one machine (jobs 1, 2, 5 and 6 and secrets)".
 - docs/verified.md line 42: "1,486 tests in 66 modules" now "1,513 tests in 69 modules" (run_parallel output).
 - docs/limits.md:233 (extra false sentence found by grep): "this has not been run inside Claude Code on Windows yet" now "this was checked by hand inside Claude Code on one Windows machine (see Verified)". Note: docs/limits.md is in docs/*.md, so in scope.
+- Revision 1, docs/verified.md OS row, Verified: old "the hooks ran with `python.exe` through Git Bash"; new "the hooks ran with a real `python.exe`" (Git Bash was not observed by the owner).
