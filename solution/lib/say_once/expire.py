@@ -652,12 +652,12 @@ def _ask_text(ctx, rules):
             more += 1
             continue
         _once(ctx, "asked", rule["id"])
-        lines.append('say-once: rule %s holds until "%s". If the person says that has happened, '
-                     'retire it with `say-once forget %s --why "<what happened>"`.'
-                     % (rule["id"], cond, rule["id"]))
+        lines.append(paths.own_commands('say-once: rule %s holds until "%s". If the person says that has happened, '
+                     'retire it with `say-once forget %s --why "<what happened>"`.',
+                     rule["id"], cond, rule["id"]))
     if more:
-        lines.append("say-once: and %d more rule(s) that hold until something the person must "
-                     "confirm: `say-once list`." % more)
+        lines.append(paths.own_commands("say-once: and %d more rule(s) that hold until something the person must "
+                     "confirm: `say-once list`.", more))
     return lines
 
 
@@ -787,9 +787,9 @@ def _anchors(ctx, store, ended):
         if in_default is False and path not in _ignored(ctx, [path]) and not enforced:
             store.update(rule["id"], {"status": "stale",
                                       "status_reason": "%s no longer exists" % path})
-        line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
+        line = (paths.own_commands("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
                 "whether to update or retire it (`say-once forget %s`, then `say-once add` with "
-                "the new path)." % (rule["id"], path, rule["id"]))
+                "the new path).", rule["id"], path, rule["id"]))
         found = _likely_new_place(ctx, path)
         if found:
             line += " It may now be `%s`." % found
@@ -1072,12 +1072,12 @@ def _nudges(ctx, store, prompt):
         if not _once(ctx, "nudged", rule["id"]):
             continue
         if plain:
-            lines.append("say-once: rule %s was to last until '%s'; the person may have just "
-                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`."
-                         % (rule["id"], plain, rule["id"], plain.replace('"', "'")))
+            lines.append(paths.own_commands("say-once: rule %s was to last until '%s'; the person may have just "
+                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`.",
+                         rule["id"], plain, rule["id"], plain.replace('"', "'")))
         else:
-            lines.append("say-once: if %s no longer applies (it held until %s), retire it "
-                         "with `say-once forget %s`." % (rule["text"], _condition(rule),
+            lines.append(paths.own_commands("say-once: if %s no longer applies (it held until %s), retire it "
+                         "with `say-once forget %s`.", rule["text"], _condition(rule),
                                                          rule["id"]))
     return lines
 

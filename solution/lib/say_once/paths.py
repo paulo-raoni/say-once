@@ -174,18 +174,30 @@ def plugin_root(from_file=True):
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def full_path_commands(text, from_file=True):
-    """`text` with each say-once command it tells Claude to run (`say-once add`, ...) spelled
-    with the plugin's absolute path, in double quotes, as the skill runs it. The path is added
-    after scrubbing and is never read back. Prose that only names the tool is left as it is."""
+def own_commands(text, *args, cli=False):
+    """`text`, say-once's own instruction sentence, with each say-once command it tells Claude to
+    run (`say-once add`, ...) spelled with the plugin's absolute path, in double quotes, as the
+    skill runs it. Call it on the sentence template only, before any rule field is put in: a
+    rule's own text, why, quote or by, the CLAUDE.md block and anything the person said are never
+    passed through it. With `args`, the sentence is a `%` template and they are put in after the
+    path is. A hook knows the plugin folder from CLAUDE_PLUGIN_ROOT and, without it, leaves the
+    text as it is; the command line (`cli=True`) has no such variable and uses where this file
+    sits. Prose that only names the tool is left as it is."""
     name = chr(45).join(_PROGRAM)
-    if not isinstance(text, str) or name not in text:
+    if not isinstance(text, str):
         return text
-    root = plugin_root(from_file)
+    if name in text:
+        text = _spell(text, name, bool(args), cli)
+    return text % args if args else text
+
+
+def _spell(text, name, template, cli):
+    root = plugin_root(cli)
     quote = _QUOTE[0]
     if root is None or quote in root:
         return text
-    program = quote + os.path.join(root, _BIN[0] + _BIN[1], name) + quote
+    where = os.path.join(root, _BIN[0] + _BIN[1], name)
+    program = quote + (where.replace("%", "%%") if template else where) + quote
     prefixes = [chr(32).join(p) if len(p) > 1 else p[0] for p in _RUN_PREFIX]
     open_, bar, close, edge = _RE
     pattern = re.compile(open_ + bar.join(re.escape(p) for p in prefixes) + close

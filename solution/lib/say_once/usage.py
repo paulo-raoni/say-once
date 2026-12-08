@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 
-from say_once import common, state
+from say_once import common, paths, state
 from say_once import store as store_mod
 
 MIN_AGE_DAYS = 14        # a rule must be at least this old to be judged
@@ -217,9 +217,9 @@ def nudge_text(items, scrub):
              % (len(items), "" if len(items) == 1 else "s", least,
                 "it" if len(items) == 1 else "them")]
     for rule, age, n in shown:
-        lines.append("- %s (%d days old): %s. To retire: say-once forget %s --why "
-                     "\"never came up in %d sessions\""
-                     % (rule["id"], age, short(scrub(rule["text"])), rule["id"], n))
+        lines.append(paths.own_commands("- %s (%d days old): %s. To retire: say-once forget %s --why "
+                     "\"never came up in %d sessions\"",
+                     rule["id"], age, short(scrub(rule["text"])), rule["id"], n))
     if len(items) > len(shown):
         lines.append("and %d more." % (len(items) - len(shown)))
     return "\n".join(lines)

@@ -16,7 +16,7 @@ import os
 import re
 import shlex
 
-from say_once import common, expire, scope, secrets, state, usage
+from say_once import common, expire, paths, scope, secrets, state, usage
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -647,7 +647,7 @@ def _nudge(sig, ctx):
     if state.has_item(ctx, FAILED, digest) or _full(ctx, FAILED):
         return None
     state.add_item(ctx, FAILED, digest)
-    return {"context": common.scrubbed(ctx, NUDGE % (sig, sig, sig))}
+    return {"context": common.scrubbed(ctx, paths.own_commands(NUDGE, sig, sig, sig))}
 
 
 def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
@@ -699,8 +699,8 @@ def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
             # without the prose pass, which is what "fields_scrubbed" says.
             env = secrets.load_env_values(ctx.root)
             field = lambda t, env=env: secrets.scrub(t, env)[0]  # noqa: E731
-            line = DENY % (
-                field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
+            line = paths.own_commands(
+                DENY, field(_flat(hit)), field(_flat(rule["text"])), field(_flat(rule["why"])),
                 field(common.who(rule)), rule["said_at"][:10], rule["id"], rule["id"],
                 way_on(_flat(rule["text"]), rule["fails"], field))
             return {"deny": secrets.scrub(line, env, use_prose=False)[0],
@@ -717,6 +717,6 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
             return None
         if not is_correction(payload.get("prompt")):
             return None
-        return {"context": common.scrubbed(ctx, CORRECTION_HINT)}
+        return {"context": common.scrubbed(ctx, paths.own_commands(CORRECTION_HINT))}
     except Exception:
         return None

@@ -9,7 +9,7 @@ from unittest import mock
 
 from support import UUID, ProjectCase
 
-from say_once import allow, main
+from say_once import allow, main, paths
 
 ROOT = "/opt/plugins/say-once"
 FULL = os.path.join(ROOT, "bin", "say-once")
@@ -271,43 +271,97 @@ class Merge(unittest.TestCase):
 
 
 class FullPathHints(unittest.TestCase):
-    """The text a hook or the command line gives Claude names each command by the plugin's full
-    path, the one form the allow above approves; prose that only names the tool stays."""
+    """say-once's own instruction sentences name each command by the plugin's full path, the one
+    form the allow above approves; prose that only names the tool stays."""
 
     QUOTED = '"%s"' % FULL
 
-    def hook_text(self, text):
+    def own(self, text, *args):
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
-            out = main.build_output("UserPromptSubmit", [{"context": text}])
-        return out["hookSpecificOutput"]["additionalContext"]
+            return paths.own_commands(text, *args)
 
-    def test_a_hook_hint_uses_the_full_path(self):
-        got = self.hook_text("save it with `say-once add --text x` or `say-once why <id> \"r\"`")
+    def test_a_sentence_uses_the_full_path(self):
+        got = self.own("save it with `say-once add --text x` or `say-once why <id> \"r\"`")
         self.assertEqual(got, "save it with `%s add --text x` or `%s why <id> \"r\"`"
                          % (self.QUOTED, self.QUOTED))
 
     def test_every_routine_and_other_subcommand_is_spelled_out(self):
         for sub in ("add", "list", "why", "check", "tidy", "strike", "forget", "block", "supersede",
                     "unblock"):
-            self.assertEqual(self.hook_text("run `say-once %s r1`" % sub),
+            self.assertEqual(self.own("run `say-once %s r1`" % sub),
                              "run `%s %s r1`" % (self.QUOTED, sub), sub)
 
     def test_prose_that_only_names_the_tool_is_left_alone(self):
         for text in ("the say-once block in CLAUDE.md", "say-once: a hint", "see the say-once skill"):
-            self.assertEqual(self.hook_text(text), text)
+            self.assertEqual(self.own(text), text)
 
-    def test_a_hook_without_the_variable_leaves_the_text_as_it_was(self):
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_ROOT"}
-        with mock.patch.dict(os.environ, env, clear=True):
-            out = main.build_output("UserPromptSubmit", [{"context": "run `say-once list`"}])
-        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "run `say-once list`")
+    def test_arguments_go_in_after_the_path(self):
+        self.assertEqual(self.own("run `say-once forget %s`", "r1"),
+                         "run `%s forget r1`" % self.QUOTED)
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": "/opt/100%/x"}):
+            self.assertEqual(paths.own_commands("run `say-once forget %s`", "r1"),
+                             'run `"/opt/100%/x/bin/say-once" forget r1`')
 
     def test_what_the_hint_names_is_what_the_allow_approves(self):
-        hint = self.hook_text("run `say-once list`")
+        hint = self.own("run `say-once list`")
         command = hint[len("run `"):-1]
         payload = {"tool_name": "Bash", "tool_input": {"command": command}}
         with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
             self.assertTrue(allow.is_own_harmless_call(payload))
+
+    def test_the_dispatcher_itself_rewrites_nothing(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": ROOT}):
+            out = main.build_output("UserPromptSubmit", [{"context": "run `say-once check`"}])
+        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], "run `say-once check`")
+
+
+class RuleTextIsNeverRewritten(ProjectCase):
+    """A rule that holds `say-once check` in its own words comes out exactly as saved: in list,
+    in the CLAUDE.md block (block, and add's printout) and in the SessionStart context."""
+
+    TEXT = "Before a push, run `say-once check` and `say-once list`"
+    QUOTE = "say-once tidy first"
+
+    def setUp(self):
+        super().setUp()
+        r = self.cli("add", "--text", self.TEXT, "--why", "keeps `say-once why r1` honest",
+                     "--quote", self.QUOTE, "--by", "person")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.added = r.stdout
+
+    def assertUnchanged(self, out):
+        self.assertIn(self.TEXT, out)
+        self.assertNotIn("/bin/say-once", out.replace(self.TEXT, ""))
+
+    def test_add_prints_the_block_unchanged(self):
+        self.assertUnchanged(self.added)
+
+    def test_list_unchanged(self):
+        out = self.cli("list").stdout
+        self.assertUnchanged(out)
+        self.assertIn("`say-once why r1`", out)
+
+    def test_block_unchanged(self):
+        self.assertUnchanged(self.cli("block").stdout)
+
+    def test_session_start_context_unchanged_but_the_hint_is_spelled_out(self):
+        for source in ("startup",):
+            r = self.hook("SessionStart", {"source": source}, CLAUDE_PLUGIN_ROOT=ROOT)
+            ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(self.TEXT, ctx)
+            self.assertIn("`%s add --text" % ('"%s"' % FULL), ctx)
+            self.assertNotIn("`%s check`" % ('"%s"' % FULL), ctx)
+
+    def test_the_stored_rule_and_the_block_match_after_a_list(self):
+        self.cli("list")
+        self.assertIn(self.TEXT, self.stored_text())
+        # the block on disk is the block as printed: nothing nags at the next session start
+        block = self.cli("block").stdout
+        start = block.index("<!--")
+        with open(os.path.join(self.proj, "CLAUDE.md"), "w", encoding="utf-8") as f:
+            f.write(block[start:])
+        r = self.hook("SessionStart", {"source": "startup"}, CLAUDE_PLUGIN_ROOT=ROOT)
+        self.assertNotIn("differs from the store", r.stdout)
 
 
 if __name__ == "__main__":
