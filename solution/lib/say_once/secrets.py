@@ -765,6 +765,20 @@ def load_env_values(root):
     return list(_ENV_CACHE[root])
 
 
+def _decode_env(data):
+    """Text of an env file's bytes, by its byte-order mark: UTF-8 (EF BB BF), UTF-16 LE (FF FE) or
+    UTF-16 BE (FE FF), the mark dropped; anything else is read as UTF-8. Never raises."""
+    if data[:2] == b"\xff\xfe":
+        codec, data = "utf-16-le", data[2:]
+    elif data[:2] == b"\xfe\xff":
+        codec, data = "utf-16-be", data[2:]
+    elif data[:3] == b"\xef\xbb\xbf":
+        codec, data = "utf-8", data[3:]
+    else:
+        codec = "utf-8"
+    return data.decode(codec, errors="replace")
+
+
 def _read_env_values(root):
     """Values from the project's .env files that must never be stored: in memory only.
 
@@ -792,8 +806,8 @@ def _read_env_values(root):
             if seen > _ENV_MAX_FILES:
                 return sorted(values, key=len, reverse=True)
             try:
-                with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as f:
-                    lines = f.read().splitlines()
+                with open(os.path.join(dirpath, name), "rb") as f:
+                    lines = _decode_env(f.read()).splitlines()
             except OSError:
                 continue
             for line in lines:
