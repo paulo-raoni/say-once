@@ -5,6 +5,7 @@ import os
 import unittest
 from unittest import mock
 
+import support
 from support import UUID, ProjectCase, gh_token
 
 from say_once import main, scope, state, store
@@ -135,7 +136,7 @@ class ScopeCase(ProjectCase):
 
     def data_text(self):
         chunks = []
-        for dirpath, _, files in os.walk(self.data):
+        for dirpath, _, files in support.walk_state(self.data):
             for name in files:
                 with open(os.path.join(dirpath, name), errors="replace") as f:
                     chunks.append(f.read())
@@ -182,7 +183,7 @@ class Hooks(ScopeCase):
         self.assertIn("id %s). This call was paused once so you see the rule; nothing is blocked. "
                       "If it already follows the rule, make the same call again and it goes through." % rid, reason)
         self.assertEqual(self.pre("Write", file_path=path, content="y = 2\n"), {})
-        c = Ctx(self.proj, os.path.join(self.data, os.listdir(self.data)[0]), UUID, None)
+        c = Ctx(self.proj, os.path.join(self.data, support.state_names(self.data)[0]), UUID, None)
         self.assertTrue(scope.was_shown(c, rid))
         self.assertTrue(state.has_item(c, "refused", rid))
 

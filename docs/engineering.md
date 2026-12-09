@@ -49,9 +49,10 @@ A comment says why, not what. An owner decision in a comment names its ADR or pl
 
 ## Performance
 
-The target is under 200 ms per hook. The wrapper starts Python with `-B` (no bytecode:
-`solution/bin/say-once`). The measured numbers, with the machine and the method, are in the README
-("Measured") and in [`storage.md`](storage.md#hook-timings). Walks are bounded: folders by
+The target is under 200 ms per hook. Bytecode goes to `$CLAUDE_PLUGIN_DATA/pycache` through
+`-X pycache_prefix` in `solution/bin/say-once`; where that variable is not set to an absolute path, the wrapper
+falls back to `-B` (no bytecode). The measured times, with the machine and the method, including the cache
+numbers, are in [`storage.md`](storage.md#hook-timings) and the README ("Measured"). Walks are bounded: folders by
 `secrets.MAX_FOLDERS` (5,000) and `.env` files by `_ENV_MAX_FILES` in `secrets.py`; the instruction-file scan
 by `MAX_FILES`, `MAX_FILE_BYTES` and `MAX_HOOK_BYTES` in `backstop.py`.
 

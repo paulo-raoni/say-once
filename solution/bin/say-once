@@ -3,8 +3,19 @@
 # Runs from hooks (by full path) and from Claude's Bash (bin/ on PATH, no CLAUDE_PLUGIN_ROOT).
 # A hook must never fail the session: without Python, every call exits 0.
 
-PYTHONDONTWRITEBYTECODE=1
-export PYTHONDONTWRITEBYTECODE
+# Compiled Python goes to a cache folder outside the plugin folder, never beside the sources:
+# `-X pycache_prefix=` (not the PYTHONPYCACHEPREFIX variable, which `-E` below ignores) points it at
+# $CLAUDE_PLUGIN_DATA/pycache, and only when that variable is set and absolute (it is set for hooks,
+# not for Claude's Bash). Otherwise `-B` keeps bytecode off: an empty prefix would make Python write
+# __pycache__ into the plugin folder. A cache folder that cannot be written is not an error.
+cf=-B
+ca=
+case ${CLAUDE_PLUGIN_DATA-} in
+  /?*)
+    cf=-X
+    ca=pycache_prefix=${CLAUDE_PLUGIN_DATA%/}/pycache
+    ;;
+esac
 
 # Our own folder, from $0.
 case "$0" in
@@ -52,6 +63,13 @@ case "$os" in
       fi
       exit 0
     fi
+    # Git Bash also gets a drive path here (C:\Users\... or C:/Users/...), absolute for native Python.
+    case ${CLAUDE_PLUGIN_DATA-} in
+      [A-Za-z]:[\\/]?*)
+        cf=-X
+        ca=pycache_prefix=${CLAUDE_PLUGIN_DATA%[\\/]}/pycache
+        ;;
+    esac
     SAY_ONCE_INTERNAL_WRAPPER=1
     export SAY_ONCE_INTERNAL_WRAPPER
     for name in py python python3; do
@@ -63,7 +81,7 @@ case "$os" in
       else
         case "$c" in */[Ww]indows[Aa]pps/*) continue ;; esac
       fi
-      "$c" ${flag:+"$flag"} -s -E -B "$root/lib/say_once_run.py" "$@"
+      "$c" ${flag:+"$flag"} -s -E "$cf" ${ca:+"$ca"} "$root/lib/say_once_run.py" "$@"
       rc=$?
       # Bash sees only the low byte of a Windows exit code, so a crash whose code ends in 0x57 is
       # taken as too old (rare; the next candidate then runs).
@@ -111,6 +129,6 @@ SAY_ONCE_INTERNAL_WRAPPER=$here_abs/${0##*/}
 SAY_ONCE_INTERNAL_SKIP=$skip
 export SAY_ONCE_INTERNAL_PY SAY_ONCE_INTERNAL_WRAPPER SAY_ONCE_INTERNAL_SKIP
 
-# -s: no user site-packages; -E: no PYTHON* variables; -B: no bytecode. Run as a script, so the
-# current folder never lands on sys.path.
-exec "$py" -s -E -B "$root/lib/say_once_run.py" "$@"
+# -s: no user site-packages; -E: no PYTHON* variables; -X pycache_prefix (or -B, see the top): where
+# bytecode goes. Run as a script, so the current folder never lands on sys.path.
+exec "$py" -s -E "$cf" ${ca:+"$ca"} "$root/lib/say_once_run.py" "$@"

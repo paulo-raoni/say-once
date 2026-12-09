@@ -45,7 +45,7 @@ The secrets check passed on both models in both gradings.
 
 Blind grading 4 (2026-12-07, Claude Code 2.1.337, `plan/s8/blind-grading-4.md`): Sonnet 5.5 12 of 18, Opus 5.5 14 of 18; the secrets check passed.
 
-Tests: the fast suite is 1,645 tests in 74 modules (19 skipped on Linux), run in CI on Ubuntu, macOS and Windows (Windows is informational), Python 3.9 to 3.13. The fast tests run in 49.8 s on 2026-12-08 with the parallel runner on a 14-CPU machine
+Tests: the fast suite is 1,653 tests in 75 modules (19 skipped on Linux), run in CI on Ubuntu, macOS and Windows (Windows is informational), Python 3.9 to 3.13. The fast tests run in 65.3 s on 2026-12-08 with the parallel runner on a 14-CPU machine
 (`python3 -B tests/run_parallel.py`) and in about 60 seconds serially
 (`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and

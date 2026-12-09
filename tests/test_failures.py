@@ -7,6 +7,7 @@ import os
 import re
 import unittest
 
+import support
 from support import UUID, ProjectCase, gh_token
 
 from say_once import failures
@@ -442,7 +443,7 @@ class Attack(ProjectCase):
             for out in outputs:
                 self.assertNotIn(needle, out.stdout)
                 self.assertNotIn(needle, out.stderr)
-            for dirpath, _, names in os.walk(self.data):
+            for dirpath, _, names in support.walk_state(self.data):
                 for name in names:
                     with open(os.path.join(dirpath, name)) as f:
                         self.assertNotIn(needle, f.read())
