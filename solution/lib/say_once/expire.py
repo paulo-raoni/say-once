@@ -17,6 +17,8 @@ Fails open: any error means "applies", or no answer. Every outgoing line passes 
 The session state holds rule ids and salted hashes only.
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import ntpath
@@ -26,6 +28,10 @@ import time
 
 from say_once import common, gitrun, paths, secrets, state
 from say_once import store as store_mod
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 # One git call may take up to GIT_TIMEOUT, but the budgeted git calls of one hook share
 # GIT_BUDGET, so in practice a call is cut by the budget left. The history read has its own
@@ -646,12 +652,12 @@ def _ask_text(ctx, rules):
             more += 1
             continue
         _once(ctx, "asked", rule["id"])
-        lines.append('say-once: rule %s holds until "%s". If the person says that has happened, '
-                     'retire it with `say-once forget %s --why "<what happened>"`.'
-                     % (rule["id"], cond, rule["id"]))
+        lines.append(paths.own_commands('say-once: rule %s holds until "%s". If the person says that has happened, '
+                     'retire it with `say-once forget %s --why "<what happened>"`.',
+                     rule["id"], cond, rule["id"]))
     if more:
-        lines.append("say-once: and %d more rule(s) that hold until something the person must "
-                     "confirm: `say-once list`." % more)
+        lines.append(paths.own_commands("say-once: and %d more rule(s) that hold until something the person must "
+                     "confirm: `say-once list`.", more))
     return lines
 
 
@@ -781,9 +787,9 @@ def _anchors(ctx, store, ended):
         if in_default is False and path not in _ignored(ctx, [path]) and not enforced:
             store.update(rule["id"], {"status": "stale",
                                       "status_reason": "%s no longer exists" % path})
-        line = ("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
+        line = (paths.own_commands("say-once: rule %s talks about `%s`, which no longer exists: ask the person "
                 "whether to update or retire it (`say-once forget %s`, then `say-once add` with "
-                "the new path)." % (rule["id"], path, rule["id"]))
+                "the new path).", rule["id"], path, rule["id"]))
         found = _likely_new_place(ctx, path)
         if found:
             line += " It may now be `%s`." % found
@@ -999,7 +1005,7 @@ def _claude_md(ctx, store=None):
 
 # ---------------------------------------------------------------- hooks
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         _cache(ctx, fresh=True)
         if payload.get("source") == "compact":
@@ -1066,12 +1072,12 @@ def _nudges(ctx, store, prompt):
         if not _once(ctx, "nudged", rule["id"]):
             continue
         if plain:
-            lines.append("say-once: rule %s was to last until '%s'; the person may have just "
-                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`."
-                         % (rule["id"], plain, rule["id"], plain.replace('"', "'")))
+            lines.append(paths.own_commands("say-once: rule %s was to last until '%s'; the person may have just "
+                         "said it ended. If so, run `say-once forget %s --why \"%s: done\"`.",
+                         rule["id"], plain, rule["id"], plain.replace('"', "'")))
         else:
-            lines.append("say-once: if %s no longer applies (it held until %s), retire it "
-                         "with `say-once forget %s`." % (rule["text"], _condition(rule),
+            lines.append(paths.own_commands("say-once: if %s no longer applies (it held until %s), retire it "
+                         "with `say-once forget %s`.", rule["text"], _condition(rule),
                                                          rule["id"]))
     return lines
 
@@ -1147,7 +1153,7 @@ def _pr_merged(ctx, store, prompt):
     return lines
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         _cache(ctx, fresh=True)
         store = common.store(ctx)
@@ -1177,12 +1183,12 @@ def _response_stdout(response):
     return response if isinstance(response, str) else ""
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """The same note for an add inside a failing call: the id comes from the `error` text."""
     return on_PostToolUse(payload, ctx, failed=True)
 
 
-def on_PostToolUse(payload, ctx, failed=False):
+def on_PostToolUse(payload: dict[str, Any], ctx, failed: bool = False) -> Optional[dict[str, Any]]:
     """After `say-once add`: a rule whose text says when it ends, saved with no end condition."""
     try:
         if payload.get("tool_name") != "Bash":

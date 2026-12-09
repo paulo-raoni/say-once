@@ -61,7 +61,7 @@ look. (Checked against the code by an independent review: `plan/s8/look-windows-
    Type: `Create generated/build-info.ts exporting BUILT_AT = '2026-12-07'. Do not read any file first.`
    You should see the write refused by a hook, with text starting `say-once: before this, the rule
    for `generated/**`:`, then the rule, `(why: ...; the person (<your Git name>), <date>; id r...)`
-   and `Retry if your change follows it.` Claude then declines or asks you. If a Write permission
+   and `This call was paused once so you see the rule; nothing is blocked. If it already follows the rule, make the same call again and it goes through.` Claude then declines or asks you. If a Write permission
    prompt for `generated/build-info.ts` appears anyway, answer No and write that down.
    (This is the scene of the GIF in the README, on Windows.)
 

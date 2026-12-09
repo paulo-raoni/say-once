@@ -58,7 +58,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **Plugin:** UserPromptSubmit spots the decision and reminds Claude to save it. Claude runs
   `say-once add --text ... --why ... --quote ... --by person`. Stop asks once if nothing was saved.
   SessionStart shows Claude the project-wide rules that are not already in CLAUDE.md. Scoped rules
-  come up only where they apply (job 2).
+  come up only where they apply (job 2); SessionStart also lists up to 10 keyword-only rules, one
+  short line each (text and keywords), newest first, so a project-wide decision saved with only
+  keywords still reaches a new session.
 - **No reason given:** Claude saves the rule at once with the reason stored as "not given", then asks
   you why, once. When you answer, it runs `say-once why <id> "<reason>"`, which changes only the
   reason.

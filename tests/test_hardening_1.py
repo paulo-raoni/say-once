@@ -261,7 +261,7 @@ class H9PruneSessionFiles(ProjectCase):
 
     def test_session_start_prunes_old_files_only(self):
         self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
-        folders = [os.path.join(self.data, n) for n in os.listdir(self.data)]
+        folders = [os.path.join(self.data, n) for n in support.state_names(self.data)]
         self.assertEqual(len(folders), 1)
         d = folders[0]
         other = "123e4567-e89b-42d3-a456-0000000000%02d"

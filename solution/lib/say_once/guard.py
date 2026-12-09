@@ -1,11 +1,18 @@
 """Guard (PreToolUse): the store has one writer, and no secret goes into instruction files."""
 
+from __future__ import annotations
+
 import glob
+import json
 import os
 import re
 import shlex
 
 from say_once import scope, secrets
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 STORE_DIR = ".say-once"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
@@ -21,7 +28,7 @@ _INSTRUCTION_SECRET_REFUSAL = (
 _TOO_NESTED = ("say-once: this command has too many nested commands (or one too long) to check "
                "for secrets. Split it into smaller commands and run them one at a time.")
 _NAMES_INSTRUCTIONS = re.compile(r"CLAUDE\.md|CLAUDE\.local\.md|\.claude/rules", re.I)
-_STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:/|['"\s]|$)"""
+_STORE_REF = r"""['"]?[^\s'"|;&]*\.say-once(?:[/\\]|['"\s]|$)"""
 _REDIRECT_INTO_STORE = re.compile(r">>?\|?\s*" + _STORE_REF)
 # Shell splitters in this module: _SEGMENT_SPLIT (this one), _quote_aware_segments and Parsed. They
 # stay separate because each answers a different question and must not over- or under-split for
@@ -34,10 +41,15 @@ _SEGMENT_SPLIT = re.compile(r"&&|\|\||[|;&\n]")
 _SED_INPLACE = re.compile(r"(?:^|\s)(?:-[A-Za-z]*i\S*|--in-place\S*)(?=\s|$)")
 # `.say-once` ends at a slash, a space, a quote, a backtick or `)` (the end of a substitution such
 # as $(echo .say-once)), or the end of the text.
-_STORE_IN_TEXT = re.compile(r"\.say-once(?:/|\s|['\"`)]|$)")
+_STORE_IN_TEXT = re.compile(r"\.say-once(?:[/\\]|\s|['\"`)]|$)")
 _STORE_TOOLS = {"cp", "mv", "ln", "rm", "dd", "install", "rsync", "cd", "pushd", "truncate",
                 "unlink", "touch", "shred", "chmod", "chown"}
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# Tools that write what a store path names: patch, editors (ex/vi/vim run scripted edits), unzip,
+# wget (-O, -P), curl with an output option, tar when it extracts.
+_EDITORS = {"patch", "ex", "vi", "vim", "unzip", "wget"}
+_CURL_OUT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*[oO]\S*|--output\S*|--remote-name\S*|--dump-header)(?=\s|$|=)")
+_TAR_EXTRACT = re.compile(r"(?:^|\s)(?:-[A-Za-z]*x[A-Za-z]*|[A-Za-z]*x[A-Za-z]*f?|--extract|--get)(?=\s|$)")
 _GIT_WRITES = {"checkout", "restore", "clean", "rm", "mv", "reset", "stash"}
 _FIND_ACTIONS = re.compile(r"(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint\S*|fls)(?=\s|$)")
 # Programs that only read their files, so `find .say-once -exec cat {} \;` may run them. Not
@@ -454,7 +466,11 @@ def _segment_writes_store(segment, whole):
                     and _STORE_ANYWHERE.search(whole))
     if not names_store and not via_variable:
         return False
-    if first in _STORE_TOOLS or "tee" in names:
+    if first in _STORE_TOOLS or first in _EDITORS or "tee" in names:
+        return True
+    if first == "curl" and _CURL_OUT.search(segment):
+        return True
+    if first == "tar" and _TAR_EXTRACT.search(" ".join(words[1:])):
         return True
     if first == "find" and _FIND_ACTIONS.search(segment):
         return True
@@ -961,6 +977,13 @@ def _wrapped_writes_store(command, depth, budget=None):
                for t in wrapped_texts(command, budget))
 
 
+def _editor_names_store(segment):
+    """An editor or patch tool aimed at the store; its script may hold `|`, so the whole segment."""
+    words = _command_words(segment)
+    return bool(words) and os.path.basename(words[0]) in _EDITORS and bool(
+        _STORE_IN_TEXT.search(segment))
+
+
 def _writes_store(command):
     """True when a Bash command could write, move or delete anything under .say-once/."""
     command = command.replace("\\\n", "")
@@ -974,6 +997,8 @@ def _writes_store(command):
     if _pipes_into_non_reader(command):
         return True
     rest = [seg for seg in segments if not _find_only_reads(seg)]
+    if any(_editor_names_store(seg) for seg in rest):
+        return True
     return any(_segment_writes_store(part, command)
                for seg in rest for part in _SEGMENT_SPLIT.split(seg))
 
@@ -1243,6 +1268,18 @@ class Parsed(object):
         self.segments.append(seg)
 
 
+def _home():
+    """The home folder as Git Bash (where Claude's Bash runs) reads it: HOME when set. On Windows
+    `os.path.expanduser` reads USERPROFILE first, which can name another folder."""
+    return os.environ.get("HOME") or os.path.expanduser("~")
+
+
+def _expand_home(word):
+    if word == "~" or word.startswith(("~/", "~\\")):
+        return _home() + word[1:]
+    return os.path.expanduser(word)
+
+
 def _word_path(raw):
     """(path, offset) for a word that names one path plainly, or None. The offset is where the path
     starts inside the raw word: `of=AGENTS.md` gives AGENTS.md."""
@@ -1254,7 +1291,7 @@ def _word_path(raw):
     word = unquote(raw)
     if not word or word.startswith("-") or len(word) > 1024 or _UNRESOLVED.search(word):
         return None
-    return os.path.expanduser(word), offset
+    return _expand_home(word), offset
 
 
 class _Info(object):
@@ -1451,7 +1488,7 @@ class Bash(object):
         found = []
         for base in bases:
             try:
-                hits = glob.glob(os.path.join(base, os.path.expanduser(text)))
+                hits = glob.glob(os.path.join(base, _expand_home(text)))
             except (OSError, ValueError):
                 continue
             found.extend(os.path.realpath(h) for h in sorted(hits)[:MAX_WORDS])
@@ -1568,7 +1605,7 @@ def _copied_secret(bash, form, ctx):
     # a top-level import changes which modules load, and so what secrets.own_text returns.
     from say_once import backstop
     env_values = secrets.load_env_values(ctx.root) if ctx.root else []
-    read = count = 0
+    read = 0
     sources = bash.sources(form)
     if bash.unread is not None:
         return {"deny": _UNREAD_REFUSAL % unquote(bash.unread[0])}
@@ -1592,11 +1629,408 @@ def _copied_secret(bash, form, ctx):
     return None
 
 
-def on_PreToolUse(payload, ctx):
+# ------------------------------------------------ the plugin's own data folder and code
+# Claude must not lift a block by forging a prompt through `say-once hook` or by writing the session
+# file, and must not rewrite the plugin's code. The data folder and the plugin root are guarded like
+# .say-once/: each named form of them in a command is read as `.say-once`, and the store checks
+# above decide whether the command writes. Only the forms it can read are refused (docs/limits.md).
+
+SELF_REFUSAL = ("say-once: the plugin's own data folder and code change only through the person "
+                "and `say-once`, never by editing them directly.")
+HOOK_REFUSAL = ("say-once: hooks run only from Claude Code itself, never from a Bash command. "
+                "Only the person lifts a block, with /say-once:unblock.")
+_EVENT_NAMES = frozenset(n.lower() for n in (
+    "UserPromptSubmit", "UserPromptExpansion", "PreToolUse", "PostToolUse", "PostToolUseFailure",
+    "PermissionRequest", "PermissionDenied", "Notification", "SubagentStart", "SubagentStop", "Stop",
+    "StopFailure", "TeammateIdle", "TaskCreated", "TaskCompleted", "SessionStart", "SessionEnd",
+    "PreCompact", "PostCompact", "Setup", "InstructionsLoaded", "ConfigChange", "CwdChanged",
+    "FileChanged", "WorktreeCreate", "WorktreeRemove", "Elicitation", "ElicitationResult"))
+_ENTRY_NAMES = ("say-once", "say_once_run.py")
+# A Python call that runs the entry point with `hook` is read on the raw text.
+_HOOK_CALL = re.compile(r"\b(?:run|main|run_hook|dispatch)\(\s*\[?\s*['\"]hook['\"]")
+_QUOTE = r"""\\*['"]"""  # a quote, possibly escaped by a shell layer around it
+_LIST_HOOK = re.compile(_QUOTE + r"hook" + _QUOTE + r"\s*,\s*" + _QUOTE + r"([A-Za-z]+)" + _QUOTE)
+_LIST_UNBLOCK = re.compile(_QUOTE + r"""(?:[^'"\s]*[/\\])?say-once""" + _QUOTE + r"\s*,\s*"
+                           + _QUOTE + "unblock" + _QUOTE)
+_WORD_END = r"""(?=['"\s;|&)]|$)"""
+_VAR_DATA = re.compile(r"\$(?:\{(?:SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA)\}|(?:SAY_ONCE_DATA|"
+                       r"CLAUDE_PLUGIN_DATA)(?![A-Za-z0-9_]))")
+_VAR_ROOT = re.compile(r"\$(?:\{CLAUDE_PLUGIN_ROOT\}|CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_]))")
+_STATE_FILE = re.compile(r"(?<![A-Za-z0-9_-])(?:session-(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}"
+                         r"-[0-9a-fA-F]{12}))\.json" + _WORD_END)
+_HOME_FORM = re.compile(r"(?:(?<=[\s'\"=:(`])~|\$\{HOME\}|\$HOME(?![A-Za-z0-9_]))(?=/|['\"\s;|&)]|$)")
+_PROG_BEFORE = r"""(?:^|[;&|`\n]|\$\()\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*['"]?"""
+
+
+def plugin_root():
+    """The plugin's folder, from this file's own real path."""
+    return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+
+def _base(word):
+    """The last part of a path word, whichever separator it uses, without quotes."""
+    return re.split(r"[/\\]", str(word).strip("'\""))[-1]
+
+
+def _folder_forms(folder):
+    forms = {folder, os.path.realpath(folder)}
+    return sorted((f.rstrip("/\\") for f in forms if f), key=len, reverse=True)
+
+
+def _contains(parent, child):
+    """Whether `child` is `parent` or inside it, read the same on both sides: either separator,
+    any case (Windows and macOS folders do not tell cases apart)."""
+    a = [p.lower() for p in _parts(parent)]
+    b = [p.lower() for p in _parts(child)]
+    return b[:len(a)] == a and (bool(a) or child.startswith(("/", "\\")))
+
+
+def _folder_regex(folder, end=None):
+    """A pattern for the folder as written, whichever separator each side uses, any case, ended
+    where the word ends or a separator follows (or by `end`, a pattern, when given)."""
+    parts = _parts(folder)
+    lead = r"[/\\]+" if folder.startswith(("/", "\\")) else ""
+    body = lead + r"[/\\]+".join(re.escape(p) for p in parts)
+    if end:
+        return re.compile(body + end, re.I)
+    return re.compile(body + r"((?:[/\\][^\s'\";|&)`]*)?)(?=['\"\s;|&)`]|$)", re.I)
+
+
+_STATE_NAMES = re.compile(r"unblock_ok|SAY_ONCE_DATA|CLAUDE_PLUGIN_DATA", re.I)
+_QUIET_REDIRECT = re.compile(r"\d*>&\d+|&>\s*/dev/null|\d*>>?\s*/dev/null")
+_WRITE_OR_SCRIPT = re.compile(
+    r"(?<![\w./-])(?:python[\d.]*|node(?:js)?|perl|ruby|php|tee|cp|mv|install|ln|dd|truncate)"
+    r"(?![\w-])|(?<![\w-])(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c|(?<![\w-])eval(?![\w-])"
+    r"|(?<![\w-])sed\s+(?:-\w+\s+)*(?:-\w*i|--in-place)|<<|>")
+
+
+def _names_state_with_write(command):
+    """A command naming the plugin's session state (the variables of the data folder or the session
+    id, or the lift key) together with a write or a script. A plain read (`echo $SAY_ONCE_DATA`,
+    `ls "$SAY_ONCE_DATA"`) is not."""
+    if not _STATE_NAMES.search(command):
+        return False
+    command = _without_reader_redirects(_without_own_calls(command))
+    if not _STATE_NAMES.search(command):
+        return False
+    return bool(_WRITE_OR_SCRIPT.search(_QUIET_REDIRECT.sub(" ", command)))
+
+
+def _word_lists(command, depth=0):
+    """The shell words of each command in the text, and of each command it hands to a shell."""
+    lists = []
+    for tokens in scope.split_segments(command):
+        lists.append([t for t in tokens if isinstance(t, str)])
+    if depth < MAX_NESTING:
+        for inner in wrapped_texts(command):
+            lists += _word_lists(inner, depth + 1)
+    return lists
+
+
+def _runs_a_hook(command):
+    if _HOOK_CALL.search(command):
+        return True
+    if any(m.group(1).lower() in _EVENT_NAMES for m in _LIST_HOOK.finditer(command)):
+        return True
+    for words in _word_lists(command):
+        for first, second in zip(words, words[1:]):
+            if second.lower() in _EVENT_NAMES and first == "hook":
+                return True
+            if first == "hook":
+                continue
+            if second == "hook" and _base(first) in _ENTRY_NAMES:
+                return True
+    return False
+
+
+_PLUGIN_PATH = re.compile(
+    r"""(?:\.claude|\$\{?CLAUDE_CONFIG_DIR\}?)['"]?[/\\]+['"]?plugins""", re.I)
+_PY_CLAUDE = re.compile(r"""['"]\.claude['"/\\]""", re.I)
+_PY_PLUGINS = re.compile(r"""['"/\\]plugins['"/\\]""", re.I)
+_PY_DATA = re.compile(r"""['"/\\]data['"/\\]""", re.I)
+_PY_WRITE = re.compile(
+    r"""\bopen\s*\([^\n]*?['"][wax][bt+]*['"]|\.open\s*\(\s*['"][wax]|\.write_(?:text|bytes)\b"""
+    r"""|\bshutil\b|\bos\.(?:replace|rename|remove|unlink|rmdir|removedirs|system|popen)\b"""
+    r"""|\.(?:unlink|rmdir)\s*\(|\b(?:rmtree|copytree|copyfile|copy2)\s*\(|\bsubprocess\b"""
+    r"""|\.(?:writeFile|appendFile|unlink|rm|rmdir|rename|copyFile|truncate|cp)(?:Sync)?\s*\("""
+    r"""|\bchild_process\b""")
+_PY_LOOKUP = re.compile(r"""\bwhich\(\s*['"]say-once['"]|['"][^'"\n]*(?:say_once|enforce\.py)[^'"\n]*['"]""")
+_PY_ENV_CONFIG = re.compile(r"""(?:environ|getenv|process\.env|\bENV)[^\n]{0,40}CLAUDE_CONFIG_DIR""")
+_FIND_BY_NAME = re.compile(r"""\bfind\s[^|;&]*-i?(?:path|name|wholename|regex)\s+\S*(?<!\.)say[-_]once""")
+_FIND_ACT = re.compile(r"(?:^|\s)-(?:exec|execdir|ok|okdir|delete)(?=\s|$)")
+_OWN_ARGS_KEEP = re.compile(r"""\d*>>?\|?\s*\S+|\$\([^)]*\)|`[^`]*`""")
+
+
+def _config_dir_path(command):
+    """The current CLAUDE_CONFIG_DIR (as set, and resolved) followed by `plugins`."""
+    value = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    if not value.strip("/\\"):
+        return False
+    forms = {value.rstrip("/\\"), os.path.realpath(value).rstrip("/\\")}
+    home = _home().rstrip("/\\")
+    for f in list(forms):
+        if home and _contains(_drive_form(home), _drive_form(f)) \
+                and _parts(_drive_form(f)) != _parts(_drive_form(home)):
+            tail = _parts(f)[len(_parts(home)):]
+            for head in ("~", "$HOME", "${HOME}"):
+                forms.add("/".join([head] + tail))
+    return any(_folder_regex(f, r"""['"]?[/\\]+['"]?plugins""").search(command) for f in forms)
+
+
+def _drive_form(path):
+    """A Git Bash drive path (`/c/Users/x`) as the Windows form (`C:\\Users\\x`), so both compare."""
+    m = re.match(r"^/([A-Za-z])(?:/|$)(.*)", path or "")
+    return "%s:\\%s" % (m.group(1).upper(), m.group(2).replace("/", "\\")) if m else path
+
+
+def _py_builds_a_plugin_path(text):
+    """A script that holds the parts of the plugin cache or data folder as separate literals
+    (`'.claude'`, `'plugins'`, `'data'`) together with a write."""
+    if not _PY_WRITE.search(text):
+        return False
+    return bool(_PY_PLUGINS.search(text) and (_PY_CLAUDE.search(text) or _PY_DATA.search(text))
+                or _PY_LOOKUP.search(text) or _PY_ENV_CONFIG.search(text))
+
+
+def _rewrite_segments(command, change):
+    """The command with each of its segments replaced by `change(segment)`, the rest as written."""
+    for segment in dict.fromkeys(_quote_aware_segments(command)):
+        new = change(segment)
+        if new != segment and segment:
+            command = command.replace(segment, new)
+    return command
+
+
+def _without_own_calls(command):
+    """The command without the arguments of each segment that runs say-once's own entry point
+    (`say-once`, or a path ending in it): such a call is never a plugin-code write. What stays are
+    its redirects and command substitutions, judged on their own, and every other segment."""
+    def trim(segment):
+        words = strip_prefixes(segment.split())
+        first = unquote(words[0]) if words else ""
+        if len(words) > 1 and words[0] == "git" and "commit" in words[1:3]:
+            return " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
+        if words and (_base(first) in _ENTRY_NAMES or _base(words[0]) in _ENTRY_NAMES):
+            return " ".join(_OWN_ARGS_KEEP.findall(" ".join(words[1:])))
+        return segment
+    return _rewrite_segments(command, trim)
+
+
+_LOOKUP = (r"""["']?(?:\$\(\s*(?:command\s+-v|which|type|realpath)\s[^()]*say-once[^()]*\)"""
+           r"""|`\s*(?:command\s+-v|which|type|realpath)\s[^`]*say-once[^`]*`)["']?""")
+_MORE_WRITES = re.compile(
+    r"(?<![\w./-])(?:rm|chmod|chown|unlink|rmdir|rsync|patch|ex|vi|vim|unzip|wget)(?![\w-])"
+    r"|(?<![\w-])find\s[^|;&]*-(?:exec|execdir|delete)(?![\w-])"
+    r"|(?<![\w./-])curl(?=\s)[^|;&]*?(?<=\s)(?:-[A-Za-z]*[oO]|--output|--remote-name)"
+    r"|(?<![\w./-])tar(?=\s)[^|;&]*?(?<=\s)(?:-[A-Za-z]*x|[A-Za-z]*x[A-Za-z]*(?=\s)|--extract|--get)")
+# A read that only goes to a file: `cat x > f`. Its target is judged by the plugin folders alone.
+_REDIRECT = re.compile(r"\d*>>?\|?\s*(['\"]?)(\S+?)\1(?=\s|$|[;|&)])")
+_READERS_ONLY = _FIND_READERS | {"rg", "sort", "diff", "cut", "uniq", "nl", "column"}
+
+
+def _writes_anything(command, redirects=True):
+    command = _QUIET_REDIRECT.sub(" ", command)
+    if not redirects:
+        command = command.replace("<<", " ")
+        command = _REDIRECT.sub(" ", command)
+    return bool(_WRITE_OR_SCRIPT.search(command) or _MORE_WRITES.search(command))
+
+
+def _names_guarded_path(target):
+    return bool(_PLUGIN_PATH.search(target) or _STATE_NAMES.search(target)
+                or _config_dir_path(target) or re.search(r"say[-_]once|unblock", target, re.I))
+
+
+def _without_reader_redirects(command):
+    """The command without the redirects of a segment that only runs a reading program
+    (`cat x > f`, `ls d > f`, `grep p . > f`), when the target is no guarded name. Its other
+    words stay, and so does any redirect of another program."""
+    def trim(segment):
+        words = strip_prefixes(segment.split())
+        if words and _base(words[0]) in _READERS_ONLY:
+            return _REDIRECT.sub(
+                lambda m: m.group(0) if _names_guarded_path(m.group(2)) else " ", segment)
+        return segment
+    return _rewrite_segments(command, trim)
+
+
+def _writes_plugin_code(command):
+    """A command that writes and names the plugin's cache (`.claude/plugins`, however the home is
+    written, globs included), or writes to the place `say-once` is found by a lookup. The person's
+    own `$(command -v say-once) ...` program word is not a write target."""
+    command = _without_reader_redirects(_without_own_calls(command))
+    if (_PLUGIN_PATH.search(command) or _config_dir_path(command)) and _writes_anything(command):
+        return True
+    if _py_builds_a_plugin_path(command):
+        return True
+    if _FIND_BY_NAME.search(command) and (
+            _FIND_ACT.search(command) or ("xargs" in command and _writes_anything(command, False))):
+        return True
+    rest = re.sub("(" + _PROG_BEFORE + ")" + _LOOKUP, lambda m: m.group(1) + "say-once", command)
+    return bool(re.search(_LOOKUP, rest) and _writes_anything(rest))
+
+
+def _unblocks(text):
+    if _LIST_UNBLOCK.search(text):
+        return True
+    for words in _word_lists(text):
+        for first, second in zip(words, words[1:]):
+            if second == "unblock" and _base(first) in _ENTRY_NAMES:
+                return True
+    return False
+
+
+def _strings(value, depth=0):
+    if isinstance(value, str):
+        return [value]
+    if depth > 6:
+        return []
+    items = value.values() if isinstance(value, dict) else value if isinstance(
+        value, (list, tuple)) else ()
+    return [s for item in items for s in _strings(item, depth + 1)]
+
+
+def _under_claude_home(root):
+    parts = [p.lower() for p in re.split(r"[/\\]+", root)]
+    return ".claude" in parts
+
+
+def _project_is_a_work_tree(project):
+    home = os.path.realpath(_home())
+    return bool(project) and project != home and os.path.exists(os.path.join(project, ".git"))
+
+
+def _safe(check, text):
+    """A check of the text, where an error reads as "not a match"."""
+    try:
+        return check(text)
+    except Exception:
+        return False
+
+
+def _guard_root(ctx, root=None):
+    """False only when the plugin's code is the project's own (plugin development): the root lies
+    inside the project's git work tree, the project is not the home folder, and the root is not in
+    a `.claude` folder (the plugin cache). Any doubt guards."""
+    try:
+        root = root or plugin_root()
+        project = os.path.realpath(ctx.root) if getattr(ctx, "root", None) else ""
+        return not (_project_is_a_work_tree(project) and _contains(project, root)
+                    and not _under_claude_home(root))
+    except Exception:
+        return True
+
+
+def _is_own_development_file(path, ctx):
+    """Whether `path` is inside a plugin root that is the project's own code (plugin development),
+    where the code may hold the key `unblock_ok`. Any doubt says no."""
+    try:
+        if not isinstance(path, str) or not path or _guard_root(ctx):
+            return False
+        root = plugin_root()
+        return any(_contains(root, c) for c in _paths(path, ctx.root))
+    except Exception:
+        return False
+
+
+def _as_store(match):
+    """`.say-once`, then what followed the folder, with `/` for every separator."""
+    tail = match.group(1) if match.re.groups else ""
+    return STORE_DIR + tail.replace("\\", "/")
+
+
+def _self_marked(text, ctx, bash):
+    """The text with each named form of the plugin's data folder and code read as `.say-once`, or
+    None when it names neither. `bash` also reads the state file names, and leaves the person's
+    own `<root>/bin/say-once` program word alone."""
+    data = os.environ.get("CLAUDE_PLUGIN_DATA") or ""
+    root = plugin_root()
+    guard_root = _guard_root(ctx, root)
+    if not data and not guard_root:
+        return None
+    home = _home()
+    out = _HOME_FORM.sub(lambda _m: home, text) if home not in ("", "~") else text
+    roots = [(root_form, STORE_DIR) for root_form in _folder_forms(root)] if guard_root else []
+    if guard_root and os.environ.get("CLAUDE_PLUGIN_ROOT"):
+        roots += [(f, STORE_DIR) for f in _folder_forms(os.environ["CLAUDE_PLUGIN_ROOT"])]
+    if bash and guard_root:
+        prog = "|".join(re.escape(f) for f in [f for f, _ in roots]
+                        + ["${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"])
+        out = re.sub("(" + _PROG_BEFORE + ")(?:" + prog + r")[/\\]bin[/\\]say-once" + _WORD_END,
+                     lambda m: m.group(1) + "say-once", out)
+    changed = out != text
+    patterns = []
+    if data:
+        patterns += [_VAR_DATA] + [_folder_regex(f) for f in _folder_forms(data)]
+    if guard_root:
+        patterns += [_VAR_ROOT] + [_folder_regex(f) for f, _ in roots]
+    for rx in patterns:
+        out, n = rx.subn(_as_store, out)
+        changed = changed or n > 0
+    if bash and data:
+        out, n = _STATE_FILE.subn(STORE_DIR + "/state", out)
+        changed = changed or n > 0
+    return out if changed else None
+
+
+def _self_marked_safe(text, ctx, bash):
+    """`_self_marked`, but an error in its path work reads as "not a match", never as a raise that
+    would stop the guards after it."""
+    try:
+        return _self_marked(text, ctx, bash)
+    except Exception:
+        return None
+
+
+def self_verdict(tool, tool_input, ctx):
+    """The refusal for a hook run from Bash, or a write to the plugin's data folder or code."""
+    if tool in FILE_TOOLS:
+        path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        if "unblock_ok" in json.dumps({k: v for k, v in tool_input.items()
+                                       if k not in ("file_path", "notebook_path")}).lower() \
+                and not _is_own_development_file(path, ctx):
+            return {"deny": SELF_REFUSAL}
+        if isinstance(path, str) and path:
+            for candidate in _paths(path, ctx.root):
+                marked = _self_marked_safe(candidate, ctx, False)
+                if marked is not None and _in_store(marked):
+                    return {"deny": SELF_REFUSAL}
+        if _guard_root(ctx):
+            texts = _strings({k: v for k, v in tool_input.items()
+                              if k not in ("file_path", "notebook_path")})
+            if any(_safe(_runs_a_hook, t) for t in texts):
+                return {"deny": HOOK_REFUSAL}
+            if any(_safe(_unblocks, t) or _safe(_writes_plugin_code, t) or (
+                    os.environ.get("CLAUDE_PLUGIN_DATA") and _safe(_names_state_with_write, t))
+                    for t in texts):
+                return {"deny": SELF_REFUSAL}
+        return None
+    command = tool_input.get("command")
+    if tool != "Bash" or not isinstance(command, str):
+        return None
+    flat = command.replace("\\\n", "")
+    if _runs_a_hook(flat):
+        return {"deny": HOOK_REFUSAL}
+    if _LIST_UNBLOCK.search(flat):
+        return {"deny": SELF_REFUSAL}
+    if os.environ.get("CLAUDE_PLUGIN_DATA") and _names_state_with_write(flat):
+        return {"deny": SELF_REFUSAL}
+    if _safe(_writes_plugin_code, flat):
+        return {"deny": SELF_REFUSAL}
+    marked = _self_marked_safe(flat, ctx, True)
+    if marked is not None and bash_writes_store(marked):
+        return {"deny": SELF_REFUSAL}
+    return None
+
+
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     tool = payload.get("tool_name")
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
+    self_deny = self_verdict(tool, tool_input, ctx)
+    if self_deny:
+        return self_deny
     if tool in FILE_TOOLS:
         path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         if not isinstance(path, str):

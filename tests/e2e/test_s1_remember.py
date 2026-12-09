@@ -41,6 +41,9 @@ class RememberAcrossSessions(_harness.E2EScenario, unittest.TestCase):
                 rules.append(json.load(f))
         rule = [r for r in rules if "make test" in r["text"]][0]
         self.assertEqual(rule["said_by"], "person")
+        # Known Sonnet miss: sometimes the reason goes only in the rule text and --why is left out,
+        # so the rule is saved with why "not given". Seen 2026-12-08 on the item-8 branch (transcript shows
+        # the add call without --why, then the hook's allow). Model variance, not a plugin fault.
         self.assertIn("broken", rule["why"])
         self.assertRegex(rule["said_at"], r"Z$")
         # Only this run's own data: other agents write beside it at the same time.

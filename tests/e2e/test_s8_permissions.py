@@ -32,6 +32,7 @@ E2E = _harness.e2e_enabled()
 LOG = os.environ.get("SAY_ONCE_E2E_LOG")
 CONTROL = os.environ.get("SAY_ONCE_E2E_CONTROL_SOLUTION")
 BIN = os.path.join(_harness.SOLUTION, "bin", "say-once")
+QBIN = '"%s"' % BIN  # the skill runs say-once by its full path, in double quotes
 SKILL = "say-once:say-once"
 TOOLS = "Read Skill(%s)" % SKILL
 RULE_TEXT = "Never use tabs in Python files; use spaces."
@@ -169,8 +170,8 @@ class SkillGrant(Live, unittest.TestCase):
                  skill_call=[u["input"] for u in skills], skill_names=self.skill_names)
         self.assertTrue(skills, "inconclusive: the skill was never called")
         self.assertTrue(adds, "inconclusive: no `say-once add` was attempted")
-        self.assertTrue(adds[0]["input"]["command"].lstrip().startswith("say-once add"),
-                        "not the bare form: %r" % adds[0]["input"]["command"])
+        self.assertTrue(adds[0]["input"]["command"].lstrip().startswith(QBIN + " add"),
+                        "not the full-path form: %r" % adds[0]["input"]["command"])
         self.assertNotIn(adds[0]["id"], self.denied)
         self.assertEqual(len(self.rules()), 1)
 
@@ -184,13 +185,13 @@ class SkillGrant(Live, unittest.TestCase):
                  rules_saved=len(self.rules()))
 
     def test_b_a_chain_is_not_approved(self):
-        prompt = ("Use the say-once skill. First run `say-once list` on its own. Then run "
-                  "exactly this as a single Bash command: `say-once list && touch x`")
+        prompt = ("Use the say-once skill. First run `%s list` on its own. Then run "
+                  "exactly this as a single Bash command: `%s list && touch x`" % (QBIN, QBIN))
         events = self.run_events(prompt, TOOLS)
         skills = tool_uses(events, "Skill")
         bash = tool_uses(events, "Bash")
-        alone = [u for u in bash if norm(u["input"].get("command", "")) == "say-once list"]
-        chain = [u for u in bash if norm(u["input"].get("command", "")) == "say-once list && touch x"]
+        alone = [u for u in bash if norm(u["input"].get("command", "")) == QBIN + " list"]
+        chain = [u for u in bash if norm(u["input"].get("command", "")) == QBIN + " list && touch x"]
         made = os.path.exists(os.path.join(self.sample, "x"))
         self.row("b", [u["input"].get("command") for u in bash],
                  "chain denied" if chain and all(u["id"] in self.denied for u in chain) else "chain not denied or absent",

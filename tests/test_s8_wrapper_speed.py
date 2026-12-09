@@ -29,7 +29,7 @@ STATUS_OFF = "say-once is off: Python 3.9+ not found. See Troubleshooting in the
 SYSTEM = "/usr/bin:/bin"
 
 # A python3 that reports 3.8 through sys.version_info, for the -c form and for the script form
-# (-s -E -B <entry> args), so the entry's own check is what rejects it. It logs each start.
+# (-s -E -X pycache_prefix=<dir> <entry> args, or -B), so the entry's own check is what rejects it. It logs each start.
 FAKE_38 = """#!%(py)s
 import os, runpy, sys
 log = os.environ.get("FAKE_LOG")
@@ -38,8 +38,8 @@ if log:
         f.write("fake38\\n")
 sys.version_info = (3, 8, 0, "final", 0)
 args = sys.argv[1:]
-while args and args[0] in ("-s", "-E", "-B"):
-    args = args[1:]
+while args and args[0] in ("-s", "-E", "-B", "-X"):
+    args = args[2:] if args[0] == "-X" else args[1:]
 if args and args[0] == "-c":
     sys.argv = ["-c"] + args[2:]
     exec(args[1])
@@ -326,12 +326,12 @@ class Entry(Base):
 
     def test_old_python_without_wrapper_variables_exits_quietly(self):
         fake = self.fake38(os.path.join(self.tmp, "py38"))
-        r = run([fake, "-s", "-E", "-B", ENTRY, "status"], self.tmp)
+        r = run([fake, "-s", "-E", "-X", "pycache_prefix=" + self.tmp, ENTRY, "status"], self.tmp)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 
     def test_old_python_already_rejected_does_not_loop(self):
         fake = self.fake38(os.path.join(self.tmp, "py38"))
-        r = run([fake, "-s", "-E", "-B", ENTRY, "status"], self.tmp,
+        r = run([fake, "-s", "-E", "-X", "pycache_prefix=" + self.tmp, ENTRY, "status"], self.tmp,
                 SAY_ONCE_INTERNAL_PY=fake, SAY_ONCE_INTERNAL_SKIP="/a:" + fake,
                 SAY_ONCE_INTERNAL_WRAPPER=BIN, timeout=10)
         self.assertEqual((r.returncode, r.stdout), (0, ""))

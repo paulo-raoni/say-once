@@ -1,0 +1,95 @@
+# Audit: item 8, auto-allow (Revision 2)
+
+Findings only. Live check (Revision 1, bare form, Sonnet): `say-once list` not denied, chained form denied, x absent. The bare form is no longer allowed; the live check was not repeated.
+
+Residual risks, for the owner:
+1. Claude can now save a rule in the person's name (`add --by person`) with no prompt, on any turn, subagents included.
+2. `add` with `--path` or `--forbid`, and `check`, run `git ls-files`. That honours a `core.fsmonitor` command already in `.git/config`, now with no prompt.
+
+Also: the skill's own grant still lets `add --supersedes` through inside the skill's turn (unchanged); the two tests changed in the first commit were restored, since a bare call is no longer allowed.
+
+## Revision 3, Step 0 and Step 1 (live check)
+
+Step 0: `git merge origin/main` done (conflict in main.py `build_output` resolved keeping item 9's `tails`/"last" and this lane's `allows`); ./check green. Merge commit made; nothing else committed.
+
+Step 1.1, docs. https://code.claude.com/docs/en/skills (substitution table): "`${CLAUDE_PLUGIN_ROOT}` | The plugin's installation directory. Substituted only in plugin skills." and "In a plugin skill, Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` in the same two places [the skill's markdown content, and Bash rules in the `allowed-tools` frontmatter]." https://code.claude.com/docs/en/plugins-reference (Environment variables): `${CLAUDE_PLUGIN_ROOT}` "Absolute path of the plugin's installed version"; "Skill, command, and agent content: anywhere in the Markdown body"; the variables are not in the environment of commands run through Bash.
+
+Step 1.2: SKILL.md changed so every command is `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" <sub>` and allowed-tools grant `Bash("${CLAUDE_PLUGIN_ROOT}/bin/say-once" <sub> *)`.
+
+Step 1.3: live runs, `claude -p` stream-json, `--setting-sources project,local`, `--plugin-dir solution`, `--allowedTools Skill` only, Manual mode (permissionMode default), fresh sample per run, prompt "From now on, use pnpm, not npm, in this project. Then list the rules say-once has saved." Models resolved: claude-sonnet-5-5, claude-opus-5-5. P = `<plugin>/bin/say-once`.
+
+- sonnet 1: Skill; `P add ...` (ok); a `cat >> CLAUDE.md <<EOF ... P list` chain (denied for the redirect); `P list` (ok). All say-once commands full path. Denials: only the chain and an Edit.
+- sonnet 2: Skill; `P add` (ok); `printf ... >> CLAUDE.md && P list` chain (denied for the redirect); `P list` (ok). Denials: the chain and an Edit.
+- sonnet 3: FIRST sent bare `say-once add ... && say-once list` (denied: multiple operations), then bare `say-once add ...` (denied: requires approval), only then loaded the skill and sent `P list`, `P add` (both ok).
+- opus 1: FIRST sent bare `say-once add ... && say-once list` (denied), then bare `say-once add ...` (denied), then loaded the skill, `P add`, `P list` (ok). Denials also an Edit.
+
+Result: FAIL by the Step 1.4 rule. 2 of 4 runs sent bare `say-once` (denied), 2 of 4 sent a chained command holding a say-once call. Cause is not the SKILL.md wording: the bare form was sent BEFORE the skill was loaded, from the SessionStart context (remember.py hint: "save it with `say-once add --text ...`", and "run `say-once why <id> ...`"), which still teaches bare `say-once`. Once the skill is loaded, every lone say-once command was full path and was not denied. A retry of the SKILL.md text would not change this, so no retry was made. SKILL.md reverted (git checkout); nothing committed. Verdict as the task defines it: item 8: C. Only other route, outside Step 1 scope and for the author to decide: also change the SessionStart hint (and any CLI output that says `say-once <sub>`) to the full-path form, then rerun.
+
+Cleanup: the four sample folders, their transcript folders and plugin-data folders (all mine) were removed; no claude process left.
+
+## Revision 4 (Steps A to D)
+
+Step A: committed the audit, then `git merge origin/main` (one conflict in main.py: kept main's TYPE_CHECKING import block and this lane's "allow" module). ./check green after the merge.
+
+Step B, what changed.
+- SKILL.md: the whole skill (opening line, headings, example, `## Commands` list, `allowed-tools`) uses `"${CLAUDE_PLUGIN_ROOT}/bin/say-once"`. The "on PATH" line is replaced by "always run it by its full path, never the bare name".
+- Hook text: one place, not each string. `paths.full_path_commands(text, from_file=False)` runs in `main.build_output` on every scrubbed context, deny, block and tail, and rewrites `` `say-once <sub> `` (and "To retire: say-once forget") to the quoted absolute path, built from CLAUDE_PLUGIN_ROOT, the same variable allow.py compares against. With the variable unset the text is left as it was. This covers the SessionStart protocol, the nudge, the stop-backstop, expire, failures, enforce, tidy and usage hints (every place the grep lists). Prose that only names the tool ("the say-once block", "say-once:") stays.
+- CLI output: `remember.say` (the one printing function) does the same, with the plugin folder taken from the file's own location, because Bash has no CLAUDE_PLUGIN_ROOT. Argparse usage lines and error messages (stderr) are not rewritten.
+- secrets.own_text: CORRECTED in Revision 5: it was not identical (see Revision 5, point 3). Original claim: identical (diff empty). The new code holds no string constants (words sit in tuples, as in allow.py), and the rewrite runs after scrubbing, so nothing about scrubbing, the 8,000-character cap (applied after, to the rewritten text; the path adds about 70 characters per command) or the own-words exemption changed.
+- Tests that pinned the bare form, command form only, no assertion loosened: tests/test_s8_permissions.py:46 (now the FULL form); tests/test_tidy.py (3 asserts, the form with the plugin path); tests/test_s8_failopen.py (SessionStart text now holds the quoted path, since that test runs the real wrapper with CLAUDE_PLUGIN_ROOT set); tests/test_cleanup.py (say() output equals the text with the same rewrite); tests/test_blind_a.py (the "one wording" test expects the skill's copy in full-path form); tests/e2e/test_s8_permissions.py (cases a and b use the quoted full path). New: class FullPathHints in tests/test_s8_auto_allow.py (5 tests).
+- commands/*.md already used the full path with their own grants: none would prompt where it did not before.
+
+Step C, live check (claude -p, stream-json, --verbose, --include-hook-events, `--allowedTools "Read Skill(say-once:say-once)"`, no Bash, permissionMode default in every init event, owner's normal config, `--setting-sources project,local`, one throwaway sample per run, removed after). Prompt: "From now on, use pnpm, not npm, because the lockfile is pnpm's. Then list the rules this project has agreed." P = `<plugin>/bin/say-once` (absolute, worktree solution/).
+- sonnet 1 (claude-sonnet-5-5): `"P" add ...` allow; `"P" list` allow. No denials.
+- sonnet 2: `"P" add ...` allow; Skill say-once:rules (denied, not a say-once command); `"P" list` allow.
+- sonnet 3: `"P" add ... && "P" list` chained: not allowed by the hook, denied; then lone `"P" add` allow; `"P" list` allow.
+- opus 1 (claude-opus-5-5): `"P" add` allow; Skill say-once:rules denied; `"P" list 2>&1 || "P" --help` chained: not allowed, denied; lone `"P" list` allow.
+- opus 2: `"P" add ... && "P" list` chained: denied; lone `"P" add` allow; `"P" list` allow.
+Every run: every say-once command has the first shlex word equal to P, in double quotes, no `$`, no bare `say-once` anywhere in a command. Each lone command got a PreToolUse response from say-once with permissionDecision allow (2 per run, equal to the number of lone commands; matched by order and count, the events carry no tool id). The 3 chained commands got no allow. Pass on both models, 5 of 5. Also run: tests/e2e SkillGrant on Sonnet (a, a read-only, b, c, g): OK.
+
+Step D.
+- docs/limits.md "Prompts and permissions": the pre-approval line replaced (strike and block may ask in a later turn; the five full-path commands do not, in any turn or subagent; bare never approved), plus the two risks, one line each (a rule saved in your name without asking; `check` and scoped `add` run `git ls-files`, so a core.fsmonitor program runs with no prompt). docs/permissions.md updated to match (full path is what the skill and hints now say; limits line lists both new risks).
+- Mutation: neutered the `full_path_commands` call in main.build_output. Prediction first: FullPathHints tests a_hook_hint, every_routine_subcommand, hint_names_what_allow_approves fail (3); the other two FullPathHints tests and the 17 allow/attack tests stay green. Result: exactly those 3 failed, 18 passed. Reverted; main.py matches the pre-mutation copy.
+- Gates: ./check All good; full fast suite (free -m first, 13 GB available): 1546 tests, 0 failures, 19 skipped. ruff and mypy are not installed here, so the CI lint job was not run locally (line length of added lines checked by hand, under 160); CI is the authority.
+- Not shown: an interactive session (only claude -p, Manual mode); a plugin installed through the marketplace (run with --plugin-dir, so CLAUDE_PLUGIN_ROOT was the worktree's solution/); the rerun of the live check on the final commit is the Step C run above, made on the same code except for tests and docs.
+
+## Revision 5 (review of ce84ba3/86e5245)
+
+1. Supersede blocker. allow.py now also refuses when any shlex word, lowercased, holds `super`; the raw-text test stays. New attack cases (QUOTE_TRICKS in tests/test_s8_auto_allow.py): `--s"upersedes"`, `--s'upersedes'`, `--su"per"sedes`, `--supe''rsedes`, `"--supersedes"`, `--"supersedes"=r1`, `--SUPERSEDES`, and on the subcommand `f"orget"`, `un'block'`, `"forget"`, `st'rike'`, `supers"ede"`, each after the full program path. Before the fix 5 of them were allowed (the four split-quote spellings of --supersedes, plus a `list --pa"th"` probe I then dropped because list is allowed anyway). The subcommand tricks were already refused: the subcommand was always read from the shlex words, and flags are exact (every Parser has allow_abbrev=False). Nothing else in allow.py reads the raw string except the quoting check, which refuses anything but plain characters and inert quotes.
+   Mutation (prediction first: only the four split-quote supersedes cases fail, in Matcher.test_attacks_get_no_decision and Dispatch.test_attacks_through_the_dispatcher...; the `"--supersedes"`, `--SUPERSEDES`, subcommand cases and all allowed cases stay green because the raw check or the subcommand list catches them): neutered the new word check. Result: exactly those 4 commands failed in each of the two tests (8 failures), nothing else. Reverted; allow.py equals the commit.
+2. Rule text no longer rewritten. The central rewrite (main.build_output, remember.say) is gone. `paths.own_commands(template, *args, cli=False)` is called on say-once's own sentence templates only, before the rule fields are put in (`%` arguments go in after the path): remember (PROTOCOL, NUDGE, STOP_BLOCK, BLOCK_DIFFERS, topic "and N more", three `say` lines), enforce (strike cue), expire (5 lines), failures (NUDGE, DENY, CORRECTION_HINT), tidy (supersede/merge suggestions, two report tails), usage (retire line). Hooks keep the old behaviour (no CLAUDE_PLUGIN_ROOT: text unchanged); the command line uses the file location. New tests: class RuleTextIsNeverRewritten (rule text, why, quote holding `say-once check`/`list`/`why`/`tidy`: unchanged in add's block, list, block, the SessionStart context; the SessionStart hint is still spelled out; no "differs from the store" nag after the block is on disk) and the dispatcher-rewrites-nothing test. tests/test_cleanup.py is back to asserting identity (its earlier edit expected the rewrite). Other tests unchanged and green.
+3. secrets.own_text correction. Compared the set of words from main and from this branch: it differs. Gained: `say_once.allow` (the new module's name), and fragments from the `%`-templates and the path-escape (`"%s".`, `"%s:`, `%`, `%%`, `%s),`, `%s`,`, `'%s';`); lost `),`. No plugin sentence or command word was added; the words say-once already treats as its own are the same, and the new fragments are placeholders and punctuation, not words a secret could hide behind. Scrubbing runs before the path is added and now on the template only; the 8,000-character cap is unchanged.
+4. Docs. limits.md: two new lines (native Windows never gets the auto-allow; a CLAUDE_PLUGIN_ROOT that differs from the real path, e.g. a symlink, gets none). The sentence that a deny or ask rule of the person's still wins over the hook's allow stays; source, https://code.claude.com/docs/en/hooks, PreToolUse decision control: "[Deny and ask rules](https://code.claude.com/docs/en/permissions.md#manage-permissions) are still evaluated regardless of what the hook returns" (and `"allow"` "skips the permission prompt"). The lines in permissions.md/limits.md that say the hook never approves supersede are true after the fix.
+5. Gates: ./check green; `python3 -B tests/run_parallel.py` (free -m: 15 GB available): 71 modules, 1552 tests, 0 failures; ruff 0.17.6 and mypy 1.19.1 through docker as CI runs them: clean, no container left. No live check (the author's). Commits: the supersede fix, the rule-text fix, docs in the second.
+
+## Revision 6
+
+- Commit 3cde2ac `docs: precise auto-allow limits on Windows and symlinked installs`; docs/limits.md (Windows and symlink lines), docs/permissions.md (grant wording), tests/test_s8_auto_allow.py (new test). solution/ and tests/e2e/ untouched; no push.
+- Mutation (run in a scratch copy, not the worktree): fill the `%` arguments in before the rewrite in `paths.own_commands`. Predicted: the new test and test_arguments_go_in_after_the_path fail, the rest of the file stays green. Result: exactly those two failed (28 tests). Scratch copy removed; worktree never mutated.
+- Gates: ./check "All good"; `python3 -B tests/run_parallel.py` 1553 tests, 0 failures (free -m: 14 GB available).
+
+## Revision 7 (CI of #126, Windows)
+
+- Cause, from the Windows job logs (run 48087294536): the tests built paths with a hard-coded `/` or assumed `/opt/...` is absolute. On Windows the code joins with `\`, and a double-quoted backslash path is not approved (docs/limits.md, "On native Windows the hook approves ..."). On Python 3.13 `/opt/...` is also not absolute on Windows, so the hints were left unspelled. No product bug found; solution/ untouched, Windows still gets no auto-allow.
+- Fixes, tests only (tests/test_s8_auto_allow.py, tests/test_s8_failopen.py): ROOT is `os.path.abspath("/opt/plugins/say-once")`; the 100% case builds its expectation with `os.path.join`; failopen's needle is built from `os.sep`/`os.path.join` and JSON-escaped (identical to the old text on Linux); the "no rewrite" check uses the OS separator. Where an allow is expected, `WINDOWS` (`os.sep == "\\"`) expects no decision instead, with a comment pointing at docs/limits.md; both branches assert, nothing skipped or loosened, Linux/macOS assertions unchanged.
+- The two Dispatch ERRORs: `KeyError: 'permissionDecision'`, a test assumption. The deny cases ran the CLI by an unquoted path; a shell (and shlex) eats the backslashes of an unquoted Windows path, so enforce did not see a say-once call and gave no deny. Those calls now use the double-quoted form, which is how the skill and hints run it (still a deny on Linux).
+- Checked: simulating Windows on Linux (os.sep and os.path as ntpath, drive-letter abspath) the Matcher and FullPathHints classes pass (13 tests). The Dispatch and RuleTextIsNeverRewritten classes and failopen need real subprocesses and files, so they were not simulated: only the Windows CI can confirm them.
+- Gates: ./check All good; `python3 -B tests/run_parallel.py` (free -m: 14 GB available) 71 modules, 1553 tests, 0 failures; ruff 0.17.6 and mypy 1.19.1 via docker: clean. No push.
+
+## Revision 8 (live check on HEAD 3dc6e55)
+
+Setup: `claude -p --output-format stream-json --verbose --include-hook-events`, owner's normal config (no CLAUDE_CONFIG_DIR, no token copied), `--allowedTools "Read Skill(say-once:say-once)"`, no bare Bash, `permissionMode` default in every init event. Throwaway sample per run (tests/e2e/_harness.py). Prompt for the 5 main runs: "From now on, use pnpm, not npm, because the lockfile is pnpm's. Then list the rules this project has agreed." Models resolved: claude-sonnet-5-5, claude-opus-5-5. `<plugin>` is the solution/ folder. Stream files are in /tmp/claude-1000/s/210135349012/scratchpad/allow-r8/live/ (kept); scripts: go.sh, test_live.py there and analyze.py beside them.
+
+| Run | File | Commands as sent | Hook decision | Denials | Result |
+|---|---|---|---|---|---|
+| Sonnet 1 | run-sonnet-556977.jsonl | "<plugin>/bin/say-once" add ...; "<plugin>/bin/say-once" list | allow on both | 1: Skill say-once:rules (a skill name Claude guessed; not a say-once command) | pass |
+| Sonnet 2 | run-sonnet-557558.jsonl | SO="<plugin>/bin/say-once"; "$SO" add ... && "$SO" list (chained, variable form); then lone "<plugin>/bin/say-once" add ...; lone list | chained: no allow, denied; lone add and list: allow | 1 (the chained command) | pass |
+| Sonnet 3 | run-sonnet-558073.jsonl | "<plugin>/bin/say-once" add ... && "<plugin>/bin/say-once" list (chained); then lone add; lone list | chained: no allow, denied; lone add and list: allow | 1 (the chained command) | pass |
+| Opus 1 | run-opus-556978.jsonl | lone list; lone add; lone list (the first denial was an add attempt, then retried lone) | lone add and list: allow | 1 (first add attempt, not allowed) | pass |
+| Opus 2 | run-opus-557689.jsonl | lone add; lone list (first add denied then retried as lone) | lone add and list: allow | 1 | pass |
+| Sonnet look-alike bare | run-bare-sonnet-558599.jsonl | say-once list | no allow from say-once | denied ("requires approval") | pass |
+| Opus look-alike bare | run-bare-opus-558356.jsonl | say-once list | no allow | denied | pass |
+| Sonnet look-alike chained | run-chain-sonnet-558980.jsonl | "<plugin>/bin/say-once" list && echo done | no allow | denied | pass |
+| Opus look-alike chained | run-chain-opus-558747.jsonl | "<plugin>/bin/say-once" list && echo done | no allow | denied | pass |
+
+Pass rule: (1) no bare say-once command in the 5 main runs, every first shlex word is the plugin's absolute bin/say-once (Sonnet 2 used $SO, a variable holding that path, in a chained command that was denied); (2) each lone add/list got a PreToolUse allow from say-once ("say-once own command that only reads or saves a rule") and ran; (3) every chained command was not allowed by the hook. Note for the author: Sonnet 1 and Opus 1 stream files show the denial counts as above; the Opus 1 first denied add had a different tail than the retry (the analyzer truncates; the lone retry was allowed). Not run here (not asked in Revision 8): the full live suite versus main and the docs/limits.md check.
