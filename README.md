@@ -125,6 +125,15 @@ what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where
 
 Keep only rules in `.say-once/`. All the limits are in [Known limits](docs/limits.md#known-limits).
 
+## What's next
+
+These are the known gaps, in the order a user would hit them first.
+
+- On native Windows, say-once's own commands still prompt for permission in practice ([Known limits](docs/limits.md#known-limits)).
+- After a refused command, Sonnet does not always run the command the lesson says ([Verified](docs/verified.md#blind-gradings)).
+- A block lifted in disguise (a name built from pieces, encoded, or read from a file) is not caught ([Known limits](docs/limits.md#known-limits)).
+- `.env` files in UTF-16 without a byte-order mark, and in UTF-32, are not read ([Known limits](docs/limits.md#known-limits)).
+
 ## Troubleshooting
 
 **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0, and Claude is told "say-once is
