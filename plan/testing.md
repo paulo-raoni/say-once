@@ -30,9 +30,9 @@ takes about 22 s on the 14-core dev machine. CI and `tests/run-py39` use it. The
     by `scripts/make-sample` under the home folder, outside the repo and outside any scratchpad.
   - Each slice adds its own scenario file. It cleans up the transcript and data folders it created.
 - **Python 3.9:** the fast set in the official `python:3.9` image:
-  `tests/run-py39` runs `docker run --rm -v <repo>:/w -w /w python:3.9-slim python -B -m unittest
-  discover -s tests`. If docker is not available it says so and exits non-zero; it never reports a
-  pass it did not run.
+  `tests/run-py39` runs `docker run --rm -v <repo>:/w:ro -w /w python:3.9-slim python -B
+  tests/run_parallel.py`, the parallel runner, not `unittest discover`. If docker is not available
+  it says so and exits non-zero; it never reports a pass it did not run.
 - **Empty folder, no git:** the fast set with `SAY_ONCE_TEST_NO_GIT=1`, so every test project is a
   bare folder with no `.git` and no CLAUDE.md.
 

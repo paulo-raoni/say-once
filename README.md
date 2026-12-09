@@ -88,7 +88,7 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 | What | Result |
 |---|---|
-| Fast suite | 1,513 tests in 69 modules, 0 failures, 19 skipped, 31.3 s |
+| Fast suite | 1,645 tests in 74 modules, 0 failures, 19 skipped, 49.8 s |
 | CI | 16 jobs: a lint job (ruff and mypy), then Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #125 (2026-12-08) succeeded |
 | Secrets check | Passed on both models in blind grading 4 |
 | Hook time | Median 107-125 ms per hook, slowest run 148 ms (wall time including process start; 20 runs each, 14-CPU machine, Python 3.14.4) |

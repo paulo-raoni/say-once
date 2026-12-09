@@ -15,6 +15,8 @@ say-once markers in `CLAUDE.md`.
 
 ## How it is built
 
+The engineering decisions behind it are indexed in [`docs/engineering.md`](engineering.md); the ADRs are in [`docs/adr/`](adr/README.md).
+
 `solution/hooks/hooks.json` sends each of the six events to one dispatcher, `bin/say-once`. It runs
 `lib/say_once/main.py`, which calls the modules in `main.MODULES` order: `guard`, `expire`,
 `remember`, `scope`, `failures`, `enforce`, `tidy`, `store`, `backstop`. A module that crashes is
