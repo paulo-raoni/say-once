@@ -7,6 +7,7 @@ the entry exits 87 (too old). PATH holds only the fakes and the tools the wrappe
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -36,8 +37,8 @@ with open(os.environ["FAKE_LOG"], "a") as f:
 sys.version_info = (3, 8, 0, "final", 0)
 os.name = "nt"
 args = sys.argv[1:]
-while args and args[0] in ("-3", "-s", "-E", "-B"):
-    args = args[1:]
+while args and args[0] in ("-3", "-s", "-E", "-B", "-X"):
+    args = args[2:] if args[0] == "-X" else args[1:]
 sys.argv = args
 runpy.run_path(args[0], run_name="__main__")
 """
@@ -46,6 +47,20 @@ MARKER = """#!/bin/sh
 echo started > "$MARKER"
 exit 0
 """
+
+
+def ENTRY_UNDER_ROOT(root):
+    return os.path.join(os.path.realpath(root), "lib", "say_once_run.py")
+
+
+def same_form(line):
+    """One path form for a logged argv line, applied to the expected and the logged line alike:
+    under Git Bash the fake sees `/c/Users/x` where the test holds `C:\\Users\\x`, and the prefix
+    joins its folder with `/`. Backslashes become `/` and a leading `/c/` becomes `c:/`, drive
+    letter lower-cased; every word of the argv is still compared."""
+    line = line.replace("\\", "/")
+    line = re.sub(r"(^|[\s=])/([A-Za-z])/", lambda m: m.group(1) + m.group(2) + ":/", line)
+    return re.sub(r"(^|[\s=])([A-Za-z]):/", lambda m: m.group(1) + m.group(2).lower() + ":/", line)
 
 
 def fake_argv(argv):
@@ -93,11 +108,15 @@ class WinWrapper(unittest.TestCase):
         return script(os.path.join(self.tmp, d, name), OLD_NT % {
             "name": name, "py": sys.executable})
 
-    def run_w(self, *argv, stdin="", extra=()):
+    def run_w(self, *argv, stdin="", extra=(), data=False):
         path = os.pathsep.join(list(extra) + self.dirs)
         e = {"PATH": path, "FAKE_LOG": self.log, "MARKER": self.marker, "HOME": self.tmp,
              "PYTHONDONTWRITEBYTECODE": "1", "CLAUDE_PROJECT_DIR": self.tmp,
              "CLAUDE_PLUGIN_DATA": os.path.join(self.tmp, "d")}
+        if data is not False:  # None: unset; a string: that value
+            e.pop("CLAUDE_PLUGIN_DATA")
+            if data is not None:
+                e["CLAUDE_PLUGIN_DATA"] = data
         return subprocess.run(support.wrapper_argv(*argv, sh="/bin/sh", wrapper=self.bin), input=stdin,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env=e, cwd=self.tmp, timeout=30)
@@ -118,9 +137,37 @@ class WinWrapper(unittest.TestCase):
         self.path_of("Program Files/p3")
         r = self.run_w("status")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(self.lines()[0].startswith("py -3 -s -E -B "), self.lines())
-        self.assertEqual(len(self.lines()), 1)
+        # CLAUDE_PLUGIN_DATA is absolute here: the cache folder is passed, not -B.
+        self.assertEqual([same_form(l) for l in self.lines()], [same_form(
+            "py -3 -s -E -X pycache_prefix=%s %s status" % (
+                os.path.join(self.tmp, "d", "pycache"), ENTRY_UNDER_ROOT(self.root)))])
         self.assertNotEqual(r.stdout, STATUS_OFF)
+
+    def test_no_data_folder_keeps_dash_b(self):
+        # Unset, empty and relative: -B, never an empty or relative prefix (it would write
+        # __pycache__ into the plugin folder).
+        self.good("Program Files/py", "py")
+        self.path_of("Program Files/py")
+        for value in (None, "", "relative/data"):
+            os.path.exists(self.log) and os.remove(self.log)
+            r = self.run_w("status", data=value)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([same_form(l) for l in self.lines()],
+                             [same_form("py -3 -s -E -B %s status" % ENTRY_UNDER_ROOT(self.root))],
+                             value)
+
+    def test_windows_drive_paths_pass_the_prefix(self):
+        self.good("Program Files/py", "py")
+        self.path_of("Program Files/py")
+        for value, want in (("C:\\Users\\A B\\data", "C:\\Users\\A B\\data/pycache"),
+                            ("C:/Users/A B/data/", "C:/Users/A B/data/pycache"),
+                            ("C:\\Users\\A B\\data\\", "C:\\Users\\A B\\data/pycache")):
+            os.path.exists(self.log) and os.remove(self.log)
+            r = self.run_w("status", data=value)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([same_form(l) for l in self.lines()], [same_form(
+                "py -3 -s -E -X pycache_prefix=%s %s status" % (
+                    want, ENTRY_UNDER_ROOT(self.root)))], value)
 
     def test_python_before_python3(self):
         self.good("a", "python")
@@ -244,7 +291,7 @@ class EntryOnWindows(unittest.TestCase):
         if os.name == "nt" and os.environ.get("SYSTEMROOT"):
             e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
         e.update(env)
-        return subprocess.run(fake_argv([self.fake(tmp), "-s", "-E", "-B", ENTRY, "status"]),
+        return subprocess.run(fake_argv([self.fake(tmp), "-s", "-E", "-X", "pycache_prefix=" + tmp, ENTRY, "status"]),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True, env=e, cwd=tmp, timeout=20)
 
@@ -263,7 +310,7 @@ class EntryOnWindows(unittest.TestCase):
              "SAY_ONCE_INTERNAL_WRAPPER": "1"}
         if os.name == "nt" and os.environ.get("SYSTEMROOT"):
             e["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-        r = subprocess.run(fake_argv([fake, "-s", "-E", "-B", ENTRY, "status"]), stdout=subprocess.PIPE,
+        r = subprocess.run(fake_argv([fake, "-s", "-E", "-X", "pycache_prefix=" + tmp, ENTRY, "status"]), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, env=e, cwd=tmp,
                            timeout=20)
         self.assertEqual((r.returncode, r.stdout), (87, ""), r.stderr)

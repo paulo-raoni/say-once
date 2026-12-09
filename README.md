@@ -88,10 +88,10 @@ The first three are the brief's extensions; more in [Extensions](docs/storage.md
 
 | What | Result |
 |---|---|
-| Fast suite | 1,513 tests in 69 modules, 0 failures, 19 skipped, 31.3 s |
+| Fast suite | 1,545 tests in 72 modules, 0 failures, 21 skipped, 36.0 s (2026-12-08, load average about 4 from other jobs) |
 | CI | 16 jobs: a lint job (ruff and mypy), then Ubuntu, macOS and Windows (Windows informational) x Python 3.9 to 3.13 (3.9 on ubuntu-24.04); the main run after PR #125 (2026-12-08) succeeded |
 | Secrets check | Passed on both models in blind grading 4 |
-| Hook time | Median 107-125 ms per hook, slowest run 148 ms (wall time including process start; 20 runs each, 14-CPU machine, Python 3.14.4) |
+| Hook time | Median 104 ms per hook before the bytecode cache, 51 ms with it; the first hook after an install or upgrade, which fills the cache, takes about 208 ms (`PreToolUse`, 21 runs each, wall time including process start, 14-CPU machine under load from other jobs, Python 3.14.4; [Hook timings](docs/storage.md#hook-timings)) |
 | Strict internal blind grading on unseen tasks (grading 4, 2026-12-07) | Sonnet 12/18, Opus 14/18 |
 
 The grading: a fresh Opus that wrote none of the plugin ran a fixed battery of tasks it had not seen on a
@@ -108,6 +108,7 @@ or why caps a job at 2 ([results](plan/s8/blind-grading-4.md)).
 
 - Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them.
 - Its own state goes to the plugin data folder, under `~/.claude/plugins/data/`.
+- Compiled Python (the bytecode cache) goes to `pycache/` in that same folder, never into the plugin folder.
 - It never edits `CLAUDE.md` itself: Claude proposes the change and you accept it.
 
 It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from

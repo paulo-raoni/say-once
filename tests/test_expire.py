@@ -589,7 +589,7 @@ class ClaudeMdPaths(ExpireCase):
 class Attacks(ExpireCase):
     def state_text(self):
         out = []
-        for dirpath, _, names in os.walk(self.data):
+        for dirpath, _, names in support.walk_state(self.data):
             for name in names:
                 with open(os.path.join(dirpath, name)) as f:
                     out.append(f.read())
