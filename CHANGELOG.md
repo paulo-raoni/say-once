@@ -13,6 +13,16 @@ First release.
   network and no model calls ([Secrets](docs/secrets.md)).
 - Extensions: retire a rule that never comes up, turn a failing command into a rule, back a rule
   with a check, enforce rules already written in CLAUDE.md, and bring rules back after a compaction.
+- say-once's own add, list, why, check and tidy calls run without a permission prompt, on every turn
+  and in subagents, when Claude uses the plugin's full path; a bare `say-once` call is never
+  approved; on native Windows they still prompt in practice ([Known limits](docs/limits.md)).
+- A compiled-Python cache in the plugin's data folder: median hook time 104 ms before, 51 ms with
+  it, about 208 ms for the first hook after an install or upgrade ([Storage](docs/storage.md)).
+- The guard refuses Claude's attempts to forge a hook call or lift a block itself. A disguised
+  lift (a name built from pieces, encoded or read from a file) is not caught by a text check; see
+  [Known limits](docs/limits.md).
+- `.env` files with a byte-order mark, or in UTF-16, are read; UTF-16 without a mark and UTF-32
+  are not ([Known limits](docs/limits.md)).
 - Native Windows (with Git for Windows), as well as macOS and Linux; WSL2 also works.
 
 ### Verified
