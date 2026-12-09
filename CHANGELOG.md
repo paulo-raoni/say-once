@@ -31,8 +31,9 @@ What was checked, and what was not, is in [Verified](docs/verified.md).
 
 - The one-line and two-step shell installs on Claude Code 2.1.336 and 2.1.337, and the in-session
   install on 2.1.339.
-- Live tests on Sonnet 5.5 and Opus 5.5, and two blind gradings.
+- Live tests on Sonnet 5.5 and Opus 5.5, and three blind gradings.
 - The fast suite in CI on Ubuntu, macOS and Windows, Python 3.9 to 3.13.
 - Native Windows, by hand inside Claude Code on one machine: jobs 1, 2, 5 and 6 and the secrets
   check. Jobs 3 and 4 there ran in CI only.
-- Compaction recovery was checked by running the hooks, not yet in a live session.
+- Compaction recovery was checked by running the hooks; in one live session on 2.1.339 only the
+  scoped-rule reminder was seen coming back.
