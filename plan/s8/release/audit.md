@@ -24,3 +24,6 @@
 
 ## Gates
 - ./check and python3 -B tests/run_parallel.py green after Revision 1 (1653 tests, 0 failures); ./check green after Revision 2.
+
+## Revision 3
+- CHANGELOG dated 2026-12-09; final live run (Opus 15/15, Sonnet 14/15, test_s3_failures) added to CHANGELOG Verified and docs/verified.md:53-55; demo video line added at the end. Wording is from the task, not checked against a run log by me. Gate: ./check.

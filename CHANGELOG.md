@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 - YYYY-MM-DD
+## 1.0.0 - 2026-12-09
 
 First release.
 
@@ -31,9 +31,14 @@ What was checked, and what was not, is in [Verified](docs/verified.md).
 
 - The one-line and two-step shell installs on Claude Code 2.1.336 and 2.1.337, and the in-session
   install on 2.1.339.
-- Live tests on Sonnet 5.5 and Opus 5.5, and three blind gradings.
+- Live tests on the final code (Claude Code 2.1.340): Opus 5.5 passed 15 of 15 test files, Sonnet 5.5
+  14 of 15. The one that fails, `test_s3_failures`, fails because the model does not re-run
+  `make test` after the refusal of `npm test`.
+- Three blind gradings.
 - The fast suite in CI on Ubuntu, macOS and Windows, Python 3.9 to 3.13.
 - Native Windows, by hand inside Claude Code on one machine: jobs 1, 2, 5 and 6 and the secrets
   check. Jobs 3 and 4 there ran in CI only.
 - Compaction recovery was checked by running the hooks; in one live session on 2.1.339 only the
   scoped-rule reminder was seen coming back.
+
+Demo video: https://youtu.be/5sRC911s6d0
