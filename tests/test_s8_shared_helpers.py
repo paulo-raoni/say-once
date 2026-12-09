@@ -4,6 +4,7 @@ is read once per dispatch. Expected strings are literals taken from the old copi
 import copy
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -196,6 +197,10 @@ class Cache(ProjectCase):
         ctx = self.ctx()
         common.rules(ctx)
         n = store_mod.writes()
+        if os.name == "nt":
+            # A Windows folder's mtime follows a coarse clock (a tick is up to about 16 ms), so a
+            # change in the same tick as the last one leaves the stamp as it was. Let one pass.
+            time.sleep(0.1)
         with mock.patch.object(store_mod, "writes", lambda: n):
             path = os.path.join(self.proj, ".say-once", "rules", self.rule["id"] + ".json")
             os.replace(path, path + ".moved")

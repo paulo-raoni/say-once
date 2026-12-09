@@ -5,6 +5,8 @@ then scrubs the serialized record with the system fields exempted, before anythi
 touches disk. Error messages name fields, never values.
 """
 
+from __future__ import annotations
+
 import copy
 import datetime
 import hashlib
@@ -15,6 +17,10 @@ import shutil
 import stat
 
 from say_once import secrets, state
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 ID_RE = re.compile(r"^r\d{8}-[0-9a-f]{6}$")
 SESSION_RE = re.compile(
@@ -46,15 +52,30 @@ class RuleError(ValueError):
     """A record that does not fit the schema. The message names a field, never a value."""
 
 
-def new_id(now):
+def new_id(now: datetime.datetime) -> str:
     return "r" + now.strftime("%Y%m%d") + "-" + os.urandom(3).hex()
 
 
-def stamp(now):
+def stamp(now: datetime.datetime) -> str:
     return now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def is_global(rule):
+def scope_path_key(path: object) -> str:
+    """A path scope with its spelling removed, to compare two scopes: `src`, `src/`, `./src` and
+    `src/**` all give `src`. `src/*` and `srcx` stay different."""
+    text = re.sub(r"/{2,}", "/", str(path).replace("\\", "/"))
+    while text.startswith("./"):
+        text = text[2:]
+    while True:
+        if text.endswith("/**"):
+            text = text[:-3]
+        elif text.endswith("/") and len(text) > 1:
+            text = text[:-1]
+        else:
+            return text
+
+
+def is_global(rule: dict[str, Any]) -> bool:
     scope = rule.get("scope") or {}
     return not (scope.get("paths") or scope.get("commands") or scope.get("keywords"))
 
@@ -97,7 +118,7 @@ def _date(value, field):
     try:
         datetime.date.fromisoformat(value)
     except ValueError:
-        raise RuleError("%s must be a real date" % field)
+        raise RuleError("%s must be a real date" % field) from None
     return value
 
 
@@ -124,7 +145,7 @@ def _forbid(value):
     return value
 
 
-def validate(rec):
+def validate(rec: dict[str, Any]) -> dict[str, Any]:
     """Return a normalized copy of `rec`, or raise RuleError."""
     _only_keys(rec, FIELDS, "rule")
     missing = [f for f in FIELDS if f not in rec]
@@ -222,11 +243,11 @@ def validate(rec):
 PATH_FIELDS = ("scope.paths", "anchors", "until.path_exists", "until.path_absent", "check.glob")
 
 
-def path_values(rec):
+def path_values(rec: object) -> list[tuple[Any, ...]]:
     """The (field, where, value) of every path string in a record (validated or only parsed).
     `where` is the key path to the string, so a caller can tell two equal strings apart. A shape
     that is not what the schema says yields nothing."""
-    out = []
+    out = []  # type: ignore[var-annotated]  # a variable annotation would add a string to the function
     if not isinstance(rec, dict):
         return out
     scope = rec.get("scope")
@@ -327,10 +348,10 @@ def _put_system(rec, system):
         rec["until"]["branch"]["tip"] = system["tip"]
 
 
-def scrub_record(rec, env_values, trusted=None):
+def scrub_record(rec: dict[str, Any], env_values: Any, trusted: Any = None) -> tuple[dict[str, Any], list[str]]:
     """Full scrub of a validated record. Returns (clean_record, hits). `trusted` is as in
     _scrub_free_text."""
-    hits = set()
+    hits = set()  # type: ignore[var-annotated]  # same
     rec = copy.deepcopy(rec)
     _scrub_free_text(rec, env_values, hits, trusted)
     system = _pop_system(rec, env_values, hits)
@@ -341,14 +362,14 @@ def scrub_record(rec, env_values, trusted=None):
         try:
             rec = json.loads(clean)
         except ValueError:
-            raise RuleError("a secret could not be removed cleanly: rephrase the rule")
+            raise RuleError("a secret could not be removed cleanly: rephrase the rule") from None
     _put_system(rec, system)
     return validate(rec), sorted(hits)
 
 
 # ---------------------------------------------------------------- block
 
-def rule_line(rule):
+def rule_line(rule: dict[str, Any]) -> str:
     text = " ".join(rule["text"].split())
     why = " ".join(rule["why"].split())
     if rule["said_by"] == "person":
@@ -358,7 +379,7 @@ def rule_line(rule):
     return "- %s (why: %s; %s, %s)" % (text, why, who, rule["said_at"][:10])
 
 
-def block_rules(rules):
+def block_rules(rules: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split active global rules into (in the block, left out): newest 25 are in."""
     active = [r for r in rules if r["status"] == "active" and is_global(r)]
     active.sort(key=lambda r: (r["said_at"], r["id"]))
@@ -367,7 +388,7 @@ def block_rules(rules):
     return active[-BLOCK_MAX_LINES:], active[:-BLOCK_MAX_LINES]
 
 
-def render_block(rules):
+def render_block(rules: list[dict[str, Any]]) -> str:
     shown, _ = block_rules(rules)
     lines = [BLOCK_START, BLOCK_HEADING, ""]
     lines += [rule_line(r) for r in shown]
@@ -375,7 +396,7 @@ def render_block(rules):
     return "\n".join(lines)
 
 
-def block_on_disk(root):
+def block_on_disk(root: str) -> Optional[str]:
     """The managed block in <root>/CLAUDE.md, markers included, or None."""
     try:
         with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8") as f:
@@ -395,7 +416,7 @@ def _norm(block):
     return "\n".join(line.rstrip() for line in block.strip().splitlines())
 
 
-def printed(text, root, env=None):
+def printed(text: str, root: str, env: Optional[list[str]] = None) -> str:
     """`text` as the plugin prints it: scrubbed with the project's .env values, then with the
     values the output pass uses (what `say` applies). Claude applies the printed form, so a line
     whose reason the scrubber redacted ("(why: [secret] ...") is on disk in this form. `env` is
@@ -407,12 +428,12 @@ def printed(text, root, env=None):
     return clean
 
 
-def printed_block(root, rules, env=None):
+def printed_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> str:
     """The block as `say-once block` prints it (see printed)."""
     return printed(render_block(rules), root, env)
 
 
-def block_matches(root, rules):
+def block_matches(root: str, rules: list[dict[str, Any]]) -> bool:
     disk = block_on_disk(root)
     shown, _ = block_rules(rules)
     if disk is None:
@@ -421,7 +442,7 @@ def block_matches(root, rules):
     return have == _norm(render_block(rules)) or have == _norm(printed_block(root, rules))
 
 
-def in_block_on_disk(root, rule):
+def in_block_on_disk(root: str, rule: dict[str, Any]) -> bool:
     disk = block_on_disk(root)
     if disk is None:
         return False
@@ -437,7 +458,7 @@ def in_block_on_disk(root, rule):
 _WRITES = 0
 
 
-def writes():
+def writes() -> int:
     return _WRITES
 
 
@@ -631,7 +652,8 @@ class Store(object):
             if is_global(rule) and is_global(other):
                 out.append(other)
                 continue
-            if (set(mine["paths"]) & set(theirs["paths"])
+            if ({scope_path_key(x) for x in mine["paths"]}
+                    & {scope_path_key(x) for x in theirs["paths"]}
                     or set(mine["commands"]) & set(theirs["commands"])
                     or {k.lower() for k in mine["keywords"]} & {k.lower() for k in theirs["keywords"]}):
                 out.append(other)
@@ -963,7 +985,7 @@ def _keep_written(path, name, now):
             and 0 <= data["strikes"] <= 2)
 
 
-def watch(root, now, data_dir=None, rescan_rules=True, env_values=None):
+def watch(root: str, now: datetime.datetime, data_dir: Optional[str] = None, rescan_rules: bool = True, env_values: Any = None) -> Watch:
     """Make .say-once/ hold nothing but scrubbed rule files. Returns a Watch.
 
     Under <root>/.say-once/ only rules/<id>.json (and a temp file younger than 60 s) stay, and a
@@ -1108,16 +1130,16 @@ def _run_watch(ctx, rescan_rules):
 
 # ---------------------------------------------------------------- hooks
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     # remember's own re-scan of the rule files ran just before this module; only the entries
     # that are not rule files are handled here. The fingerprint is left for the first
     # PostToolUse, which re-checks every rule file once.
     return _run_watch(ctx, rescan_rules=False)
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     return _run_watch(ctx, rescan_rules=True)
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     return _run_watch(ctx, rescan_rules=True)

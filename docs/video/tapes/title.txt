@@ -1,0 +1,8 @@
+say-once - say a decision once, and Claude keeps it.
+
+
+Claude Code forgets what your team decided,
+or keeps the rule without who said it, when or why.
+
+
+Recorded from real sessions; waits cut.

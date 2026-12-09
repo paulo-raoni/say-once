@@ -12,8 +12,10 @@ was redacted at the write), and a teammate's machine (it has no digest)."""
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 
@@ -25,6 +27,11 @@ from say_once import secrets, store
 RND = "k8f3j2m9x7q4w1z6v5b0n3h8t2y7r4"   # random-looking, built nowhere else
 RND2 = "q7z1m4x8c2v6b9n3l5k0j8h2g4f6d1"  # another one
 PATHS_FILE = "rulepaths.json"
+# The say-once command keeps no data folder on native Windows, which cannot check the folder's
+# owner and mode, so it writes no digest and redaction (b) is off for the paths it wrote: they are
+# scrubbed again on a rescan. (The hooks still keep a digest for a check they derive.)
+NEEDS_DIGEST = unittest.skipIf(
+    sys.platform == "win32", "docs/limits.md, Native Windows: redaction (b) is off for the say-once command, no digest is kept")
 
 
 def data_folder(data, root):
@@ -94,7 +101,7 @@ class Base(ProjectCase):
     def cli_env(self, *args, **env):
         """The command with a SAY_ONCE_PROJECT of the test's choosing."""
         import subprocess
-        return subprocess.run([support.BIN] + list(args), cwd=self.proj, stdout=subprocess.PIPE,
+        return subprocess.run(support.wrapper_argv(*args), cwd=self.proj, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=support.clean_env(**env), timeout=30)
 
@@ -104,6 +111,7 @@ class Flow(Base):
     # The owner's answer of 2026-12-07 replaces the pin
     # `test_a_folder_gone_at_a_rescan_is_still_redacted_OPEN_OWNER_QUESTION` of tests/
     # test_s8_redact_paths.py (moved here, not loosened): the behaviour changed by that answer.
+    @NEEDS_DIGEST
     def test_a_folder_gone_at_a_rescan_is_kept_when_say_once_wrote_the_path(self):
         rid = self.save("--path", self.dir + "/**", "--anchor", self.dir + "/notes.txt")
         self.move_away()
@@ -119,8 +127,10 @@ class Flow(Base):
         self.start()
         rule = self.read_rule(rid)
         self.assertEqual(rule["scope"]["paths"], ["cache/[secret]/**"])
-        self.assertEqual(rule["anchors"], [self.dir + "/notes.txt"])  # this one still matches
+        if sys.platform != "win32":  # with no digest on native Windows the anchor is scrubbed too
+            self.assertEqual(rule["anchors"], [self.dir + "/notes.txt"])  # this one still matches
 
+    @NEEDS_DIGEST
     def test_a_rule_that_matches_a_read_after_the_folder_moved_back_and_forth(self):
         rid = self.save("--path", self.dir + "/**")
         self.move_away()
@@ -131,6 +141,7 @@ class Flow(Base):
         self.assertIn(rid, r.stdout)
         self.assertEqual(self.read_rule(rid)["scope"]["paths"], [self.dir + "/**"])
 
+    @NEEDS_DIGEST
     def test_every_path_field_is_kept(self):
         rid = self.save("--path", self.dir + "/**", "--forbid", "TODO",
                         "--until-path-absent", self.dir + "/notes.txt", "--anchor",
@@ -184,8 +195,11 @@ class Flow(Base):
             paths=[self.dir + "/**", "cache/%s/**" % gh_token()]))
         self.move_away()
         self.start()
-        self.assertEqual(self.read_rule(rid)["scope"]["paths"],
-                         [self.dir + "/**", "cache/[secret]/**"])
+        # with no digest on native Windows the trusted path is scrubbed as well, and the
+        # duplicate is dropped (store._str_list)
+        want = (["cache/[secret]/**"] if sys.platform == "win32"
+                else [self.dir + "/**", "cache/[secret]/**"])
+        self.assertEqual(self.read_rule(rid)["scope"]["paths"], want)
 
     def test_laundering_a_rescan_rewrite_records_no_digest(self):
         # Finding 2: a path edited by hand while its folder exists survives the scrub, and a token
@@ -242,7 +256,8 @@ class Flow(Base):
     # ---- no digest, or a digest from somewhere else: scrubbed as today
     def test_no_digest_file_everything_is_scrubbed_as_today(self):
         rid = self.save("--path", self.dir + "/**")
-        os.unlink(self.digest_file())
+        if sys.platform != "win32" or os.path.exists(self.digest_file()):  # none is kept on native Windows
+            os.unlink(self.digest_file())
         self.move_away()
         self.start()
         self.assertEqual(self.read_rule(rid)["scope"]["paths"], ["cache/[secret]/**"])
@@ -260,6 +275,7 @@ class Flow(Base):
                           os.path.join(self.proj, self.dir))
                 os.unlink(self.rule_path(rid))
 
+    @NEEDS_DIGEST
     def test_a_digest_file_from_another_project_trusts_nothing(self):
         rid = self.save("--path", self.dir + "/**")
         with open(self.rule_path(rid), encoding="utf-8") as f:
@@ -285,7 +301,7 @@ class Flow(Base):
         import subprocess
         payload = {"session_id": support.UUID, "hook_event_name": "SessionStart",
                    "source": "startup", "cwd": proj}
-        return subprocess.run([support.BIN, "hook", "SessionStart"], cwd=proj,
+        return subprocess.run(support.wrapper_argv("hook", "SessionStart"), cwd=proj,
                               input=json.dumps(payload), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=support.clean_env(CLAUDE_PROJECT_DIR=proj,
@@ -372,9 +388,10 @@ class Flow(Base):
         self.hook("SessionStart", {}, CLAUDE_ENV_FILE=env_file)
         with open(env_file) as f:
             text = f.read()
-        self.assertIn("export SAY_ONCE_DATA=%s\n" % self.dd, text)
+        self.assertIn("export SAY_ONCE_DATA=%s\n" % shlex.quote(self.dd), text)
 
     # ---- what is on disk
+    @NEEDS_DIGEST
     def test_no_digest_and_no_path_bytes_in_the_rule_file_and_hashes_only_in_the_digest_file(self):
         rid = self.save("--path", self.dir + "/**", "--anchor", self.dir + "/notes.txt")
         self.start()
@@ -397,6 +414,7 @@ class Flow(Base):
         with open(self.rule_path(rid), encoding="utf-8") as f:
             self.assertNotIn(PATHS_FILE, f.read())
 
+    @NEEDS_DIGEST
     def test_entries_of_rules_that_no_longer_exist_are_dropped_when_it_is_written(self):
         gone = self.save("--path", self.dir + "/**")
         kept = self.save("--path", "cache/other/**")
@@ -407,6 +425,7 @@ class Flow(Base):
         self.assertNotIn(gone, ids)
         self.assertIn(kept, ids)
 
+    @NEEDS_DIGEST
     def test_the_digest_file_is_never_pruned_by_session_start(self):
         self.save("--path", self.dir + "/**")
         old = 1_000_000_000
@@ -429,6 +448,7 @@ class GitFlow(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @support.needs_git
+    @NEEDS_DIGEST
     def test_the_rule_goes_stale_then_comes_back_with_its_anchor_intact(self):
         # Finding 3: the stale update at SessionStart, the watcher's rescan after a write, a second
         # SessionStart, then the folder comes back and the rule is active again.

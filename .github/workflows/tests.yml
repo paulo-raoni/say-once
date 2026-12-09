@@ -42,3 +42,23 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Fast suite, no live tests (SAY_ONCE_E2E is never set)
         run: python -B tests/run_parallel.py
+
+  lint:
+    name: lint (ruff, mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      # v7 (v7.0.1 was the latest release when pinned)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # v7 (v7.1.0 was the latest release when pinned)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install the pinned linters
+        run: pip install ruff==0.17.6 mypy==1.19.1
+      - name: ruff
+        run: ruff check --no-cache solution tests
+      - name: mypy (the files are listed in pyproject.toml)
+        run: mypy --cache-dir=/tmp/mypy

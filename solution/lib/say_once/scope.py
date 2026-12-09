@@ -8,12 +8,18 @@ Only rule ids go into the session state; nothing from a tool's input or a prompt
 Every outgoing string is scrubbed again, so a rule file edited by hand is never echoed raw.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
 
-from say_once import common, expire, secrets, state, usage
+from say_once import common, expire, paths, secrets, state, usage
 from say_once import store as store_mod
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 READ_COMMANDS = {"cat", "head", "tail", "less", "ls", "grep", "rg", "find", "wc", "tree",
@@ -140,34 +146,10 @@ def in_scope(pattern, relpath, root=None):
 
 # ---------------------------------------------------------------- paths
 
-def _bases(root):
-    out = []
-    for base in (root, os.path.realpath(root)):
-        base = _clean(base).rstrip("/") or "/"
-        if base not in out:
-            out.append(base)
-    return out
-
-
-def relpath_of(path, root, cwd=None):
-    """`path` relative to the root, with `/` separators, or None when it lies outside."""
-    if not isinstance(path, str) or not path:
-        return None
-    path = _clean(os.path.expanduser(path))
-    if not path.startswith("/"):
-        path = _clean(cwd or root).rstrip("/") + "/" + path
-    bases = _bases(root)
-    # The direct compare comes first, so a link inside the project keeps its own name. Then the
-    # same file through a symlinked folder (macOS: /var is /private/var) counts as inside: the
-    # joined absolute path is resolved, never a raw relative one.
-    for form in (os.path.normpath(path), os.path.realpath(path)):
-        form = form.replace("\\", "/")
-        for base in bases:
-            if form == base:
-                return ""
-            if form.startswith(base.rstrip("/") + "/"):
-                return form[len(base.rstrip("/")) + 1:]
-    return None
+def relpath_of(path, root, cwd=None, flavour=None):
+    """`path` relative to the root, with `/` separators, or None when it lies outside. The one
+    place where a path from Claude Code becomes the form say-once compares: see `paths`."""
+    return paths.relpath_of(path, root, cwd, flavour)
 
 
 def fixed_folders(pattern):
@@ -226,6 +208,20 @@ def split_segments(command):
         if current:
             segments.append(current)
     return segments
+
+
+def split_pipeline(line):
+    """[(tokens, the separator that follows)] for one line, split like split_segments, but with
+    the separator kept (`|` tells a pipe from `;`)."""
+    out, current = [], []
+    for tok in _tokens(line):
+        if tok in _SEPARATORS:
+            out.append((current, tok))
+            current = []
+        else:
+            current.append(tok)
+    out.append((current, ""))
+    return out
 
 
 def strip_assignments(words):
@@ -297,12 +293,13 @@ def bash_touches(command, root, cwd=None):
         targets = [t for t in targets if t != "/dev/null"]  # the exact device writes nothing
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
-                new = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                new = os.path.normpath(os.path.join(
+                    cwd, os.path.expanduser(paths.from_bash(words[1]))))
                 cwd = new
             out.append(("cd", [], words))
             continue
-        paths = _path_words(words[1:], cwd) + targets
-        rels = [r for r in (relpath_of(p, root, cwd) for p in paths) if r is not None]
+        found = [paths.from_bash(p) for p in _path_words(words[1:], cwd) + targets]
+        rels = [r for r in (relpath_of(p, root, cwd) for p in found) if r is not None]
         kind = "read" if words and _is_read(words) and not targets else "write"
         out.append((kind, rels, words))
     return out
@@ -563,7 +560,9 @@ def body(rule, scrub=plain):
 
 
 def refusal_line(rule, scope, scrub=plain):
-    return ("say-once: before this, the rule for `%s`: %s. Retry if your change follows it."
+    return ("say-once: before this, the rule for `%s`: %s. This call was paused once so you see the "
+            "rule; nothing is blocked. If it already follows the rule, make the same call again and it "
+            "goes through."
             % (scrub(scope), body(rule, scrub)))
 
 
@@ -600,7 +599,7 @@ def field_scrubber(ctx):
 
 # ---------------------------------------------------------------- hooks
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         contexts, denies = [], []
         scrub = field_scrubber(ctx)
@@ -624,7 +623,7 @@ def on_PreToolUse(payload, ctx):
         return None
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not prompt:

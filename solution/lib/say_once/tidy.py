@@ -9,12 +9,18 @@ Every quoted text (rule text, CLAUDE.md line) is scrubbed again before it goes o
 ids go into the session state. Hooks fail open: any error means no output.
 """
 
+from __future__ import annotations
+
 import os
 import re
 
-from say_once import common, remember, secrets, state, usage
+from say_once import common, paths, remember, secrets, state, usage
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 PENDING = "tidy_pending"
 REPORT_MAX = 40
@@ -130,7 +136,8 @@ def _rule_text(rule):
 
 def _scope_key(rule):
     s = rule["scope"]
-    return (tuple(sorted(s["paths"])), tuple(sorted(s["commands"])),
+    return (tuple(sorted({store_mod.scope_path_key(x) for x in s["paths"]})),
+            tuple(sorted(s["commands"])),
             tuple(sorted(k.lower() for k in s["keywords"])))
 
 
@@ -300,12 +307,13 @@ def line_hits(rules, lines):
     return out
 
 
-def _supersede_cmd(older, newer):
-    return "`say-once supersede %s --by %s`" % (older, newer)
+def _supersede_cmd(older, newer, cli=False):
+    return paths.own_commands("`say-once supersede %s --by %s`", older, newer, cli=cli)
 
 
-def _merge_cmd(a, b):
-    return "`say-once add` with the merged text and `--supersedes %s --supersedes %s`" % (a, b)
+def _merge_cmd(a, b, cli=False):
+    return paths.own_commands("`say-once add` with the merged text and `--supersedes %s --supersedes %s`", a, b,
+                             cli=cli)
 
 
 def report(root, rules):
@@ -319,8 +327,8 @@ def report(root, rules):
         lines = ["Duplicate rules (same scope, same words):"]
         for o, n in exact:
             lines.append("- %s %s = %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
-            lines.append("  run %s, then apply the block it prints." % _supersede_cmd(o["id"],
-                                                                                    n["id"]))
+            lines.append("  run %s, then apply the block it prints." % _supersede_cmd(
+                o["id"], n["id"], cli=True))
         sections.append(lines)
     contra = [(o, n) for k, o, n in pairs if k == "contradiction"]
     if contra:
@@ -328,7 +336,7 @@ def report(root, rules):
         for o, n in contra:
             lines.append("- %s %s vs %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
             lines.append("  if the newer one replaces the older, run %s." % _supersede_cmd(
-                o["id"], n["id"]))
+                o["id"], n["id"], cli=True))
         sections.append(lines)
     near = [(o, n) for k, o, n in pairs if k == "near"]
     if near:
@@ -336,7 +344,7 @@ def report(root, rules):
         for o, n in near:
             lines.append("- %s %s ~ %s %s" % (o["id"], q(o["text"]), n["id"], q(n["text"])))
             lines.append("  if they say the same thing, merge them into one rule: %s."
-                         % _merge_cmd(o["id"], n["id"]))
+                         % _merge_cmd(o["id"], n["id"], cli=True))
         sections.append(lines)
     if hits:
         lines = ["The project's own CLAUDE.md, lines outside the say-once block:"]
@@ -349,8 +357,8 @@ def report(root, rules):
                              "of CLAUDE.md; rule %s replaces it (the project's own CLAUDE.md)."
                              % (n, q(text), rule["id"], q(rule["text"]), n, rule["id"]))
         if len(hits) > HAND_MAX:
-            lines.append("- and %d more line(s); run `say-once tidy` again after these."
-                         % (len(hits) - HAND_MAX))
+            lines.append(paths.own_commands("- and %d more line(s); run `say-once tidy` again after these.",
+                         len(hits) - HAND_MAX, cli=True))
         sections.append(lines)
     if not sections:
         return ["nothing to tidy"]
@@ -359,9 +367,12 @@ def report(root, rules):
         out += lines
     if len(out) > REPORT_MAX:
         cut = len(out) - (REPORT_MAX - 1)
-        out = out[:REPORT_MAX - 1] + ["... %d more line(s); run `say-once tidy` again after "
-                                      "these." % cut]
+        out = out[:REPORT_MAX - 1] + [paths.own_commands("... %d more line(s); run `say-once tidy` again after "
+                                      "these.", cut, cli=True)]
     return out
+
+
+_OTHER_SCOPE = ("saved", "with", "another", "scope:")
 
 
 def new_rule_hits(root, store, rule_id):
@@ -375,6 +386,16 @@ def new_rule_hits(root, store, rule_id):
         if other["id"] == rule_id:
             continue
         kind = compare(rule, other)
+        if kind is None and _scope_key(rule) != _scope_key(other):
+            t1, t2 = _rule_text(rule), _rule_text(other)
+            if same(t1, t2) and (same(t1, t2) == "exact" or not contradicts(t1, t2)):
+                # A tuple of words, joined here: secrets.own_text collects string constants, and
+                # this sentence must add nothing to what the scrubber treats as the plugin's own.
+                tail = " ".join(_OTHER_SCOPE)
+                lines.append("say-once: rule %s may say the same as %s %s, %s if so, merge them "
+                             "into one rule: %s." % (rule_id, other["id"], q(other["text"]), tail,
+                                                     _merge_cmd(other["id"], rule_id)))
+            continue
         if kind == "exact":
             lines.append("say-once: rule %s repeats %s %s: run %s, then apply the block it "
                          "prints." % (rule_id, other["id"], q(other["text"]),
@@ -455,7 +476,13 @@ def _saved_id(response):
     return m.group(1) if m else None
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
+    """The same note for a save inside a failing call: the id comes from the `error` text and
+    must be a rule in the store."""
+    return on_PostToolUse(payload, ctx, failed=True)
+
+
+def on_PostToolUse(payload: dict[str, Any], ctx, failed: bool = False) -> Optional[dict[str, Any]]:
     try:
         if payload.get("tool_name") != "Bash":
             return None
@@ -463,8 +490,10 @@ def on_PostToolUse(payload, ctx):
         if not isinstance(tool_input, dict) or not remember.is_save_command(
                 tool_input.get("command")):
             return None
-        rule_id = _saved_id(payload.get("tool_response"))
+        rule_id = _saved_id(payload.get("error") if failed else payload.get("tool_response"))
         if rule_id is None:
+            return None
+        if failed and common.store(ctx).get(rule_id) is None:
             return None
         lines, contra = new_rule_hits(ctx.root, common.store(ctx), rule_id)
         if contra:
@@ -476,7 +505,7 @@ def on_PostToolUse(payload, ctx):
         return None
 
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """Count the session and, now and then, name the scoped rules that never come up."""
     try:
         if not getattr(ctx, "data_dir", None):
@@ -492,7 +521,7 @@ def on_SessionStart(payload, ctx):
         return None
 
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     # A new turn. The hint was already given after the save; a leftover would make tidy block a
     # Stop in a turn where remember may block too (one Stop block per turn).
     try:
@@ -502,7 +531,7 @@ def on_UserPromptSubmit(payload, ctx):
     return None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         rule_id = state.get(ctx, PENDING)
         if not rule_id:

@@ -1,0 +1,7 @@
+1|11|rule-saved
+5|9|rules
+5|13|claude-md-one-line
+6|17|refusal
+6|21|unblock-in-transcript
+7|7|secrets-refused
+7|14.6|secrets-not-stored

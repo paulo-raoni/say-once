@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -260,7 +261,7 @@ class H9PruneSessionFiles(ProjectCase):
 
     def test_session_start_prunes_old_files_only(self):
         self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
-        folders = [os.path.join(self.data, n) for n in os.listdir(self.data)]
+        folders = [os.path.join(self.data, n) for n in support.state_names(self.data)]
         self.assertEqual(len(folders), 1)
         d = folders[0]
         other = "123e4567-e89b-42d3-a456-0000000000%02d"
@@ -286,7 +287,8 @@ class H9PruneSessionFiles(ProjectCase):
                 self.touch(d, "session-%s.lock" % UUID, self.OLD),
                 self.touch(d, "session-not-an-id.json", self.OLD),
                 link]
-        os.utime(link, (self.OLD, self.OLD), follow_symlinks=False)
+        if sys.platform != "win32":  # Windows cannot set a link's own time (test-only, see plan/s8/win-w7/audit.md)
+            os.utime(link, (self.OLD, self.OLD), follow_symlinks=False)
         self.assertEqual(self.hook("SessionStart", {"source": "startup"}).returncode, 0)
         for path in gone:
             self.assertFalse(os.path.lexists(path), path)

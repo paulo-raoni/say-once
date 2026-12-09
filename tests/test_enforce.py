@@ -5,6 +5,7 @@ import os
 import unittest
 from unittest import mock
 
+import support
 from support import UUID, ProjectCase, gh_token
 
 from say_once import enforce, main, state, store
@@ -86,7 +87,7 @@ class EnforceCase(ProjectCase):
         return json.loads(out)["hookSpecificOutput"] if out else {}
 
     def ctx(self):
-        dirs = os.listdir(self.data) if os.path.isdir(self.data) else []
+        dirs = support.state_names(self.data)
         return Ctx(self.proj, os.path.join(self.data, dirs[0]) if dirs else None, UUID, None)
 
     def prompt(self, text):
@@ -161,7 +162,7 @@ class Strikes(EnforceCase):
                      self.read_rule(rid)["said_at"][:10],
                      "Only the person can lift this: they type `/say-once:unblock %s`" % rid):
             self.assertIn(part, reason)
-        self.assertNotIn("Retry", reason)
+        self.assertNotIn("not a block", reason)
         self.assertEqual(self.edit("pre")["permissionDecision"], "deny")  # every time
         self.prompt("next")
         self.assertEqual(self.edit(), {})  # a block does not count, and is announced once

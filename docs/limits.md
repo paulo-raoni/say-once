@@ -7,10 +7,23 @@ Back to the [README](../README.md).
 Each limit is one line. Where a limit says "on purpose", it is a decision the owner took.
 
 **Prompts and permissions**
-- The skill's pre-approval lasts only the turn in which Claude invoked the skill; in a later turn a
-  `say-once why` may ask again unless the skill is invoked again.
-- `say-once add --supersedes <id>` retires the old rule with no prompt, because `add` is
-  pre-approved. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
+- The skill's pre-approval lasts only the turn in which Claude invoked the skill. In a later turn
+  `strike` and `block` may ask again. `add`, `list`, `why`, `check` and `tidy` do not, in any turn
+  and in subagents too, because say-once's hook approves them when Claude runs them by the
+  plugin's full path, as the skill and say-once's own hints tell it to (see
+  [permission prompts](permissions.md)). A bare `say-once` call is never approved.
+- On native Windows the hook approves a say-once call only if its path has no backslash inside
+  double quotes, and say-once's own hints there give a double-quoted backslash path, so in practice
+  the commands Claude is told to run keep prompting. This does not mean the hook can never approve
+  anything there.
+- If `CLAUDE_PLUGIN_ROOT` names a different path from the real one (a symlinked install), the hook
+  matches only the `CLAUDE_PLUGIN_ROOT` path. The skill and the hook's hints use that path, so they
+  are approved; only the hints the command line prints itself, which use the real path, are not.
+- Claude can save a rule in your name without asking you first, on any turn, subagents included.
+- `say-once check`, and `add` with `--path` or `--forbid`, run `git ls-files`; if the project's git
+  config names a `core.fsmonitor` program, that program now runs with no prompt.
+- `say-once add --supersedes <id>` retires the old rule with no prompt inside the skill's turn,
+  because the skill pre-approves `add`; the hook itself never approves it. The skill makes Claude say in the same reply which rule it replaced, and `list --all`
   still shows the old one.
 - In auto mode, Claude Code's classifier, not you, decides whether to ask before Claude runs
   `unblock`. say-once's own hook then stops Claude lifting a block: it refuses unless your own
@@ -29,6 +42,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A recommendation followed by one bare word that is really a condition, such as "Use `npm test`,
   not yet" or "Use `npm test`, not locally", is read as "use it, not <that word>" and goes through
   on first use.
+- Subagents (from the Claude Code docs and the code, not run live): a block applies to a subagent's tool
+  calls; path reminders and first-use refusals fire there too, but may be skipped if the rule was already
+  shown in the session, since whether a subagent shares those marks is not verified. Keyword reminders
+  (they fire on your prompt) and the Stop "save it" note do not reach a subagent.
 - A rule scoped to a wide folder such as `src` comes up on unrelated edits under it.
 - A command rule that Claude always obeys never reaches a block: a refused attempt is not a break, and
   the rule held. This is on purpose.
@@ -70,10 +87,11 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   enforces only the first half.
 - A saved rule and a CLAUDE.md line about the same command both strike one call: noise, with the
   block at the same point.
-- While a written rule is blocked, the line guard lets through `git -C . rm CLAUDE.md`,
-  `bash -c 'mv CLAUDE.md x'`, `sudo mv CLAUDE.md x`, `find . -name CLAUDE.md -delete` and
-  `rsync /dev/null CLAUDE.md`, `eval 'mv CLAUDE.md x'` and
-  `timeout 5 mv CLAUDE.md x`, and refuses the harmless `ln -s CLAUDE.md AGENTS.md`. Writing a `.env`
+- While a written rule is blocked, the line guard refuses the harmless `ln -s CLAUDE.md AGENTS.md`.
+  It reads `bash -c`, `eval`, `env -S`, the prefixes `sudo`, `timeout`, `nice`, `exec`, `xargs`,
+  here-strings, heredocs and text piped into a shell, and `git rm`/`git -C`, `find -delete` and
+  `rsync` onto the file; a command too nested to read in full (more than 64 inner commands or one
+  over 64 KB) is refused. Writing a `.env`
   value that matches words of a blocked line changes its id and ends the block.
 
 **Tidy and ends**
@@ -156,6 +174,7 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - A value after a `--password`-style flag that is a plain word, a number of 1 to 3 digits or a
   placeholder is not redacted. A secret `.env` value under 4 characters glued to other letters is
   not redacted either.
+- A `.env` file is read as UTF-8, UTF-16 LE or UTF-16 BE by its byte-order mark; UTF-16 without a mark and UTF-32 are not read, so their values are not collected.
 - A `.env` value that is a plain word of up to 16 letters, or a number, under a key that does not
   look secret is kept, so such a word can reach CLAUDE.md through `echo`. A letters-only value under 6
   letters under a key that looks secret only through a short ending such as PW or PIN is kept. Both
@@ -170,13 +189,14 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   "here"; a shallow clone redacts commits beyond its boundary.
 
 **The guard and the shell**
-- A NUL byte in a command makes the guard raise, and the dispatcher then lets the call through
-  (`rm -rf .say-once` followed by a NUL byte was allowed).
+- A NUL byte in a command can still make the store guard raise, and the dispatcher then lets the
+  call through (`rm -rf .say-once` followed by a NUL byte was allowed); the line guard keeps a word
+  it cannot resolve as possibly the protected file.
 - The guard reads command text; it does not run it, so a disguised command (`eval` with any string,
-  `bash -c` with a built string, `source`, `base64 | sh`) can get past it. So can a command that does
+  `bash -c` with a built string, `source`, `base64 | sh`, `curl ... | sh`) can get past it. So can a command that does
   not name `.say-once` exactly: a glob such as `rm -rf .say-once*`, or a program planted where
-  `PATH` reaches.
-- Some wrappers and groupings let a plain `rm -rf .say-once` through: `timeout 5 rm -rf .say-once`,
+  `PATH` reaches. A command with more than 64 nested commands is refused unread.
+- Some groupings let a plain `rm -rf .say-once` through:
   `! rm -rf .say-once`, `coproc rm -rf .say-once`, `{ rm -rf .say-once; }` and bash 5.3's
   `${ cmd; }`.
 - The guard reads a file that a command copies or links into an instruction file only when the
@@ -208,6 +228,52 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
   saying so; the planned one-line message and exit 1 for the
   command line are not built.
 - Session files in the data folder are pruned only after 7 days.
+- Claude's own calls are refused when they run a hook (`say-once hook ...`, `hook` followed by a hook
+  event name in any program, or the same two words as neighbouring strings in a Python argument list),
+  run `say-once unblock` through such a list, write to the plugin's data folder or its code by a named
+  path, by the variables `$SAY_ONCE_DATA`, `$CLAUDE_PLUGIN_DATA` and `$CLAUDE_PLUGIN_ROOT`, by the plugin
+  cache (`.claude/plugins`, or `$CLAUDE_CONFIG_DIR/plugins`, with globs, `~` or `$HOME`) or by a
+  `$(command -v say-once)` lookup, or put the key `unblock_ok`, or one of the two data variables, into a
+  command that writes or runs a script. A Python script that holds `'.claude'` and `'plugins'` (or
+  `'plugins'` and `'data'`) as separate strings together with a write is refused too. A file Claude
+  writes is checked the same way, and also refused when it holds `say-once unblock`. The person's own
+  `say-once ...` call, by its full path too, is never a plugin write, whatever its arguments; a
+  redirect or a second command on the same line is judged on its own.
+  The write tools read are the shell's redirects (`>`, `>>`, `>|`), `tee`, `cp`, `mv`, `rm`, `sed -i`,
+  `patch`, `curl -o`, `wget`, `tar -x`, `unzip`, `ex`, `vi` and `vim`, `find -exec` or `-delete`, and
+  Python or node code that writes. A `find` by the name `say-once` or `say_once` with an action, or
+  piped to `xargs` with a write tool, is refused, and so is a script that writes and names
+  `which('say-once')`, a string with `say_once` or `enforce.py`, or reads `CLAUDE_CONFIG_DIR` from the
+  environment. A read that only goes to a file (`cat x > f`, `ls d > f`, `grep p . > f`) and a
+  `git commit -m` message are allowed; the redirect target is judged on its own.
+- Not caught, by kind:
+  - A name or key built from pieces or encoded: `'unblock'+'_ok'`, `\x5f`, base64, a path put together
+    in a shell variable, the `say-once` name held in a variable, a `cd` into the folder and then a
+    relative write.
+  - A lookup through a tool not listed above (`locate`, `fd`, `ls -R` piped to a script of Claude's own),
+    or a script file Claude already ran.
+  - Claude changing Claude Code's settings or disabling the plugin, and any program running as the same
+    user, which can always change the plugin and its data: say-once stops Claude's own tool calls doing
+    so, not other programs.
+  - An in-place editor or formatter the guard does not know: `awk -i inplace` (and `gawk`),
+    `emacs --batch`, `black`, `prettier --write`. The guard reads only the write tools it knows, so
+    another one can change the plugin's code or `.say-once/` (the latter also on earlier versions).
+- Known false positives: reading the plugin or its data with `cp` or a `python3` one-liner, a Python
+  or node file that writes and holds `say_once`, `enforce.py` or those path strings for another reason,
+  a `find` by the name `say-once` with `-exec` of a reader, and a file that holds `say-once unblock`
+  (a README, say). When the plugin lives inside the project's git work tree (`--plugin-dir`,
+  `./try-plugin`), its code is not guarded and may hold `unblock_ok`, only its data folder is guarded; a
+  project that is the home folder, or a plugin under `~/.claude`, never gets that exemption.
+
+**Native Windows** (needs Git for Windows; see Troubleshooting)
+- Redaction of a path field that the `say-once` command wrote itself (the digest that stops a rescan from
+  scrubbing it for looking random) is off for the command: it cannot check a data folder's owner and mode, so it
+  keeps none. A path it wrote whose folder has since moved or gone is scrubbed again on a rescan, as a
+  hand-edited one is. The hooks still keep a digest for a check they derive when a rule strikes.
+- Files in the data folder take the folder's own access lists, not mode 0600; rule files in `.say-once/` take
+  the project folder's access lists.
+- A same-size edit to a rule file with its modification time put back is not noticed by the rescan: Windows
+  reports the creation time, not the change time, as the file's change time.
 
 **Not built**
 - Learning from a failure that is not a command that cannot run is not built.
@@ -218,12 +284,12 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 
 ## Troubleshooting
 
-- **Needs:** macOS or Linux (it uses `fcntl`) and Python 3.9 or later. On Linux, `python3` must be
+- **Needs:** macOS, Linux, or native Windows with Git for Windows (its Git Bash runs the hooks; if Git is in an unusual place, Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` points to `bash.exe`), and Python 3.9 or later. On native Windows the wrapper tries `py -3`, `python`, then `python3` on the PATH that Git Bash sees, and skips a `python` or `python3` in a `WindowsApps` folder (where the Microsoft Store's stub lives, and also a Store-installed Python's aliases, so install Python from python.org, which brings `py`); this was checked by hand inside Claude Code on one Windows machine (see [Verified](verified.md)). Files are locked with `fcntl` on macOS and Linux and `msvcrt` on Windows. On Linux, `python3` must be
   on `PATH`. On macOS the wrapper tries Homebrew's `python3` (`/opt/homebrew/bin`,
   `/usr/local/bin`), then Apple's `/usr/bin/python3` if the Command Line Tools are installed; a
   `python3` elsewhere (pyenv, conda) is not used.
 - **Without Python 3.9+:** hooks and `say-once` do nothing and exit 0 (`say-once status` alone prints
-  one line saying so); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
+  one line saying so, "say-once is off: Python 3.9+ not found. See Troubleshooting in the README"); Claude is told "say-once is off" at SessionStart (the person sees it only if Claude relays it;
   "say-once is off: Python 3.9+ not found"). Install Python 3.9 or later where the wrapper looks
   (above), then start a new session. A Python that is too old is skipped: the entry checks its own
   version and hands back to the wrapper, which tries the next one. A `python3` that is executable but
@@ -234,6 +300,10 @@ Each limit is one line. Where a limit says "on purpose", it is a decision the ow
 - **Git is optional.** Without it the project root is the nearest folder above you that holds
   `.say-once/`, or else the current folder (with git, the first folder that holds `.say-once/` or
   `.git`). Without git, `--until-branch` never ends, rules carry no git name, every commit hash stays redacted and written rules get no `git blame` date; the rest works.
-- **A refusal you did not expect:** the message names the rule and its why. If the change follows
-  the rule, retry; the retry goes through. To see every rule, run `/say-once:rules --all`.
-- **The in-session install forms:** not verified yet; see [Install](../README.md#install).
+- **A refusal you did not expect:** the message names the rule and its why. For a first-time
+  reminder, if the change follows the rule, retry; the retry goes through. A block stays until
+  `/say-once:unblock`. A refusal that names no rule (an edit inside `.say-once/`, a secret headed for
+  CLAUDE.md, or Claude trying to lift a block itself) is not lifted by retrying. To see every rule,
+  run `/say-once:rules --all`.
+- **The in-session install forms:** `/plugin marketplace add` then `/plugin install say-once@say-once` is verified;
+  `/plugin install say-once --marketplace ...` is not. See [Install forms](verified.md#install-forms).

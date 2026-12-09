@@ -9,6 +9,7 @@ Back to the [README](../README.md).
 | `.say-once/rules/<id>.json` in the project | One rule per file. Meant to be committed. | The plugin, always through `store.py` (see below) |
 | `.say-once/written/<w-id>.json` in the project | `id`, `mode` and `strikes` of a written rule that was struck. No text. | The hooks |
 | The plugin data folder, one subfolder per project | Session state, watcher fingerprints, usage counts, backstop files, the written-rules cache | The hooks |
+| `pycache/` in the plugin data folder (one for all projects, not per project) | Compiled Python of say-once and of the standard library it imports, so a hook does not compile them on every call. About 2.4 MB, 81 files. Only when `CLAUDE_PLUGIN_DATA` is set (hooks); calls from Claude's Bash never write bytecode. If the folder cannot be written, Python runs without the cache. | The Python interpreter, started by `bin/say-once` with `-X pycache_prefix` |
 | `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
@@ -35,7 +36,7 @@ is not a rule id. It removes symlinks (the link, never what it points to).
 
 **CLAUDE.md.** The managed block sits between `<!-- say-once:start -->` and `<!-- say-once:end -->`.
 It lists the newest 25 active rules that have no scope. When it should change, say-once prints the
-new block and Claude applies it with Edit, so you see the change and accept it. Project-wide rules
+new block and Claude applies it with Edit (or Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
 beyond the newest 25 are given to Claude at SessionStart instead. It only ever points at the
 project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 
@@ -50,7 +51,7 @@ how often each scoped rule was acted on: ids, stamps and counts), `written.json`
 rules found: ids, file paths, line numbers, command prefixes or globs, dates, never a line's text)
 and the backstop's files:
 `backstop.json` (file paths, stamps and hit hashes of the last scan) and `backstop.key` (a random key, mode
-0600, used to hash lines). The backstop's per-session baseline is in the session file. Session
+0600 on macOS and Linux, the folder's access lists on native Windows, used to hash lines). The backstop's per-session baseline is in the session file. Session
 files over 7 days old (and their lock files), and `.tmp-*.json` files over a day old, are deleted
 at SessionStart, never the current
 session's, and a session that comes back after that starts without its marks, so its rules show
@@ -60,7 +61,7 @@ the hash of that root, as the SessionStart hook sets them; otherwise it writes n
 
 **`rulepaths.json`.** For each rule, the sha256 of each path value say-once was given to write
 (`scope.paths`, `anchors`, `until.path_exists`, `until.path_absent`, `check.glob`), mixed with the
-project root, the rule id and the field name. It is mode 0600, written whole through a temp file,
+project root, the rule id and the field name. It is mode 0600 (on native Windows the folder's access lists, and the `say-once` command writes no `rulepaths.json` there, see [Known limits](limits.md#known-limits)), written whole through a temp file,
 never inside the rule file, and entries of rules that no longer exist are dropped when it is
 written. A rescan skips only the random-looking-name check for a path value whose hash matches, so
 a rule keeps its path when its folder was moved or deleted later on this machine. Any other value
@@ -115,6 +116,22 @@ nothing, except SessionStart, which says "say-once is off". The record of this c
 [ADR 0002](adr/0002-python-stdlib-runtime.md).
 
 ## Hook timings
+
+**The bytecode cache (2026-12-08).** `bin/say-once` used to run Python with `-B`, so every hook
+compiled every module again. It now passes `-X pycache_prefix=$CLAUDE_PLUGIN_DATA/pycache`, so the
+compiled files sit outside the plugin folder (the original reason for `-B`: no `__pycache__` in
+the plugin folder). `-X` is used because the wrapper runs Python with `-E`, which ignores
+`PYTHONPYCACHEPREFIX`. Without an absolute `CLAUDE_PLUGIN_DATA` (Claude's Bash, an empty or a
+relative value) the wrapper keeps `-B`, because an empty prefix would write `__pycache__` beside
+the sources. `PreToolUse` on a project with no rules, median of 21 runs, 2026-12-08, Python 3.14.4,
+14-CPU machine, load average 7 to 8 from other jobs: 104 ms before; 51 ms with a filled cache; 208 ms
+for the first hook after an install or upgrade, with the cache folder empty (the prefix also holds the
+standard library's compiled files, which `-B` read from the standard library's own folder, so that
+first call compiles them too). Limits: the first hook after an install or an upgrade is slower;
+the cache of an old plugin version is not removed; and a file planted in `pycache/` runs in every hook of every
+project (the cache is shared by all projects). The cache also holds the standard library's compiled
+files, so a planted one survives a plugin upgrade or reinstall. say-once refuses Claude's own writes
+to its data folder (from #132); deleting the `pycache/` folder clears the cache. The numbers below were measured before this change.
 
 The target is under 200 ms per hook. These are the numbers from the hook-speed change (PR #44),
 measured on a shallow clone of microsoft/TypeScript (69,823 files), on WSL2, as the median of 5

@@ -1,10 +1,16 @@
 """S8 lane said-by: `add --said-by <name>` credits the person who decided, not who typed."""
 
+import contextlib
+import io
 import os
 import subprocess
+import sys
 import unittest
+from unittest import mock
 
 from support import HAS_GIT, NO_GIT, ProjectCase, clean_env
+
+from say_once import main, remember
 
 
 class SaidBy(ProjectCase):
@@ -71,8 +77,19 @@ class SaidBy(ProjectCase):
             with self.subTest(name):
                 r = self.add_by("--said-by", bad)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn("--said-by", r.stderr)
+                if not (sys.platform == "win32" and name == "cr"):
+                    # On Windows Git Bash splits the argument at the carriage return, so the
+                    # command is refused for an unknown option, not for --said-by.
+                    self.assertIn("--said-by", r.stderr)
         self.assertEqual(self.rule_files(), [])
+
+    def test_a_trailing_carriage_return_is_refused_or_stored_without_it(self):
+        r = self.add_by("--said-by", "Marta\r")
+        if r.returncode == 0:
+            self.assertNotIn("\r", self.saved(r)["said_by_name"])
+            self.assertEqual(len(self.rule_files()), 1)
+        else:
+            self.assertEqual(self.rule_files(), [])
 
     def test_env_value_is_scrubbed(self):
         value = "Plum" + "Harbor" + "93q"
@@ -87,6 +104,29 @@ class SaidBy(ProjectCase):
         rule = self.saved(self.add_by("--said-by", "Marta", "--supersedes", old))
         self.assertEqual(rule["said_by_name"], "Marta")
         self.assertEqual(self.read_rule(old)["status"], "superseded")
+
+
+class SaidByInProcess(ProjectCase):
+    """The refusal itself, called without a shell between the test and Python. Through Git Bash on
+    Windows a carriage return in an argument may not arrive as one (W5 records what does); here the
+    value is handed over as it is, on every system."""
+
+    def refused(self, name):
+        argv = ["--text", "We freeze releases on Friday", "--why", "stability",
+                "--quote", "Marta: freeze Friday", "--by", "person", "--said-by", name]
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SAY_ONCE_PROJECT": self.proj}), \
+                contextlib.redirect_stderr(err):
+            code = remember.cmd_add(argv, main.build_ctx(False))
+        return code, err.getvalue()
+
+    def test_a_carriage_return_or_other_control_character_is_refused(self):
+        for name in ("Marta\rX", "Marta\nX", "Marta\x1b[31m", "Mar\tta"):
+            with self.subTest(repr(name)):
+                code, err = self.refused(name)
+                self.assertNotEqual(code, 0)
+                self.assertIn("--said-by", err)
+        self.assertEqual(self.rule_files(), [])
 
 
 if __name__ == "__main__":

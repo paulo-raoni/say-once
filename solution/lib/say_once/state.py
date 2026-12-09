@@ -8,13 +8,18 @@ Claude's Bash, tests) every call is a no-op.
 """
 
 import contextlib
-import fcntl
+import errno
 import json
 import os
 import re
 import stat
 import tempfile
 import time
+
+try:
+    import fcntl  # POSIX
+except ImportError:  # native Windows has no fcntl; locked() takes the msvcrt path there
+    fcntl = None
 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 MAX_STR = 64
@@ -28,18 +33,59 @@ def _path(ctx):
     return os.path.join(data_dir, "session-%s.json" % ctx.session_id)
 
 
+_NT_LOCK_BYTES = 1  # the lock covers the first byte; locking past the end of an empty file is allowed
+_NT_BUSY = (errno.EACCES, 36)  # what msvcrt raises while another process holds it (36 is EDEADLOCK on Windows)
+_NT_POLL = 0.02
+
+
+def _lock_nt(fd, msvcrt, sleep=time.sleep):
+    """Take the byte-range lock on `fd` (Windows), waiting for as long as another process holds it.
+
+    LK_LOCK gives up after about 10 tries, so this loops on LK_NBLCK; any error other than
+    contention is raised at once. The region starts at the file position, so it is set to 0 first.
+    """
+    while True:
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, _NT_LOCK_BYTES)
+            return
+        except OSError as e:
+            if e.errno not in _NT_BUSY:
+                raise
+        sleep(_NT_POLL)
+
+
+def _unlock_nt(fd, msvcrt):
+    """Release the lock taken by _lock_nt: the same position and length."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    msvcrt.locking(fd, msvcrt.LK_UNLCK, _NT_LOCK_BYTES)
+
+
 @contextlib.contextmanager
 def locked(path):
-    """Exclusive lock on a lock file next to the session file, around a read-modify-write."""
+    """Exclusive lock on a lock file next to the session file, around a read-modify-write.
+
+    flock on POSIX, msvcrt.locking on Windows; either waits without a time limit.
+    """
     folder = os.path.dirname(path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
     fd = os.open(path[:-len(".json")] + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    held = False  # Windows refuses to unlock a region that was never locked
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if os.name == "nt":
+            import msvcrt
+            _lock_nt(fd, msvcrt)
+            held = True
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            if os.name == "nt":
+                if held:
+                    _unlock_nt(fd, msvcrt)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
 

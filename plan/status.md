@@ -10,6 +10,16 @@
 
 Every time in this file is given in CET and BRT from now on.
 
+## Full-freeze checklist (owner, 2026-12-07 evening; before Wednesday 01:00 UTC)
+
+1. Every feature PR landed on main and its CI green; no draft left open except #85.
+2. `./check` green on main; README numbers match main.
+3. The demo video (at most 3:00) rendered outside the repo; the owner uploads it and the link goes
+   in the submission. The video file is never committed; its script and tapes are.
+4. Worktrees and branches of landed work removed.
+5. **Last step before the owner submits: merge the work-log PR #85 into main.** The judges score
+   main at the deadline.
+
 ## The order to the feature freeze (owner, 2026-12-06)
 
 Three lanes at most, file-disjoint, one fix round each. The work log PR (#85, draft) is pushed at the
@@ -58,6 +68,64 @@ those find. Only fixes after the freeze, no features.
 
 ## Decided while Paulo was away
 
+- GitHub's macOS runners were short of capacity on 7 December ("not acquired by Runner ... capacity
+  constraints"): jobs sat queued for over an hour, then were cancelled. A pull request that changes no
+  code under `solution/` or `tests/` (#99 and #102 plan and docs, #101 the CI trigger) was merged on
+  every Ubuntu check green plus the macOS jobs that ran. Pull requests that change code wait for a
+  full macOS pass. Why: the queue blocked everything, and those PRs cannot break on macOS. Undo: none
+  needed; rerun the macOS jobs on main if wanted.
+- Grading 4 triage (plan/s8/grading-4-triage.md): three slices before the freeze. A rewords the
+  end of a first-use refusal to say it is a one-time reminder, not a block (the behaviour the owner
+  ruled on is unchanged). B flags a rule saved twice under scopes spelled differently, and does not
+  refuse a scoped rule in the same session that just saved it (the triage called that borderline;
+  decided: Claude was just told the rule, so the refusal is noise). C says in `add --help` what a
+  keyword scope does. Undo: revert the slice's commit; B's "same session" part is separable.
+- Grading 4 slices landed (2026-12-07, about 21:30 UTC): #113 the refusal says it is a reminder,
+  not a block; #114 a rule saved twice under another scope spelling is flagged, and no first-use
+  refusal in the session that saved the rule (ADR 0009 updated); #112 `add --help` says what a
+  keyword scope does. Each reviewed with a mutation. Main: 1,413 tests, `./check` green.
+- Left for after the freeze (from the #114 review): `tidy.contradicts` misses a swapped pair such as
+  "named exports, no default" against "default exports, no named"; a same-session echo can re-mark
+  that session's own rule as shown.
+- The demo video (#115): tapes and scripts on main; the 2:47 render is outside the repo
+  (`~/say-once-demo/`). The owner's addendum: that render is a placeholder; the final video is cut
+  by the owner from raw material (1080p render, per-job clips, stills, a timed narration script
+  in `plan/s8/video/narration.md`), being prepared next.
+- Windows CI on feat/win-native after main was merged in (run 47906068210; two earlier runs ended
+  in a GitHub "startup_failure" with no jobs): 1,486 tests; 3.9, 3.11, 3.12 and 3.13 pass; 3.10 has one
+  timing failure (`test_blind_b`, a 0.5 s budget measured at 0.515 s on the shared runner), passed on
+  every other version and run. Left as is: loosening a test needs the owner, and Windows CI is
+  informational.
+- #110 (the short README, docs only) was merged on its five Ubuntu checks with two macOS jobs still
+  queued, under the owner's rule for docs PRs. Undo: revert #110.
+- Blind grading 4 runs against main at 884a2fc, with the plugin loaded from the main checkout; the
+  main checkout is not pulled until it ends, so the code under test does not change mid-run.
+- Grading 3 scratchpad wipe (14:48:32 UTC): not say-once. The plugin deletes only inside its data
+  folder and `.say-once/`, the tests only their own temp folders, and no session ran a deleting
+  command; most likely a Claude Code cleanup when a top-level `claude -p` started inside the shared
+  scratchpad. Nested sessions now run in their own `mktemp -d` outside it.
+- Grading 3 triage closed: items 1, 2 and 5 and the `--by` hint are fixed (#103-#105); items 3 and 4
+  were left out of #103's narrowed task (#103 took "core only") and were built after grading 4 in
+  #114 (a rule saved twice under another scope spelling is flagged; no first-use refusal in the
+  session that saved the rule); items 6, 9, 10, 11 and
+  the "why" for facts are parked in waiting-for-paulo; items 7 (a hint for wide scopes) and 8
+  (`git add && git commit` under a path rule) are not built before the freeze, as the triage
+  advised: 7's effect on the models is unproven, 8 is low value and sits in `scope.py`. Undo: build
+  either after the freeze.
+- W6 review: a Python installed from the Microsoft Store puts its `python`/`python3` aliases in
+  WindowsApps, which the wrapper skips (to avoid the Store stub), so such a user gets say-once off.
+  Kept the skip (telling the stub from a real Store Python would mean running it, and the stub opens
+  the Store); the docs now tell Windows users to install Python from python.org, which brings `py`.
+  Undo: accept WindowsApps paths after a version probe.
+- #100 (the timing test's CI limit, tests only) was merged on 9 of 10 checks: its macOS 3.9 job was
+  cancelled by GitHub twice for capacity, and that job is the flaky timing test this PR fixes; the
+  other four macOS versions and all Ubuntu passed. Undo: revert #100.
+- Work-log-only pushes no longer start CI (#101). Why: each one queued ten jobs ahead of real PRs.
+  Undo: revert #101.
+- Three grading-3 fixes built and reviewed before the freeze (learn-compound #105, save-seen #103,
+  skill-scope #104), and the wrapper forms (#106). Why: each makes a job better as a user sees it
+  or a check stricter; none loosens secret handling (each review checked it). Undo: revert the PR.
+
 Owner's standing rule of 2026-12-07 (`plan/workflow.md`, section 7). One line each: what, why, how to
 undo.
 
@@ -102,6 +170,9 @@ undo.
   `sudo apt-get remove ffmpeg ttyd` (then `sudo apt-get autoremove` for what they pulled in).
 - vhs's headless Chromium, downloaded by vhs (go-rod) into `~/.cache/rod` on its first run, allowed
   by the owner 2026-12-07. Remove: `rm -rf ~/.cache/rod`.
+  Downloaded 2026-12-07 (about 400 MB). It needs `libnss3` and `libnspr4`, which are not installed;
+  they are fetched with `apt-get download` from Ubuntu's archive and unpacked into the session
+  scratch folder only, never installed (nothing to remove; the scratch folder goes with the session).
 
 ## Earlier status
 

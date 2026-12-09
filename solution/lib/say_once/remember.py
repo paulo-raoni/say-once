@@ -5,6 +5,8 @@ Hooks: SessionStart (re-scan, protocol, recall), UserPromptSubmit (decision cues
 PostToolUse (a save clears the pending cue), Stop (backstop when nothing was saved).
 """
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import os
@@ -13,9 +15,13 @@ import re
 import shlex
 import sys
 
-from say_once import common, expire, gitrun, secrets, state
+from say_once import common, expire, gitrun, paths, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 # ---------------------------------------------------------------- auto anchors
 
@@ -50,7 +56,7 @@ def auto_anchors(ctx, text, env_values=()):
         tok = expire.path_token(ctx, raw, quoted)
         if not tok:
             continue
-        rel = os.path.normpath(tok)
+        rel = paths.to_rule_form(os.path.normpath(tok))
         real = os.path.realpath(os.path.join(ctx.root, rel))
         if rel in found or not real.startswith(root + os.sep) or not os.path.isfile(real):
             continue
@@ -128,6 +134,16 @@ PROTOCOL = (
     "commands or words, pass `--path`, `--command` or `--keyword`. " + NO_REASON
     + " Never save a credential; save where it lives instead. Change rules only with say-once.")
 
+# Words of a tuple, joined when printed: secrets.own_text collects string constants, not the
+# words of a tuple, so these labels add nothing to what the scrubber treats as the plugin's own text.
+_TOPIC_HEAD = ("Rules", "that", "apply", "when", "these", "topics", "come", "up", "(say-once;",
+               "not", "in", "CLAUDE.md):")
+_TOPIC_MORE = ("and", "%d", "more:", "say-once", "list")
+_TOPIC_LABEL = ("keywords:",)
+TOPIC_MAX = 10
+TOPIC_TEXT_MAX = 80
+TOPIC_LINE_MAX = 200
+
 BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the store; "
                  "`say-once block` prints the current one if the person wants it updated.")
 
@@ -174,6 +190,25 @@ def scrub(text, env):
     """Stored rule content on its way out: a rule file edited by hand may hold a secret."""
     clean, _ = secrets.scrub(text, env)
     return clean
+
+
+def _topic_lines(rules, env):
+    """The keyword-only active rules as short lines, newest first, at most TOPIC_MAX of them."""
+    kw = [r for r in rules if r["status"] == "active" and r["scope"]["keywords"]
+          and not r["scope"]["paths"] and not r["scope"]["commands"]]
+    kw.sort(key=lambda r: (r["said_at"], r["id"]), reverse=True)
+    lines = []
+    for r in kw[:TOPIC_MAX]:
+        text = " ".join(scrub(r["text"], env).split()).rstrip(".")
+        if len(text) > TOPIC_TEXT_MAX:
+            text = text[:TOPIC_TEXT_MAX - 3].rstrip() + "..."
+        words = ", ".join(" ".join(scrub(k, env).split()) for k in r["scope"]["keywords"])
+        lines.append(("- " + " ".join((text + ";",) + _TOPIC_LABEL + (words,)))[:TOPIC_LINE_MAX])
+    if lines:
+        lines.insert(0, " ".join(_TOPIC_HEAD))
+        if len(kw) > TOPIC_MAX:
+            lines.append(paths.own_commands(" ".join(_TOPIC_MORE), len(kw) - TOPIC_MAX))
+    return lines
 
 
 def block_report(store, root, rules=None, env=None):
@@ -358,15 +393,15 @@ def cmd_add(argv, ctx):
     if (rule.get("check") or {}).get("forbid"):
         _report_code_check(ctx, rule)
     elif rule["scope"]["paths"] and not rule.get("check"):
-        say(ctx, "If this rule bans a literal piece of code inside that folder, save it again "
+        say(ctx, paths.own_commands("If this rule bans a literal piece of code inside that folder, save it again "
                  "with `--forbid \"<the code>\"` and `--supersedes %s`: a check then refuses "
-                 "only that code, and `say-once check` lists where it is already." % rule["id"])
+                 "only that code, and `say-once check` lists where it is already.", rule["id"], cli=True))
     overlaps = store.overlapping(rule)
     env = secrets.load_env_values(ctx.root)
     if overlaps:
-        say(ctx, "Active rules with an overlapping scope. If the new rule replaces one, run "
+        say(ctx, paths.own_commands("Active rules with an overlapping scope. If the new rule replaces one, run "
              "`say-once supersede <old id> --by <new id>`; if one is simply wrong, "
-             "`say-once forget <id>`:")
+             "`say-once forget <id>`:", cli=True))
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
     if store_mod.is_global(rule):
@@ -384,9 +419,9 @@ def _report_code_check(ctx, rule):
     from say_once import enforce  # lazy: enforce imports this module (cycle kept: it fixes the load set)
     env = secrets.load_env_values(ctx.root)
     code, glob = (scrub(rule["check"][k], env) for k in ("forbid", "glob"))
-    say(ctx, "backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
+    say(ctx, paths.own_commands("backed by a check: a write that adds `%s` under `%s` counts as breaking it; "
              "`say-once check` lists where it is broken now. Only the first --path gets the "
-             "check." % (code, glob), fields_scrubbed=True)
+             "check.", code, glob, cli=True), fields_scrubbed=True)
     if enforce.report_places(ctx, rule, env, limit=5):
         say(ctx, "Show the person these places. Fix them only if the person asks.")
 
@@ -533,7 +568,7 @@ COMMANDS = {"add": cmd_add, "why": cmd_why, "list": cmd_list, "forget": cmd_forg
 
 # ---------------------------------------------------------------- hooks
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if payload.get("source") == "compact":
         for key in COMPACT_RESETS:
             state.reset(ctx, key)
@@ -551,7 +586,7 @@ def on_SessionStart(payload, ctx):
             # prose rule, because the answer is marked as "fields scrubbed" below.
             names = scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
             parts.append("say-once skipped rule files it could not read: %s." % names)
-    parts.append(PROTOCOL)
+    parts.append(paths.own_commands(PROTOCOL))
 
     rules = store.list()
     shown, left_out = store_mod.block_rules(rules)
@@ -568,11 +603,35 @@ def on_SessionStart(payload, ctx):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
             state.set(ctx, "block_said", digest)
-            parts.append(BLOCK_DIFFERS)
-    return {"context": "\n\n".join(parts), "fields_scrubbed": True}
+            parts.append(paths.own_commands(BLOCK_DIFFERS))
+    topics = _topic_lines(rules, secrets.load_env_values(ctx.root))
+    return {"context": "\n\n".join(parts), "last": "\n".join(topics), "fields_scrubbed": True}
 
 
-def on_UserPromptSubmit(payload, ctx):
+def own_commands():
+    """The names of say-once's own slash commands: the file names in `commands/`."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "commands")
+    try:
+        return {n[:-3] for n in os.listdir(folder) if n.endswith(".md")}
+    except OSError:
+        return set()
+
+
+def is_own_command(prompt):
+    """True when the first line is `/say-once:<command>`, with or without arguments."""
+    if not isinstance(prompt, str):
+        return False
+    m = re.match(r"\s*/say-once:([A-Za-z0-9_-]+)(?=\s|$)", prompt)
+    return bool(m) and m.group(1) in own_commands()
+
+
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
+    if is_own_command(payload.get("prompt")):
+        # Running a command is no decision, and a strong prompt whose turn never reached Stop
+        # must not make this turn's Stop block.
+        state.reset(ctx, "pending")
+        state.reset(ctx, "pending_count")
+        return None
     strength = cue_strength(payload.get("prompt"))
     if strength is None:
         return None
@@ -581,7 +640,7 @@ def on_UserPromptSubmit(payload, ctx):
         count = count + 1 if isinstance(count, int) else 1
         state.set(ctx, "pending_count", count)
         state.set(ctx, "pending", count)
-    return {"context": NUDGE}
+    return {"context": paths.own_commands(NUDGE)}
 
 
 def _split_segments(command):
@@ -610,19 +669,70 @@ def is_save_command(command):
     return False
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if payload.get("tool_name") != "Bash":
         return None
     tool_input = payload.get("tool_input") or {}
     if isinstance(tool_input, dict) and is_save_command(tool_input.get("command")):
         state.reset(ctx, "pending")
+        _mark_shown(ctx, _response_text(payload.get("tool_response")))
     return None
 
 
-def on_Stop(payload, ctx):
+_FAILED_SAVED = re.compile(r"(?m)^saved (r\d{8}-[0-9a-f]{6})\s*$")
+
+
+def _response_text(response):
+    if isinstance(response, dict):
+        response = response.get("stdout")
+    return response if isinstance(response, str) else ""
+
+
+def _mark_shown(ctx, text):
+    """The session that saved a rule was just told it: mark each `saved r<id>` line whose rule
+    this session stored as shown, so its first in-scope write is not refused. The key is the one
+    compaction clears. Proof is the line plus the rule in the store; a failure changes nothing."""
+    try:
+        if ctx.session_id == "unknown":
+            return
+        store = common.store(ctx)
+        for rule_id in _FAILED_SAVED.findall(text):
+            rule = store.get(rule_id)
+            if rule is not None and rule["status"] == "active" \
+                    and rule["source"].get("session_id") == ctx.session_id:
+                state.add_item(ctx, "shown", rule_id)
+    except Exception:
+        pass
+
+
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
+    """A save inside a Bash call that failed overall still counts, but only on proof: a save
+    command, a `saved r<id>` line in the error text, and that rule stored by this session."""
+    try:
+        if payload.get("tool_name") != "Bash":
+            return None
+        tool_input = payload.get("tool_input")
+        if not isinstance(tool_input, dict) or not is_save_command(tool_input.get("command")):
+            return None
+        error = payload.get("error")
+        m = _FAILED_SAVED.search(error) if isinstance(error, str) else None
+        if not m:
+            return None
+        rule = common.store(ctx).get(m.group(1))
+        if rule is None or ctx.session_id == "unknown" \
+                or rule["source"].get("session_id") != ctx.session_id:
+            return None
+        state.reset(ctx, "pending")
+        _mark_shown(ctx, error)
+    except Exception:
+        pass
+    return None
+
+
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if not state.get(ctx, "pending"):
         return None
     state.reset(ctx, "pending")
     if payload.get("stop_hook_active"):
         return None
-    return {"block": STOP_BLOCK}
+    return {"block": paths.own_commands(STOP_BLOCK)}

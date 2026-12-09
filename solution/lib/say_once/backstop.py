@@ -11,6 +11,8 @@ file with the file stamps and the hits of the last scan, and, per session, the b
 "told" set and the "blocked" set (all hashes).
 """
 
+from __future__ import annotations
+
 import binascii
 import hashlib
 import hmac
@@ -18,7 +20,11 @@ import json
 import os
 import re
 
-from say_once import common, guard, secrets, state
+from say_once import common, guard, paths, secrets, state
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 SKIP_DIRS = common.SKIP_DIRS  # one set for the .env walk (secrets) and this one
 MAX_FOLDERS = secrets.MAX_FOLDERS
@@ -418,7 +424,7 @@ def _scan(ctx, book, paths, force, budget, scan, replace_all, above=False):
             if pk not in files and not _inside(path, root):
                 files[pk] = entry
     book.files = files
-    for pk, entry in files.items():
+    for _pk, entry in files.items():
         path = entry.get("path", "")
         inside = _inside(path, root)
         for hit in entry.get("hits", []):
@@ -454,14 +460,22 @@ def _has_baseline(ctx):
 # ---------------------------------------------------------------- what is said
 
 def _shown(path, ctx, env):
+    # What the person reads: the path from the project root, or from `~`, with `/` separators;
+    # any other path is shown as it came. On Windows the compare is made on one separator and
+    # without case, and only decides whether to shorten; on macOS and Linux nothing changes.
+    nt = os.name == "nt"
+    same = os.path.normpath(path) if nt else path
+    fold = os.path.normcase if nt else (lambda p: p)
     root = os.path.realpath(ctx.root)
-    if path.startswith(root + os.sep):
-        path = os.path.relpath(path, root)
+    if fold(same).startswith(fold(root + os.sep)):
+        path = paths.to_rule_form(os.path.relpath(same, root))
     else:
         home = os.path.expanduser("~")
         for form in (home, os.path.realpath(home)):  # HOME may sit behind a link
-            if path.startswith(form + os.sep):
-                path = "~" + path[len(form):]
+            if nt:
+                form = os.path.normpath(form)
+            if fold(same).startswith(fold(form + os.sep)):
+                path = "~" + paths.to_rule_form(same[len(form):])
                 break
     clean, _ = secrets.scrub(path, env, max_len=120)
     return clean
@@ -676,7 +690,7 @@ def _new_hits(scan, ctx, book_known):
     return [h for h in scan.hits if h.key not in set(base)]
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     scan = _after_tool(payload, ctx)
     if scan is None:
         return None
@@ -693,11 +707,11 @@ def on_PostToolUse(payload, ctx):
     return {"context": "\n\n".join(parts)} if parts else None
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     return on_PostToolUse(payload, ctx)
 
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     data_dir = _data_dir(ctx)
     book = Book(data_dir)
     first_time = not book.seen
@@ -741,7 +755,7 @@ def on_SessionStart(payload, ctx):
     return {"context": "\n\n".join(parts)} if parts else None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if payload.get("stop_hook_active"):
         return None
     if not _data_dir(ctx):

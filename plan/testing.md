@@ -8,7 +8,7 @@ framework, no coverage targets, no test for something that cannot break.
 
 `python3 -B tests/run_parallel.py` (since 2026-12-07; owner's answer that day). It runs each test
 module in its own process, one per core, then the modules with wall-clock limits on their own, and
-takes about 22 s on the 14-core dev machine. CI and `tests/run-py39` use it. The serial command
+takes about 35 to 65 s on the 14-core dev machine, depending on load. CI and `tests/run-py39` use it. The serial command
 `python3 -B -m unittest discover -s tests` still works and runs the same tests (about 60 s).
 
 - **Unit tests:** pure functions in-process (scrubber, glob matcher, cue detection, rule
@@ -30,9 +30,9 @@ takes about 22 s on the 14-core dev machine. CI and `tests/run-py39` use it. The
     by `scripts/make-sample` under the home folder, outside the repo and outside any scratchpad.
   - Each slice adds its own scenario file. It cleans up the transcript and data folders it created.
 - **Python 3.9:** the fast set in the official `python:3.9` image:
-  `tests/run-py39` runs `docker run --rm -v <repo>:/w -w /w python:3.9-slim python -B -m unittest
-  discover -s tests`. If docker is not available it says so and exits non-zero; it never reports a
-  pass it did not run.
+  `tests/run-py39` runs `docker run --rm -v <repo>:/w:ro -w /w python:3.9-slim python -B
+  tests/run_parallel.py`, the parallel runner, not `unittest discover`. If docker is not available
+  it says so and exits non-zero; it never reports a pass it did not run.
 - **Empty folder, no git:** the fast set with `SAY_ONCE_TEST_NO_GIT=1`, so every test project is a
   bare folder with no `.git` and no CLAUDE.md.
 

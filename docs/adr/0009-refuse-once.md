@@ -33,6 +33,11 @@ known-bad command. Refusing too often makes the plugin a nuisance.
   (blind grading finding 5). The S8 `decisions` lane (item A) builds the narrower match; planned,
   not landed, when this ADR was written.
 - **Update (2026-12-06):** the amendment is built (PR #41, `scope.recommends`): a longer command the rule's own text recommends runs on first use. A rule's exact own command is still refused once. A read that only discards errors with `2>/dev/null` counts as a read (PR #53).
+- **Update (2026-12-07):** a scoped rule counts as already shown in the session that saved it, so
+  its first use there is not refused; any other session is refused once as before, and a compaction
+  brings the refusal back. Reason: Claude was told the rule in that session moments earlier (blind
+  grading 4, finding 10; `plan/s8/grading-4-triage.md`). A check-backed rule broken right after its
+  save gets a strike instead of the refusal.
 
 ## Decided in
 

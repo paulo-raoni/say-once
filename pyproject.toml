@@ -1,0 +1,46 @@
+[tool.ruff]
+target-version = "py39"
+line-length = 160
+extend-exclude = ["tests/fixtures"]  # frozen copies of old modules and a sample app: never fixed
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = [
+  "UP031",  # printf-style formatting is used throughout; rewriting it is a refactor, outside "annotations, config and CI only"
+  "UP004",  # `class X(object)`: removing the base is a code edit, not an annotation
+]
+
+[tool.ruff.lint.per-file-ignores]
+"solution/lib/say_once_run.py" = ["UP036"]  # the bare-Python wrapper checks the version on purpose, before any import
+"tests/**" = [
+  "F401",  # some imports are there for their side effect (`import support` puts solution/lib on sys.path)
+  "F841",  # unused locals in tests: removing them edits test code
+  "E741",  # short names such as `l` in tests
+  "E731",  # lambda assignments in tests
+  "B007",  # unused loop variables in tests
+  "B023",  # closures over loop variables that run inside the same iteration
+  "B904",  # tests/support.py re-raise; editing it edits test helpers
+  "UP008",  # super(Class, self) in test classes
+  "UP021",  # universal_newlines= in subprocess calls: the tests run it on 3.9, rewrite is a code edit
+  "UP022",  # stdout=PIPE, stderr=PIPE in subprocess calls: same
+]
+
+[tool.ruff.lint.pyupgrade]
+# tests/test_packaging.py rejects `X | Y` annotations (3.9 syntax check), so UP007 and UP045 must not rewrite Optional.
+keep-runtime-typing = true
+
+[tool.mypy]
+python_version = "3.9"
+follow_imports = "silent"  # state.py assigns `fcntl = None`; modules off the list are not checked
+files = [
+  "solution/lib/say_once/main.py",
+  "solution/lib/say_once/store.py",
+  "solution/lib/say_once/remember.py",
+  "solution/lib/say_once/scope.py",
+  "solution/lib/say_once/failures.py",
+  "solution/lib/say_once/enforce.py",
+  "solution/lib/say_once/expire.py",
+  "solution/lib/say_once/tidy.py",
+  "solution/lib/say_once/backstop.py",
+  "solution/lib/say_once/guard.py",
+]

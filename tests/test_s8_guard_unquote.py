@@ -16,7 +16,8 @@ from support import ProjectCase, gh_token
 from say_once import backstop, guard
 
 NL = "\n"
-POSIX = unittest.skipIf(os.name == "nt", "a backslash is a path separator on Windows")
+BACKSLASH_PATH = unittest.skipIf(
+    os.name == "nt", "the command holds a backslash path, which Windows reads as a separator")
 
 
 class UnquoteRules(unittest.TestCase):
@@ -89,7 +90,6 @@ def _ctx(root):
     return c
 
 
-@POSIX
 class HookRefusesTheCopy(ProjectCase):
     """A file whose name holds a backslash or a quote, with a fake secret, copied into CLAUDE.md."""
 
@@ -104,14 +104,17 @@ class HookRefusesTheCopy(ProjectCase):
     def make(self, name):
         self.write(name, "key " + gh_token() + NL)
 
+    @BACKSLASH_PATH
     def test_single_quoted_backslash_name(self):
         self.make("a\\b.txt")
         self.refused("cp 'a\\b.txt' CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_double_quoted_backslash_name(self):
         self.make("a\\b.txt")
         self.refused('cp "a\\b.txt" CLAUDE.md')
 
+    @BACKSLASH_PATH
     def test_escaped_backslash_name(self):
         self.make("a\\b.txt")
         self.refused("cp a\\\\b.txt CLAUDE.md")
@@ -120,12 +123,14 @@ class HookRefusesTheCopy(ProjectCase):
         self.make("it's.txt")
         self.refused('cp "it\'s.txt" CLAUDE.md')
 
+    @BACKSLASH_PATH
     def test_redirects_and_tee(self):
         self.make("a\\b.txt")
         self.refused("cat 'a\\b.txt' > CLAUDE.md")
         self.refused("cat 'a\\b.txt' >> CLAUDE.md")
         self.refused("cat 'a\\b.txt' | tee CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_escaped_command_name_still_refused(self):
         self.make("a\\b.txt")
         self.refused("\\cp 'a\\b.txt' CLAUDE.md")
@@ -135,7 +140,6 @@ class HookRefusesTheCopy(ProjectCase):
         self.refused("cat secret.txt\\>CLAUDE.md")
 
 
-@POSIX
 class HookRefusesTheEscapes(ProjectCase):
     """Part 2: an escape the word splitter or the name match did not see. Each copies a file that
     holds a fake secret into CLAUDE.md, and each is allowed before the fix."""
@@ -143,18 +147,22 @@ class HookRefusesTheEscapes(ProjectCase):
     refused = HookRefusesTheCopy.refused
     make = HookRefusesTheCopy.make
 
+    @BACKSLASH_PATH
     def test_escaped_space(self):
         self.make("a b.txt")
         self.refused("cp a\\ b.txt CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_escaped_quote(self):
         self.make("it's.txt")
         self.refused("cp it\\'s.txt CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_backslash_in_the_command_name(self):
         self.make("ab.txt")
         self.refused("c\\p ab.txt CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_backslash_in_the_instruction_file_name(self):
         self.make("ab.txt")
         self.refused("cp ab.txt CLAUDE.m\\d")
@@ -169,6 +177,7 @@ class HookRefusesTheEscapes(ProjectCase):
         self.refused('CL"AUDE".md;cp secret.txt CLAUDE.md')
         self.refused("C''L''A''U''D''E.md; cp secret.txt CLAUDE.md")
 
+    @BACKSLASH_PATH
     def test_a_clean_copy_is_still_allowed(self):
         self.write("a b.txt", "nothing secret here\n")
         r = self.hook("PreToolUse", {"tool_name": "Bash",

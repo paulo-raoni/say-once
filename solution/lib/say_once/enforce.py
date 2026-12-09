@@ -16,15 +16,22 @@ edited by hand is never echoed raw. Without a data dir (no state) this module de
 counts nothing.
 """
 
+from __future__ import annotations
+
+import fnmatch
 import os
 import re
 import shlex
 import stat
 import time
 
-from say_once import common, gitrun, remember, scope, secrets, state
+from say_once import common, gitrun, guard, paths, remember, scope, secrets, state
 from say_once import store as store_mod
 from say_once.cli import Parser
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Optional
 
 STRUCK = "struck"          # ids struck automatically this turn
 ANNOUNCED = "announced"    # ids whose block was announced this session
@@ -397,7 +404,8 @@ def _segments(command, root, cwd):
         words, targets = scope._split_redirects(scope.strip_assignments(tokens))
         if words and words[0] in ("cd", "pushd") and not targets:
             if len(words) > 1 and words[1] != "-":
-                cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1])))
+                cwd = os.path.normpath(os.path.join(
+                    cwd, os.path.expanduser(scope.paths.from_bash(words[1]))))
             continue
         if words or targets:
             out.append((words, targets, cwd))
@@ -581,7 +589,7 @@ def _in_context(ctx, rule):
 
 # ---------------------------------------------------------------- hooks
 
-def on_UserPromptSubmit(payload, ctx):
+def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -631,12 +639,12 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     else:
         picks = sorted([r for r in rules if store_mod.is_global(r)],
                        key=lambda r: r["said_at"], reverse=True)[:3]
-    line = ("say-once: if this is about a saved rule being broken, strike the existing rule with "
+    line = (paths.own_commands("say-once: if this is about a saved rule being broken, strike the existing rule with "
             "`say-once strike <id> --command \"<command prefix>\"` or `--path \"<glob>\"` (what "
             "broke it) and `--why \"<what happened>\"`. For a rule about code inside a folder, "
             "add `--forbid \"<the code>\"`, so only that code is blocked, not the folder. If the person reports it broken more "
             "than once, strike once per reported break, up to two. Never supersede it with a new "
-            "rule, never write a CLAUDE.md line for it, and do not add a second copy.")
+            "rule, never write a CLAUDE.md line for it, and do not add a second copy."))
     line += (" say-once counts a break it sees on its own: strike only the breaks it did not "
              "count, and nothing for a rule that is already blocked.")
     if picks:
@@ -644,8 +652,8 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
             "%s (%s%s) %s" % (r["id"], scrub(" ".join(r["text"].split())),
                               ", " + _written_where(r, scrub) if r.get("written") else "",
                               _counted(r)) for r in picks) + "."
-    line += (" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
-             "say-once block: save it first with `say-once add … --by person`, then strike it.")
+    line += paths.own_commands(" If the rule exists only as a line written by hand in CLAUDE.md, outside the "
+                               "say-once block: save it first with `say-once add … --by person`, then strike it.")
     if wrules:
         line += (" A rule whose id starts with `w-` is a line of the project's own CLAUDE.md "
                  "files, so the last step does not apply to it: say-once counts its breaks "
@@ -653,7 +661,7 @@ def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
     return line
 
 
-def on_PreToolUse(payload, ctx):
+def on_PreToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -671,7 +679,7 @@ def on_PreToolUse(payload, ctx):
         contexts, denies = [], []
         scrub = scope.field_scrubber(ctx)
         if tool == "Bash" and isinstance(tool_input.get("command"), str):
-            seen = set()
+            seen = set()  # type: ignore[var-annotated]  # same
             any_blocked = any(r["mode"] == "block" for r in rules + wrules)
             person_asked = bool(state.get(ctx, UNBLOCK_OK))
             for verb, rid in lift_targets(tool_input["command"]):
@@ -737,15 +745,17 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
         p = tool_input.get("file_path")
         if isinstance(p, str) and p:
             paths.append(os.path.realpath(p if os.path.isabs(p) else os.path.join(cwd, p)))
-    elif tool == "Bash" and isinstance(tool_input.get("command"), str):
-        for words, redirects, seg_cwd in _segments(tool_input["command"], ctx.root, cwd):
-            for p in _written_paths(words, redirects):
-                if p:
-                    paths.append(_real(p, seg_cwd))
-            paths += _shell_removals(words, seg_cwd, [(r, rule["written"]["file"]) for rule, r in targets])
+    budget = guard.Budget()
+    unread = False
+    if tool == "Bash" and isinstance(tool_input.get("command"), str):
+        paths += _bash_paths(tool_input["command"], ctx.root, cwd,
+                             [(r, rule["written"]["file"]) for rule, r in targets], 0, budget)
+        unread = budget.cut
     out = []
     for rule, real in targets:
-        if real not in paths:
+        named = unread and os.path.basename(rule["written"]["file"]).lower() in \
+            tool_input["command"].lower()
+        if real not in paths and _UNRESOLVED not in paths and not named:
             continue
         if tool in ("Write", "Edit", "MultiEdit"):
             old = written.read_file(real) or ""
@@ -762,9 +772,42 @@ def _line_guard(ctx, blocked, tool, tool_input, cwd, scrub):
     return out
 
 
+def _bash_paths(command, root, cwd, files, depth, budget=None):
+    """The real paths among `files` that a Bash command writes, moves or removes, read through
+    prefixes (sudo, timeout, nice, env, xargs ...), `bash -c`, `eval`, here-strings, heredocs and
+    literal text piped into a shell (the reader in guard), up to guard.MAX_NESTING deep and within
+    one guard.Budget for the whole command. A word that cannot be resolved is _UNRESOLVED."""
+    budget = budget or guard.Budget()
+    paths = []
+    for words, redirects, seg_cwd in _segments(command, root, cwd):
+        words = guard.strip_prefixes(words)
+        for p in _written_paths(words, redirects):
+            if p:
+                paths.append(_real(p, seg_cwd))
+        paths += _shell_removals(words, seg_cwd, files)
+        if depth < guard.MAX_NESTING:
+            for inner in guard.shell_texts(words):
+                if budget.take(inner):
+                    paths += _bash_paths(inner, root, seg_cwd, files, depth + 1, budget)
+    if depth < guard.MAX_NESTING:
+        for inner in guard.fed_texts(command, budget):
+            paths += _bash_paths(inner, root, cwd, files, depth + 1, budget)
+    return paths
+
+
+_UNRESOLVED = "\0unresolved"
+
+
 def _real(path, cwd):
-    full = os.path.expanduser(path)
-    return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    """The real path of a word, or _UNRESOLVED when it cannot be resolved (a NUL byte): the line
+    guard treats that as possibly the protected file."""
+    if "\0" in path or "\0" in cwd:  # CPython 3.9.13 and older: realpath does not raise on a NUL
+        return _UNRESOLVED
+    try:
+        full = os.path.expanduser(path)
+        return os.path.realpath(full if os.path.isabs(full) else os.path.join(cwd, full))
+    except (ValueError, OSError):
+        return _UNRESOLVED
 
 
 _ONE_LINER_TOOLS = re.compile(r"^(?:python[0-9.]*|node|nodejs|perl|ruby)$")
@@ -778,9 +821,18 @@ def _shell_removals(words, cwd, files):
     cmd = os.path.basename(words[0])
     ops = [w for w in words[1:] if w and not w.startswith("-")]
     hit = []
-    if cmd in ("mv", "rm", "ln", "unlink", "shred") or (
-            cmd == "git" and ops and ops[0] in ("rm", "checkout", "restore", "mv")):
-        hit = [_real(w, cwd) for w in ops[1:] if cmd == "git"] or [_real(w, cwd) for w in ops]
+    if cmd == "git":
+        sub, rest, cwd = _git_sub(words, cwd)
+        if sub in ("rm", "checkout", "restore", "mv"):
+            hit = [_real(w, cwd) for w in rest if w and not w.startswith("-")]
+    elif cmd in ("mv", "rm", "ln", "unlink", "shred"):
+        hit = [_real(w, cwd) for w in ops]
+    elif cmd == "find":
+        hit = _find_removals(words, cwd, files)
+    elif cmd == "rsync" and len(ops) >= 2:
+        hit = [_real(ops[-1], cwd)]
+        if "--remove-source-files" in words:
+            hit += [_real(w, cwd) for w in ops[:-1]]
     elif cmd == "cp" and len(ops) >= 2:
         hit = [_real(ops[-1], cwd)]
     elif _ONE_LINER_TOOLS.match(cmd) and any(w in ("-c", "-e") or (w.startswith("-") and
@@ -789,7 +841,67 @@ def _shell_removals(words, cwd, files):
         for real, rel in files:
             if any(os.path.basename(rel) in w or os.path.basename(real) in w for w in words[1:]):
                 hit.append(real)
-    return [h for h in hit if h in [r for r, _ in files]]
+    return [h for h in hit if h == _UNRESOLVED or h in [r for r, _ in files]]
+
+
+_GIT_VALUED = ("-c", "--exec-path", "--namespace", "--super-prefix", "--config-env")
+
+
+def _git_sub(words, cwd):
+    """(subcommand, its words, cwd) of a git call, past the global options: -C DIR moves the
+    folder, -c K=V, --git-dir=, --work-tree= and the flags."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        w = words[i]
+        if w == "-C" and i + 1 < len(words):
+            cwd = os.path.join(cwd, os.path.expanduser(words[i + 1]))  # resolved by _real, links first
+            i += 2
+        elif w in _GIT_VALUED or w in ("--git-dir", "--work-tree"):
+            i += 2
+        else:
+            i += 1
+    if i >= len(words):
+        return None, [], cwd
+    return words[i], words[i + 1:], cwd
+
+
+_FIND_NAME_TESTS = ("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename")
+
+
+def _find_removals(words, cwd, files):
+    """The real paths among `files` that a `find` call deletes: -delete, or -exec/-execdir of
+    rm, mv, unlink or shred, with a start folder holding the file and a -name or -path test the
+    file matches. A find with no such test is left alone (it cannot be told what it removes)."""
+    acts = "-delete" in words or any(
+        w in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(words)
+        and os.path.basename(words[i + 1]) in ("rm", "mv", "unlink", "shred")
+        for i, w in enumerate(words))
+    if not acts:
+        return []
+    starts = []
+    for w in words[1:]:
+        if w.startswith("-") or w in ("(", "!"):
+            break
+        starts.append(w)
+    tests = [(w.lower() if w.startswith("-i") else w, words[i + 1])
+             for i, w in enumerate(words[:-1]) if w in _FIND_NAME_TESTS]
+    if not tests:
+        return []
+    hit = []
+    for real, _rel in files:
+        for start in starts or ["."]:
+            base = _real(start, cwd)
+            if real != base and not real.startswith(base.rstrip(os.sep) + os.sep):
+                continue
+            shown = start.rstrip("/") + "/" + os.path.relpath(real, base) if real != base else start
+            for test, pattern in tests:
+                fold = test.startswith("-i")
+                name = os.path.basename(real) if test in ("-name", "-iname") else shown
+                if fold:
+                    name, pattern = name.lower(), pattern.lower()
+                if fnmatch.fnmatchcase(name, pattern):
+                    hit.append(real)
+    return hit
 
 
 def _after_edit(tool, tool_input, old):
@@ -904,21 +1016,21 @@ def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
     return lines
 
 
-def on_PostToolUse(payload, ctx):
+def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         return _count(payload, ctx, post=True)
     except Exception:
         return None
 
 
-def on_PostToolUseFailure(payload, ctx):
+def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         return _count(payload, ctx)
     except Exception:
         return None
 
 
-def on_SessionStart(payload, ctx):
+def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if not _has_state(ctx):
             return None
@@ -933,7 +1045,7 @@ def on_SessionStart(payload, ctx):
         return None
 
 
-def on_Stop(payload, ctx):
+def on_Stop(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     try:
         if _has_state(ctx):
             _written().note_saved(ctx, common.store(ctx).list("active"))

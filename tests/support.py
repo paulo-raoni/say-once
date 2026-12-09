@@ -4,6 +4,7 @@ Every secret-shaped value is built at runtime by concatenation, so this repo hol
 """
 
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -13,12 +14,115 @@ import unittest
 
 sys.dont_write_bytecode = True
 
+# Git Bash is started by Python, not by another Git Bash, so its own start-up expands a `*` in an
+# argument against the current folder (`--path web/**` arrives as `web/page.html`). Claude Code
+# gives a hook one command string, which this does not touch; the tests give an argument list.
+if os.name == "nt":
+    os.environ.setdefault("MSYS", "noglob")
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOLUTION = os.path.join(REPO, "solution")
 LIB = os.path.join(SOLUTION, "lib")
 BIN = os.path.join(SOLUTION, "bin", "say-once")
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
+
+class NoGitBash(Exception):
+    """Windows, and no Git Bash to start the wrapper with."""
+
+
+def find_git_bash(env=None, which=shutil.which, isfile=os.path.isfile):
+    """Git Bash's bash.exe on Windows, or None. Modeled on the documented variable and on Git for
+    Windows' layout, not claimed to be Claude Code's own lookup (its docs name only the variable).
+    Order: CLAUDE_CODE_GIT_BASH_PATH when it names an existing file; the `git` on PATH
+    (<Git>\\cmd\\git.exe, <Git>\\bin\\git.exe or <Git>\\mingw64\\bin\\git.exe) to <Git>\\bin\\bash.exe;
+    %ProgramFiles%\\Git\\bin\\bash.exe. Never `which("bash")`, which finds WSL's launcher in
+    System32 first, and never anything under %SystemRoot%. Windows path rules, whatever the host."""
+    env = os.environ if env is None else env
+    sysroot = ntpath.normcase(ntpath.normpath(env.get("SystemRoot") or env.get("windir")
+                                              or "C:\\Windows"))
+
+    def usable(path):
+        norm = ntpath.normcase(ntpath.normpath(path))
+        return not (norm == sysroot or norm.startswith(sysroot + "\\")) and isfile(path)
+
+    named = env.get("CLAUDE_CODE_GIT_BASH_PATH")
+    if named and usable(named):
+        return named
+    git = which("git")
+    if git:
+        folder = ntpath.dirname(ntpath.normpath(git))
+        if ntpath.basename(folder).lower() == "bin" \
+                and ntpath.basename(ntpath.dirname(folder)).lower() == "mingw64":
+            folder = ntpath.dirname(ntpath.dirname(folder))
+        elif ntpath.basename(folder).lower() in ("bin", "cmd"):
+            folder = ntpath.dirname(folder)
+        else:
+            folder = None
+        if folder:
+            candidate = ntpath.join(folder, "bin", "bash.exe")
+            if usable(candidate):
+                return candidate
+    for var in ("ProgramFiles", "ProgramW6432"):
+        if env.get(var):
+            candidate = ntpath.join(env[var], "Git", "bin", "bash.exe")
+            if usable(candidate):
+                return candidate
+    return None
+
+
+def build_wrapper_argv(wrapper, args, os_name, bash=None, sh=None, env=None):
+    """The argv that starts the wrapper. POSIX: [sh,] wrapper, args, as the tests always did.
+    Windows (os_name "nt"): [bash.exe, wrapper with forward slashes, args], as Claude Code's hook
+    line runs through Git Bash. Backslashes would make the wrapper lose its own folder."""
+    if os_name != "nt":
+        return ([sh] if sh else []) + [wrapper] + list(args)
+    if not bash:
+        env = os.environ if env is None else env
+        message = "Git Bash was not found (set CLAUDE_CODE_GIT_BASH_PATH, or install Git for Windows)"
+        if env.get("CI") or env.get("GITHUB_ACTIONS"):
+            raise RuntimeError(message + ": an error in CI, not a skip")
+        raise NoGitBash(message)
+    return [bash, wrapper.replace("\\", "/")] + list(args)
+
+
+_BASH = []
+
+
+def _git_bash():
+    """bash.exe, looked up once per process; the test skips without it, unless CI is set (error)."""
+    if not _BASH:
+        _BASH.append(find_git_bash())
+    try:
+        return build_wrapper_argv("", (), "nt", _BASH[0])[0]
+    except NoGitBash as e:
+        raise unittest.SkipTest(str(e))
+
+
+def wrapper_argv(*args, sh=None, wrapper=BIN):
+    """Argv for one direct start of the wrapper; `sh="/bin/sh"` keeps that shell on POSIX."""
+    return build_wrapper_argv(wrapper, args, os.name, _git_bash() if os.name == "nt" else None, sh)
+
+
+def command_argv(line):
+    """Argv that runs a command line by name, as a hook line does: the words themselves on POSIX;
+    on Windows `bash.exe -c "<line>"` through Git Bash."""
+    return line.split() if os.name != "nt" else [_git_bash(), "-c", line]
+
+
+def fake_tool(folder, name, target=None):
+    """Put the tool `name` in `folder`, for a PATH that holds only that folder: a symlink to the
+    real one on POSIX; on Windows, where symlinks need a privilege and a copied .exe needs its dll,
+    a small sh script that execs the MSYS tool (or `target`, a native program) through Git Bash."""
+    path = os.path.join(folder, name)
+    if os.name != "nt":
+        os.symlink(target or shutil.which(name), path)
+        return path
+    with open(path, "w", newline="\n") as f:
+        f.write('#!/bin/sh\nexec "%s" "$@"\n' % (target.replace("\\", "/") if target
+                                                  else "/usr/bin/" + name))
+    return path
+
 
 def scrubbed(text, max_len=None):
     """`text` as the plugin prints it: through its own scrubber (secrets.scrub, the call behind
@@ -65,6 +169,19 @@ def gh_token():
     return "gh" + "p_" + "A1b2" * 9
 
 
+def state_names(data):
+    """What say-once keeps in its data folder, without the bytecode cache (pycache/) it also holds."""
+    return sorted(n for n in os.listdir(data) if n != "pycache") if os.path.isdir(data) else []
+
+
+def walk_state(top):
+    """os.walk over a data folder that does not enter the bytecode cache (binary, not state)."""
+    for dirpath, dirnames, names in os.walk(top):
+        if dirpath == top:
+            dirnames[:] = [d for d in dirnames if d != "pycache"]
+        yield dirpath, dirnames, names
+
+
 def clean_env(**extra):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("CLAUDE") and k not in ("SAY_ONCE_PROJECT",)}
@@ -80,6 +197,11 @@ class ProjectCase(unittest.TestCase):
     git = False
 
     def setUp(self):
+        # An outer CLAUDE_PROJECT_DIR is read before SAY_ONCE_PROJECT: a test run inside a Claude
+        # Code session would write its rules into that folder. Cleared for the test, on any system.
+        outer = os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        if outer is not None:
+            self.addCleanup(os.environ.__setitem__, "CLAUDE_PROJECT_DIR", outer)
         self.tmp = tempfile.mkdtemp(prefix="say-once-test-")
         # Bound now, so a setUp entered again in one test still cleans every folder it made.
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -104,7 +226,7 @@ class ProjectCase(unittest.TestCase):
         return path
 
     def cli(self, *args, **env):
-        return subprocess.run([BIN] + list(args), cwd=self.proj, stdout=subprocess.PIPE,
+        return subprocess.run(wrapper_argv(*args), cwd=self.proj, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True,
                               env=clean_env(SAY_ONCE_PROJECT=self.proj, **env), timeout=30)
 
@@ -113,7 +235,7 @@ class ProjectCase(unittest.TestCase):
         payload.setdefault("session_id", UUID)
         payload.setdefault("hook_event_name", event)
         payload.setdefault("cwd", self.proj)
-        return subprocess.run([BIN, "hook", event], cwd=self.proj, input=json.dumps(payload),
+        return subprocess.run(wrapper_argv("hook", event), cwd=self.proj, input=json.dumps(payload),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               universal_newlines=True,
                               env=clean_env(CLAUDE_PROJECT_DIR=self.proj,
@@ -138,7 +260,7 @@ class ProjectCase(unittest.TestCase):
         """Everything say-once wrote: every file under .say-once/ and the data dir."""
         chunks = []
         for top in (os.path.join(self.proj, ".say-once"), self.data):
-            for dirpath, _, files in os.walk(top):
+            for dirpath, _, files in walk_state(top):
                 for name in files:
                     with open(os.path.join(dirpath, name), encoding="utf-8",
                               errors="replace") as f:

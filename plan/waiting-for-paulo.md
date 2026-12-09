@@ -272,3 +272,35 @@ Details: `plan/s8/ci/first-run.md` on branch `ci/s8-actions` (draft PR #66).
   - make/sh in sample tests, symlinks in 4 wrapper tests, and one cp1252 encoding error (15 min).
   - Python-vs-py lookup and drive-letter paths were never reached.
   - Total about 15-25 h, mostly unknown until the modules import. Yours to decide.
+
+
+## Grading 3: items only you can decide — answered 2026-12-07 evening
+
+Owner: leave items 6, 9, 10, 11 and the "why" for facts as they are; items 7 and 8 not before the
+freeze. Details in plan/s8/grading-3-triage.md.
+
+## Video transcriber (2026-12-08, about 00:10 UTC): your OK before installing
+
+**Answered (owner, 2026-12-08):** not needed; the owner supplied word timestamps. Nothing installed.
+
+Word timestamps for your one-take narration need a transcriber; none is installed (no GPU here).
+Recommended: **whisper.cpp**, built from source from its official repository
+(github.com/ggml-org/whisper.cpp, MIT licence; needs only g++ and make, already present), with the
+`base.en` model (about 150 MB) from the project's own model host
+(huggingface.co/ggerganov/whisper.cpp, fetched by its `models/download-ggml-model.sh`). It gives
+per-word times on a CPU in about a minute for 3 minutes of audio, and installs nothing system-wide
+(one folder under `~/.local/share/whisper.cpp`, removed after the edit).
+Alternative: OpenAI's own `openai-whisper` from PyPI in a venv; it pulls PyTorch (about 1 GB) and is
+slower on this CPU.
+
+
+## In-session install forms (2026-12-08): stopped at folder trust
+
+An agent started `claude` 2.1.339 in a fresh /tmp/look-install on the owner's normal config. Before
+any command, Claude Code asked: "Quick safety check: Is this a project you created or one you
+trust? ... Claude Code'll be able to read, edit, and execute files here." ("No, exit" / "Yes, I
+trust this folder"). Per the owner's rule it was not approved: Escape, session killed. Steps 2-5 are
+untested. Nothing changed: say-once was not installed and had no marketplace before, and it has
+neither now. No tmux session or folder is left. Choice for the owner: allow the agent to answer
+"Yes, I trust this folder" for /tmp/look-install only (this adds one trusted-folder entry to the
+owner's Claude Code state, removable afterwards), or run steps 2-5 by hand.
