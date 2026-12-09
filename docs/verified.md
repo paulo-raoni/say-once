@@ -50,4 +50,6 @@ Tests: the fast suite is 1,653 tests in 75 modules (19 skipped on Linux), run in
 (`python3 -B -m unittest discover -s tests`, which still works). The live tests that failed on main earlier (tidy's npm
 to pnpm switch, and the merged-pull-request end on Sonnet) pass in the runs recorded for PRs #47 and
 #49. `tests.e2e.test_s3_failures` fails on Sonnet on main: after the refusal of `npm test`, the
-model does not run the command it was told to.
+model does not run the command it was told to. On the final 1.0.0 code (main 96b5daa, Claude Code 2.1.340, 2026-12-09), each
+live test file run alone: Opus 5.5 passed 15 of 15 (`test_s3_failures` on its re-run), Sonnet 5.5
+14 of 15, the one failure `test_s3_failures`.
