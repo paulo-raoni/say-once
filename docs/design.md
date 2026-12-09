@@ -19,7 +19,7 @@ The engineering decisions behind it are indexed in [`docs/engineering.md`](engin
 
 `solution/hooks/hooks.json` sends each of the six events to one dispatcher, `bin/say-once`. It runs
 `lib/say_once/main.py`, which calls the modules in `main.MODULES` order: `guard`, `expire`,
-`remember`, `scope`, `failures`, `enforce`, `tidy`, `store`, `backstop`. A module that crashes is
+`remember`, `scope`, `failures`, `enforce`, `allow`, `tidy`, `store`, `backstop`. A module that crashes is
 skipped; a crash never blocks a tool call or the session (refusals and Stop blocks are on
 purpose). It is plain Python standard library, with no installs. Run the unit tests with
 `python3 -B tests/run_parallel.py` (one process per test module, about 35 to 65 s on a 14-core machine depending on load; the serial

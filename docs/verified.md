@@ -6,7 +6,7 @@ Back to the [README](../README.md).
 | What | Verified | Not verified |
 |---|---|---|
 | Claude Code | Shell install forms on 2.1.336 and 2.1.337; the in-session `/plugin marketplace add` and `/plugin install say-once@say-once` on 2.1.339 (an agent, on the owner's config, once); permission behaviour in `claude -p` on 2.1.337; both shell install forms again on 2.1.339; one live compaction on 2.1.339 (Sonnet 5.5) | The in-session `/plugin install say-once --marketplace ...` form; permission behaviour in an interactive session; any other version |
-| Models | Live end-to-end tests on Sonnet 5.5 (`claude-sonnet-5-5`) and Opus 5.5 (`claude-opus-5-5`): Claude Code version not recorded for the test runs as such; the first blind grading's 53-session battery on each model ran on Claude Code 2.1.337; three blind gradings (below) | Other models |
+| Models | Live end-to-end tests on Sonnet 5.5 (`claude-sonnet-5-5`) and Opus 5.5 (`claude-opus-5-5`): Claude Code version not recorded for the test runs as such; the first blind grading's 53-session battery on each model ran on Claude Code 2.1.337; blind gradings 1, 2 and 4 (below; grading 3 is not recorded in this file) | Other models |
 | Python | 3.9 to 3.13, the fast suite, in CI; also 3.9 (the `python:3.9-slim` image, through `tests/run-py39`) and the system Python on the dev machine (3.14) | Live tests on any Python other than the dev machine's |
 | Operating system | Ubuntu and macOS: the fast suite passes in CI. Native Windows: the fast suite, Python 3.9 to 3.13, passed in CI (run on the branch before landing; informational: a Windows failure does not block a merge); the tests start the wrapper through Git Bash. Linux in WSL2, including the live runs. Native Windows, checked by hand inside Claude Code on one machine (Claude Desktop app, Claude Code 2.1.336, Python 3.13 from python.org): jobs 1, 2, 5 and 6 and the secrets check passed, and the hooks ran with a real `python.exe` | Live tests on macOS (CI never runs them). Native Windows jobs 3 and 4: CI only, not tried by hand; any other Windows machine; the wrapper under WSL's `bash.exe`. Native Windows without Git Bash: every hook exits 0 and prints nothing, so no tool call is blocked and say-once is off; run in real PowerShell 5.1 and 7 on one machine, not seen inside Claude Code ([ADR 0018](adr/0018-hooks-polyglot-line.md)) |
 | Continuous integration | GitHub Actions on every push to a pull request and to main: Ubuntu, macOS and Windows (Windows is informational, `continue-on-error`), Python 3.9 to 3.13, the fast suite (`python -B tests/run_parallel.py`); and a lint job on Ubuntu (ruff on `solution` and `tests`, mypy on the files in `pyproject.toml`), 16 jobs in all | No live tests in CI (`SAY_ONCE_E2E` is never set) |
@@ -41,7 +41,7 @@ run before the fixes of PRs #53 to #57; neither was run again. Claude Code versi
 | First grading | 14 | 13 |
 | Second grading | 9 | 11 |
 
-The secrets check passed on both models in both gradings.
+The secrets check passed on both models in the first and second gradings.
 
 Blind grading 4 (2026-12-07, Claude Code 2.1.337, `plan/s8/blind-grading-4.md`): Sonnet 5.5 12 of 18, Opus 5.5 14 of 18; the secrets check passed.
 
