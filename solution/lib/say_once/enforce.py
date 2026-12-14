@@ -111,7 +111,9 @@ def precise(rule, check):
     if not isinstance(prefix, str) or not prefix.split():
         return False
     text = " ".join(plain_words(str(rule.get("text") or "")).split())
-    return forbids_command(text, prefix) and _forbidden_forms(text, prefix) == {prefix.lower()}
+    parts = _form_parts(text, prefix)
+    return forbids_command(text, prefix) and {form for form, _ in parts} == {prefix.lower()} \
+        and all(exact for _, exact in parts)
 
 
 def strikes_to_block(rule, check=None):
@@ -517,22 +519,48 @@ _NOT_SUBCOMMAND = frozenset((
 _SUBCOMMAND = _Lazy(r"^(?:[a-z][a-z0-9._:-]*|--?[a-z][a-z0-9-]*)$")
 
 
-def _forbidden_forms(text, prefix):
-    """Each negated mention of `prefix` in `text`, carried on with the subcommand and flag words
-    that follow it in its clause (at most two), lowercased: "never kubectl apply" gives
-    {"kubectl apply"}. One element means every mention forbids the same command."""
+# Second review (ADR 0026): words that qualify a forbidden command with what a prefix check cannot
+# see ("never run kubectl in production", "on the prod cluster", "from your shell").
+_QUALIFIERS = frozenset((
+    "in", "on", "at", "from", "against", "inside", "within", "outside", "during", "via", "through",
+    "to", "into", "for", "when", "while", "where", "whenever", "unless", "if", "except"))
+FORM_WORDS_MAX = 3  # subcommand and flag words carried on after the prefix ("compose down -v")
+
+
+def _form_parts(text, prefix):
+    """(form, exact) for each negated mention of `prefix` in `text`: the form is the mention
+    carried on with the subcommand and flag words that follow it in its clause (at most
+    FORM_WORDS_MAX), lowercased; `exact` is False when the form was cut short or a qualifier
+    follows it, so a prefix check would refuse more than the text forbids."""
     pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
-    forms = set()
+    out = []
     for m in re.finditer(pattern, text, re.I):
         end = CLAUSE_END.search(text, m.end())
+        rest = text[m.end():end.start() if end else len(text)].split()
         words = [prefix.lower()]
-        for word in text[m.end():end.start() if end else len(text)].split()[:2]:
-            bare = word.lower()
+        exact = True
+        i = 0
+        while i < len(rest):
+            bare = rest[i].lower()
             if bare in _NOT_SUBCOMMAND or bare in CMD_TAIL or not _SUBCOMMAND.match(bare):
                 break
+            if i == FORM_WORDS_MAX:
+                exact = False
+                break
             words.append(bare)
-        forms.add(" ".join(words))
-    return forms
+            i += 1
+        tail = [w.lower() for w in rest[i:] if w.lower() not in CMD_TAIL and w.lower() != "by"]
+        if tail and tail[0] in _QUALIFIERS:
+            exact = False
+        out.append((" ".join(words), exact))
+    return out
+
+
+def _forbidden_forms(text, prefix):
+    """Each negated mention of `prefix` in `text`, carried on with the subcommand and flag words
+    that follow it in its clause (at most FORM_WORDS_MAX), lowercased: "never kubectl apply" gives
+    {"kubectl apply"}. One element means every mention forbids the same command."""
+    return {form for form, _ in _form_parts(text, prefix)}
 
 
 def _free_text_candidates(raw):
@@ -546,6 +574,9 @@ def _free_text_candidates(raw):
         words = m.group("what").split()
         while words and words[-1].lower() in CMD_TAIL:
             words.pop()
+        # "never run kubectl in production" names no command a prefix can check (ADR 0026).
+        if any(w.lower() in _QUALIFIERS for w in words[1:]):
+            continue
         if 2 <= len(words) <= 3 and words[0].lower() in TOOLS \
                 and all(CMD_WORD.match(w) for w in words):
             yield " ".join(words)

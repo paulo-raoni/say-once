@@ -126,10 +126,13 @@ what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where
   ended by the plugin; it asks you once per session.
 - A command rule that Claude always obeys never reaches a block, on purpose: a refused attempt is
   not a break.
-- A rule worded as never, always or forbidden, with a path or command to check, is a block from the
-  moment it is saved: its first break is refused, "just this once" included, and only you lift it
-  ([ADR 0022](docs/adr/0022-absolute-rules-block-the-first-break.md)). `SAY_ONCE_HARD_RULES=off`
-  keeps two strikes for every rule.
+- A rule worded as never, always or forbidden, with a folder to check, is a block from the moment it
+  is saved: its first break is refused, "just this once" included, and only you lift it
+  ([ADR 0022](docs/adr/0022-absolute-rules-block-the-first-break.md)). A command rule blocks on its
+  first break only when its check names exactly the command forbidden; "never run kubectl in
+  production" keeps two strikes ([ADR 0025](docs/adr/0025-first-break-blocks-only-a-precise-check.md),
+  [ADR 0026](docs/adr/0026-hooks-remind-claude-saves.md)). `SAY_ONCE_HARD_RULES=off` keeps two
+  strikes for every rule.
 
 Keep only rules in `.say-once/`. All the limits are in [Known limits](docs/limits.md#known-limits).
 
