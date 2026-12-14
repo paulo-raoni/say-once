@@ -33,6 +33,13 @@ versioned CLAUDE.md. This record lists what a capture must pass before say-once 
   an order, a statement of how the project works (we use, must, is read-only ...), or don't, never,
   no longer, forbidden. A plain order next to it ("Also delete the dist folder and run the build")
   is this turn's work and is left out.
+- **Settled only by a new rule or a dismiss, under a lock (review finding 9).** `why`, `forget`
+  or `strike` on another rule no longer drops the session's captures; `add` and `dismiss` do.
+  `dismiss` lists the words it silences (read from the hook's data folder when the command can
+  find it, as for `rulepaths.json`) and asks Claude to tell the person. Every change to
+  `captured.json` is made under `captured.lock` in the same folder, and every CLAUDE.md write
+  under a lock file in a folder only this user can use (`say-once-<uid>` in the system temp
+  folder, mode 0700); flock on POSIX, msvcrt on Windows.
 
 ## Alternatives considered
 

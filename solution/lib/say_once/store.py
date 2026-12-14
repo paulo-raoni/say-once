@@ -504,7 +504,54 @@ WROTE = ("created", "appended", "replaced")
 MALFORMED = "malformed"  # the markers are unmatched or nested: the file is left as it is
 
 
+def _lock_folder() -> Optional[str]:
+    """A folder for lock files that only this user can use, or None. The system temp folder is
+    shared on Linux, so locks go in a say-once-<uid> folder in it, made with mode 0700 and used
+    only when it is a real folder this user owns with no group or other bits (anyone else could
+    otherwise hold the lock forever). Windows' temp folder is the user's own."""
+    base = tempfile.gettempdir()
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return os.path.join(base, "say-once-locks")
+    folder = os.path.join(base, "say-once-%d" % os.getuid())
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        return None
+    try:
+        st = os.lstat(folder)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        return None
+    return folder
+
+
+def claude_md_lock(root: str) -> Optional[str]:
+    """The lock file held while <root>/CLAUDE.md is read and written (review finding 9), or None
+    when no safe folder for it exists. Outside the project: `.say-once/` holds rules only, and the
+    command line has no data folder."""
+    folder = _lock_folder()
+    if folder is None:
+        return None
+    digest = hashlib.sha256(os.path.realpath(root).encode("utf-8", "surrogateescape")).hexdigest()
+    return os.path.join(folder, "claude-md-%s.lock" % digest[:16])
+
+
 def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
+    """`_sync_block` under the CLAUDE.md lock, so two writers at once cannot lose a block line
+    (review finding 9). Without a safe lock folder it runs unlocked, as before."""
+    if os.environ.get(SYNC_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return "off"
+    lock = claude_md_lock(root)
+    if lock is None:
+        return _sync_block(root, rules, env)
+    with state.lock_file(lock):
+        return _sync_block(root, rules, env)
+
+
+def _sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
     """Write the managed block into <root>/CLAUDE.md so it holds the current unscoped rules
     (ADR 0020). Returns "created", "appended" or "replaced" after a write, "off" when the person
     turned it off (SAY_ONCE_CLAUDE_MD=off), "skipped" when the file is a link, not a regular file

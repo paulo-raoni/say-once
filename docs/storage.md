@@ -13,7 +13,7 @@ Back to the [README](../README.md).
 | `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
-Nothing else is written. The plugin never writes `CLAUDE.md`.
+Nothing else is written, except empty lock files: `claude-md-<hash>.lock` in a `say-once-<uid>` folder of the system temp folder (mode 0700, this user's only), held while the CLAUDE.md block is written (ADR 0023).
 
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
 id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`
@@ -51,7 +51,7 @@ project gets a subfolder named by a hash of its path. It holds `captured.json` (
 prompt that stated a rule, with who and when, until the session saves a rule or runs `dismiss`, and the ids of sessions that ended, so a later session saves only an ended session's words; never
 written when the scrubber finds anything in them, or when they may hold a credential: a credential
 word or a word that looks like a value, ADR 0023), `session-<id>.json` state and
-`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). The session state holds ids,
+`session-<id>.lock` lock files (and `usage.lock`, `written.lock` and `captured.lock`). The session state holds ids,
 counters and hashes, at most 64 characters a value. The folder also holds `storewatch.json` (the
 rule fingerprints, a file of its own, not part of any session's state),
 `usage.json` (when sessions started, and

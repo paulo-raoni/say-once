@@ -7,6 +7,7 @@ PostToolUse (a save clears the pending cue), Stop (backstop when nothing was sav
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import os
@@ -226,6 +227,9 @@ CAPTURED_NOTE = (" say-once kept the person's words: unless a rule is saved or `
                  "the next session start.")
 
 SAVE_WORDS = ("add", "strike", "forget", "why", "dismiss")
+# Only these settle the session's captured words: a new rule, or the words dismissed. `why`,
+# `forget` or `strike` on another rule says nothing about them (review finding 9).
+SETTLE_WORDS = ("add", "dismiss")
 
 # What "already shown or refused this session" means is lost with the context on compaction.
 COMPACT_RESETS = ("shown", "refused", "fails_refused")
@@ -891,6 +895,7 @@ def is_own_command(prompt):
 # ---------------------------------------------------------------- capture (gap 1)
 
 CAPTURE_FILE = "captured.json"  # in the per-person data folder, never in the project
+CAPTURE_LOCK = "captured.lock"  # held around every change to it (review finding 9)
 CAPTURE_MAX = 20
 
 
@@ -948,6 +953,17 @@ def _capture_data(ctx):
 
 def _captured(ctx):
     return _capture_data(ctx)[0]
+
+
+@contextlib.contextmanager
+def _capture_lock(ctx):
+    """The lock on captured.json, for a read-modify-write of it; nothing without a data folder."""
+    path = _capture_path(ctx)
+    if not path:
+        yield
+        return
+    with state.lock_file(os.path.join(os.path.dirname(path), CAPTURE_LOCK)):
+        yield
 
 
 def _save_captured(ctx, items, ended=None):
@@ -1023,19 +1039,21 @@ def capture(ctx, prompt):
     name = _git(ctx.root, "config", "user.name") or ""
     if name and (secrets.scrub(name, env)[1] or len(name) > SAID_BY_MAX or not name.isprintable()):
         name = ""
-    items = [i for i in _captured(ctx) if i.get("text") != text]
-    items.append({"session_id": ctx.session_id, "at": store_mod.stamp(ctx.now), "by": name,
-                  "text": text})
-    _save_captured(ctx, items)
+    with _capture_lock(ctx):
+        items = [i for i in _captured(ctx) if i.get("text") != text]
+        items.append({"session_id": ctx.session_id, "at": store_mod.stamp(ctx.now), "by": name,
+                      "text": text})
+        _save_captured(ctx, items)
     return "kept"
 
 
 def drop_captured(ctx):
     """This session saved or dismissed a rule: its captures are settled."""
-    items = _captured(ctx)
-    keep = [i for i in items if i.get("session_id") != ctx.session_id]
-    if len(keep) != len(items):
-        _save_captured(ctx, keep)
+    with _capture_lock(ctx):
+        items = _captured(ctx)
+        keep = [i for i in items if i.get("session_id") != ctx.session_id]
+        if len(keep) != len(items):
+            _save_captured(ctx, keep)
 
 
 def _plain_words(text):
@@ -1055,9 +1073,10 @@ def on_SessionEnd(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     """The session ended: its captures may now be promoted by the next session (ADR 0023)."""
     if ctx.session_id == "unknown" or not _capture_path(ctx):
         return None
-    items, ended = _capture_data(ctx)
-    if ctx.session_id not in ended:
-        _save_captured(ctx, items, [e for e in ended if e != ctx.session_id] + [ctx.session_id])
+    with _capture_lock(ctx):
+        items, ended = _capture_data(ctx)
+        if ctx.session_id not in ended:
+            _save_captured(ctx, items, ended + [ctx.session_id])
     return None
 
 
@@ -1076,6 +1095,12 @@ def _ended(item, ended, ctx):
 
 
 def promote_captured(ctx, store):
+    """`_promote_captured` under the capture lock (review finding 9)."""
+    with _capture_lock(ctx):
+        return _promote_captured(ctx, store)
+
+
+def _promote_captured(ctx, store):
     """SessionStart: save every capture that an ended session left unsaved, as the person's rule
     with their words, name and time (ADR 0021, 0023). Returns the new rules. A capture of a session
     that has not ended (another live session, or this one after a compact or resume) waits. A
@@ -1143,10 +1168,28 @@ def promoted_lines(rules, env):
 
 
 def cmd_dismiss(argv, ctx):
+    """Settle this session's captures without a rule (the hook drops them after this command) and
+    say which words that silences, so Claude can tell the person (review finding 9). The command
+    reads the hook's data folder only when SAY_ONCE_DATA names it (main._cli_data_dir); it never
+    writes there."""
     p = Parser(prog="say-once dismiss", allow_abbrev=False,
                description="The person's words this turn are not a rule: do not save them.")
     p.parse_args(argv)
-    say(ctx, "dismissed: what the person said this session is not saved as a rule.")
+    words = []
+    folder = getattr(ctx, "paths_dir", None)
+    if folder and ctx.session_id != "unknown":
+        data = state.load(os.path.join(folder, CAPTURE_FILE))
+        items = data.get("items") if isinstance(data.get("items"), list) else []
+        words = [i["text"] for i in items if isinstance(i, dict)
+                 and i.get("session_id") == ctx.session_id and isinstance(i.get("text"), str)]
+    if words:
+        say(ctx, "dismissed: say-once will not save these words of the person as a rule:")
+        for text in words:
+            say(ctx, '  "%s"' % " ".join(text.split()))
+        say(ctx, "Tell the person, in one line, that these words were not saved as a rule.")
+    else:
+        say(ctx, "dismissed: what the person said this session is not saved as a rule. Tell the "
+            "person, in one line, which of their words this was about.")
     return 0
 
 
@@ -1219,8 +1262,10 @@ def _split_segments(command):
     return [s for s in out if s.strip()]
 
 
-def is_save_command(command):
-    """True when any segment of a Bash command runs `say-once <add|why|strike|forget>`."""
+def is_save_command(command, words_allowed=None):
+    """True when any segment of a Bash command runs `say-once <add|why|strike|forget|dismiss>`
+    (or one of `words_allowed`)."""
+    allowed = SAVE_WORDS if words_allowed is None else words_allowed
     if not isinstance(command, str):
         return False
     for segment in _split_segments(command):
@@ -1231,7 +1276,7 @@ def is_save_command(command):
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words = words[1:]
         if len(words) >= 2 and os.path.basename(words[0]) == "say-once" \
-                and words[1] in SAVE_WORDS:
+                and words[1] in allowed:
             return True
     return False
 
@@ -1242,10 +1287,11 @@ def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     tool_input = payload.get("tool_input") or {}
     if isinstance(tool_input, dict) and is_save_command(tool_input.get("command")):
         state.reset(ctx, "pending")
-        try:
-            drop_captured(ctx)
-        except Exception:
-            pass
+        if is_save_command(tool_input.get("command"), SETTLE_WORDS):
+            try:
+                drop_captured(ctx)
+            except Exception:
+                pass
         _mark_shown(ctx, _response_text(payload.get("tool_response")))
     return None
 
