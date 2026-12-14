@@ -307,6 +307,20 @@ def line_hits(rules, lines):
     return out
 
 
+def _line_advice(rule, n):
+    """What to do with hand-written line `n` that a rule may contradict. Removing the line is
+    advised only when the rule is visible everywhere the line was: an unscoped rule, which goes
+    into the CLAUDE.md block. A scoped rule shows only in its scope and is not written into
+    CLAUDE.md, so removing the line would leave nothing in its place (gap 3)."""
+    if store_mod.is_global(rule):
+        return ("propose removing line %d of CLAUDE.md; rule %s replaces it (the project's own "
+                "CLAUDE.md)." % (n, rule["id"]))
+    return ("rule %s is scoped, so it is not in CLAUDE.md and shows only in its scope: do not "
+            "remove line %d. Propose changing line %d to agree with the rule, or, if the rule "
+            "holds for the whole project, saving it again without a scope with `--supersedes %s` "
+            "(the project's own CLAUDE.md)." % (rule["id"], n, n, rule["id"]))
+
+
 def _supersede_cmd(older, newer, cli=False):
     return paths.own_commands("`say-once supersede %s --by %s`", older, newer, cli=cli)
 
@@ -353,9 +367,8 @@ def report(root, rules):
                 lines.append("- line %d %s repeats rule %s: propose removing this line or "
                              "merging it into the rule." % (n, q(text), rule["id"]))
             else:
-                lines.append("- line %d %s may contradict rule %s %s: propose removing line %d "
-                             "of CLAUDE.md; rule %s replaces it (the project's own CLAUDE.md)."
-                             % (n, q(text), rule["id"], q(rule["text"]), n, rule["id"]))
+                lines.append("- line %d %s may contradict rule %s %s: %s"
+                             % (n, q(text), rule["id"], q(rule["text"]), _line_advice(rule, n)))
         if len(hits) > HAND_MAX:
             lines.append(paths.own_commands("- and %d more line(s); run `say-once tidy` again after these.",
                          len(hits) - HAND_MAX, cli=True))
@@ -413,8 +426,7 @@ def new_rule_hits(root, store, rule_id):
         if compare_line(rule, text) == "contradiction":
             contra = True
             lines.append("say-once: rule %s may contradict line %d of CLAUDE.md %s: if it does, "
-                         "propose removing line %d of CLAUDE.md; rule %s replaces it "
-                         "(the project's own CLAUDE.md)." % (rule_id, n, q(text), n, rule_id))
+                         "%s" % (rule_id, n, q(text), _line_advice(rule, n)))
     return lines[:3], contra
 
 

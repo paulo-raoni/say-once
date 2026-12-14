@@ -55,7 +55,9 @@ class Reported(Base):
         self.claude_md(NPM_LINE)
         out = self.report()
         self.assertIn('line 3 "Use npm for installs." may contradict rule %s' % new, out)
-        self.assertIn("propose removing line 3", out)
+        # Gap 3: a scoped rule is not in CLAUDE.md, so the line is not to be removed.
+        self.assertNotIn("propose removing line 3", out)
+        self.assertIn("do not remove line 3. Propose changing line 3 to agree with the rule", out)
         ctx = self.hint(new)
         self.assertIn("rule %s may contradict line 3 of CLAUDE.md" % new, ctx)
         self.assertIn('"Use npm for installs."', ctx)
