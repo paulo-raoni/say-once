@@ -132,11 +132,16 @@ class Cues(ProjectCase):
         return None
 
     def test_weak_cues_nudge_only(self):
-        for prompt in ("don't forget the tests", "no, the other file", "always nice to see green",
-                       "Actually, we use tabs"):
+        for prompt in ("don't forget the tests", "Actually, we use tabs"):
             with self.subTest(prompt=prompt):
                 r = self.hook("UserPromptSubmit", {"prompt": prompt})
                 self.assertIn("say-once add", context(r))
+                self.assertIsNone(self.pending())
+        # Gap 7: a weak cue word in a sentence that is not rule-shaped gets no nudge at all.
+        for prompt in ("no, the other file", "always nice to see green"):
+            with self.subTest(prompt=prompt):
+                r = self.hook("UserPromptSubmit", {"prompt": prompt})
+                self.assertEqual(r.stdout, "")
                 self.assertIsNone(self.pending())
 
     def test_no_cue_no_output(self):

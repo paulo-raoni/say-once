@@ -119,6 +119,76 @@ def cue_strength(prompt):
     return None
 
 
+# A weak cue only nudges inside a rule-shaped sentence (gap 7): an order, or a statement of how
+# the project works. "Why don't the tests pass?" or "It failed because the DB was down" hold a
+# cue word and are neither.
+_SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|\n+")
+_CLAUSE_END = re.compile(r"[,:;]\s*")
+_FILLERS = frozenset((
+    "please", "and", "but", "also", "just", "so", "ok", "okay", "actually", "no", "then", "now",
+    "hey", "well", "oh", "here", "yes", "right", "sorry", "hmm", "instead", "rather",
+    "again", "still", "only"))
+_QUESTION_WORDS = frozenset((
+    "why", "what", "how", "when", "where", "who", "whom", "which", "whose", "can", "could",
+    "would", "should", "does", "did", "is", "are", "was", "were", "will", "have", "has", "had",
+    "shall", "may", "might", "am", "isn't", "aren't", "doesn't", "didn't", "won't", "wouldn't",
+    "couldn't", "shouldn't", "haven't", "hasn't"))
+_IMPERATIVES = frozenset((
+    "use", "run", "keep", "put", "add", "avoid", "stop", "start", "prefer", "make", "write", "call",
+    "name", "leave", "move", "delete", "remove", "edit", "touch", "change", "commit", "push",
+    "deploy", "install", "test", "check", "ask", "tell", "set", "follow", "wait", "switch",
+    "include", "exclude", "skip", "ignore", "pin", "bump", "lint", "format", "rebase", "merge",
+    "squash", "document", "log", "return", "throw", "store", "save", "send", "create", "build",
+    "update", "upgrade", "import", "export", "rename", "place", "mark", "treat", "go", "try",
+    "let's", "lets", "don't", "dont", "never", "always", "do", "stick", "drop", "pass", "handle",
+    "validate", "sort", "split", "wrap", "prefix", "default", "require", "reuse", "target",
+    "ship", "release", "tag", "branch", "open", "close", "fix", "patch", "mock", "stub"))
+_RULE_STATEMENT = re.compile(
+    r"\bwe\s+(?:always\s+|never\s+|only\s+|now\s+)?(?:use|prefer|run|keep|ship|deploy|don'?t|"
+    r"do\s+not|never|always|avoid|stick)\b"
+    r"|\b(?:must|mustn'?t|have\s+to|has\s+to|needs?\s+to|is\s+(?:forbidden|banned|not\s+allowed|"
+    r"off[- ]limits|read-only)|are\s+(?:forbidden|banned|not\s+allowed|off[- ]limits))\b", re.I)
+
+
+def _starts_with_order(clause):
+    words = [w.strip("\"'`()[]") for w in clause.lower().split()]
+    while words and words[0].strip(",.!:") in _FILLERS:
+        words = words[1:]
+    if not words:
+        return False
+    first = words[0].strip(",.!:")
+    if first == "do":
+        return words[1:2] == ["not"]
+    if first in ("never", "always"):
+        return bool(_ORDER.search(clause))
+    return first in _IMPERATIVES
+
+
+def _is_question(sentence):
+    words = sentence.lower().split()
+    while words and words[0].strip(",.!:") in _FILLERS:
+        words = words[1:]
+    return sentence.rstrip().endswith("?") or bool(words) and \
+        words[0].strip(",.!:") in _QUESTION_WORDS
+
+
+def rule_shaped(prompt):
+    """True when some sentence of the prompt is an order ("Don't touch legacy/", "Actually, use
+    yarn") or states how the project works ("We use pnpm", "main is read-only, it must not ..."),
+    and is not a question. A cue word alone is not enough."""
+    if not isinstance(prompt, str):
+        return False
+    text = prompt.replace("’", "'")
+    for sentence in _SENTENCE_END.split(text):
+        if not sentence.strip() or _is_question(sentence):
+            continue
+        if _RULE_STATEMENT.search(sentence):
+            return True
+        if any(_starts_with_order(c) for c in _CLAUSE_END.split(sentence)):
+            return True
+    return False
+
+
 NO_REASON = ("If no reason was given, save it now without --why, then ask the person why, once; "
              "when they answer, run `say-once why <id> \"<reason>\"`. Never end a turn asking "
              "why without saving.")
@@ -635,6 +705,8 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
     strength = cue_strength(payload.get("prompt"))
     if strength is None:
         return None
+    if strength == "weak" and not rule_shaped(payload.get("prompt")):
+        return None  # a cue word in a question or a plain statement: no nudge (gap 7)
     if strength == "strong":
         count = state.get(ctx, "pending_count", 0)
         count = count + 1 if isinstance(count, int) else 1
