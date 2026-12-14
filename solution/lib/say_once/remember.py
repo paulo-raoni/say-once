@@ -242,6 +242,61 @@ def _git(root, *args):
     return result[1].strip()
 
 
+# Tools that do the same job: a rule naming one of a group picks it over the others. tidy reads
+# the same groups to spot "use npm" against "use pnpm" (tidy.ALTERNATIVES).
+TOOL_GROUPS = (
+    ("npm", "pnpm", "yarn", "bun"),
+    ("pip", "uv", "poetry"),
+    ("jest", "vitest", "mocha"),
+    ("make", "npm run"),
+)
+_TOOL_TOKEN = re.compile(r"[a-z0-9][a-z0-9_'./+-]*")
+_NOT_WORDS = frozenset(("not", "never", "no", "dont", "cannot", "nothing", "none", "avoid",
+                        "stop", "banned", "forbidden", "deprecated"))
+
+
+def _tool_tokens(text):
+    out = []
+    for tok in _TOOL_TOKEN.findall((text or "").lower().replace("’", "'")):
+        tok = tok.rstrip(".'/-+")
+        if tok:
+            out.append("not" if tok.endswith("n't") or tok in _NOT_WORDS else tok)
+    return out
+
+
+def convention_commands(text, commands):
+    """The `--command` scopes to drop because the rule is a project-wide tool choice (gap 2).
+
+    Every --command must be a bare tool name of one group (npm, pnpm, yarn, bun; pip, uv,
+    poetry; ...). The scope is dropped when the text picks another tool of that group ("use
+    pnpm, not npm" with --command npm), or picks the command's own tool with no negation or ban
+    word anywhere and no subcommand of it in backticks ("use pnpm for every install" with
+    --command pnpm). Scoped to the tool, such a rule would show only once the tool is already
+    running. "Never run npm publish by hand" (--command "npm publish"), "Do not use `npm ci`"
+    and a tool outside the groups keep their scope. Returns [] when nothing is dropped."""
+    if not commands:
+        return []
+    names = [c.strip().lower() for c in commands]
+    if any(len(n.split()) != 1 for n in names):
+        return []
+    group = next((g for g in TOOL_GROUPS if all(n in g for n in names)), None)
+    if group is None:
+        return []
+    toks = _tool_tokens(text)
+    chosen = set()
+    for i, tok in enumerate(toks):
+        if tok in group and "not" not in toks[max(0, i - 3):i] \
+                and toks[max(0, i - 2):i] != ["instead", "of"]:
+            chosen.add(tok)
+    if chosen - set(names):
+        return list(commands)
+    subcommand = any(m.group(1).split()[0].lower() in names and len(m.group(1).split()) > 1
+                     for m in _TICKS.finditer(text))
+    if chosen and "not" not in toks and not subcommand:
+        return list(commands)
+    return []
+
+
 def _describe(rule):
     return "%s [%s] %s (why: %s; %s, %s)" % (
         rule["id"], rule["status"], rule["text"], rule["why"], common.who(rule), rule["said_at"][:10])
@@ -278,6 +333,31 @@ def _topic_lines(rules, env):
         lines.insert(0, " ".join(_TOPIC_HEAD))
         if len(kw) > TOPIC_MAX:
             lines.append(paths.own_commands(" ".join(_TOPIC_MORE), len(kw) - TOPIC_MAX))
+    return lines
+
+
+_REPLACING_HEAD = ("Scoped", "rules", "that", "replace", "earlier", "ones", "(say-once;", "not",
+                   "in", "CLAUDE.md;", "each", "applies", "only", "in", "its", "scope):")
+
+
+def replacing_lines(rules, env):
+    """SessionStart lines for the active scoped rules that replace another rule (gap 2): the
+    rule they replace may have been the visible one, so the replacement is shown up front, even
+    though a scoped rule otherwise comes up only in its scope. Keyword-only rules are left out:
+    the topic lines show them already."""
+    picked = [r for r in rules if r["status"] == "active" and r["supersedes"]
+              and not store_mod.is_global(r)
+              and (r["scope"]["paths"] or r["scope"]["commands"])]
+    if not picked:
+        return []
+    lines = [" ".join(_REPLACING_HEAD)]
+    for r in sorted(picked, key=lambda r: (r["said_at"], r["id"])):
+        r = _scrubbed_rule(r, env)
+        where = "; ".join("%s: %s" % (k, ", ".join(scrub(v, env) for v in r["scope"][k]))
+                          for k in ("paths", "commands") if r["scope"][k])
+        lines.append("- %s [%s] (why: %s; said by %s, %s; id %s, replaces %s)"
+                     % (r["text"], where, r["why"], common.who(r), r["said_at"][:10], r["id"],
+                        ", ".join(r["supersedes"])))
     return lines
 
 
@@ -415,6 +495,16 @@ def cmd_add(argv, ctx):
             return fail("--supersedes names no rule in this project")
 
     from say_once import enforce, written  # lazy: enforce imports this module (cycle kept)
+    dropped = convention_commands(a.text, a.command)
+    if dropped:
+        # A project-wide tool choice saved as a command scope would show only once the wrong
+        # tool is already running, and never at SessionStart (gap 2). Keep the command as the
+        # rule's check, so a call to it still counts as breaking the rule.
+        if check is None:
+            check = enforce.derive_command_check(
+                {"text": a.text, "scope": {"paths": [], "commands": dropped, "keywords": []},
+                 "check": None})
+        a.command = [c for c in a.command if c not in dropped]
     probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
                                        "keywords": a.keyword}, "check": check}
     derived = check or enforce.derive_command_check(probe) or enforce.derive_check(probe)
@@ -454,6 +544,11 @@ def cmd_add(argv, ctx):
             pass
 
     say(ctx, "saved %s" % rule["id"])
+    if dropped:
+        say(ctx, "saved without --command %s: the rule picks a tool for the whole project, so it "
+            "applies everywhere and shows at every session start%s."
+            % (", ".join(dropped), "; a call to `%s` still counts as breaking it"
+               % rule["check"]["prefix"] if (rule.get("check") or {}).get("prefix") else ""))
     if auto:
         say(ctx, "anchored to %s: if a file is renamed or removed, the rule is flagged stale."
             % ", ".join("`%s`" % p for p in auto))
@@ -669,6 +764,9 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
                          % (r["text"], r["why"], common.who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
+    replacing = replacing_lines(rules, secrets.load_env_values(ctx.root))
+    if replacing:
+        parts.append("\n".join(replacing))
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:

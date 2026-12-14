@@ -171,7 +171,9 @@ class Why(Fast):
 class BlockReport(Fast):
     def test_empty_block_and_no_markers_is_not_claimed_to_be_held(self):
         self.write("CLAUDE.md", "# P\n\nUse npm for installs.\n")
-        self.add("Use pnpm for installs", "--command", "pnpm")
+        # Gap 2: a tool choice ("Use pnpm for installs", --command pnpm) is now saved unscoped,
+        # so a genuine command rule stands in for the scoped-only store here.
+        self.add("Run terraform plan before apply", "--command", "terraform")
         out = self.fast("block").stdout
         self.assertIn("No rule belongs in the CLAUDE.md block; nothing to apply.", out)
         self.assertNotIn("already holds", out)

@@ -37,12 +37,7 @@ STOP_WORDS = frozenset((
     "because", "since", "when", "which", "who", "what", "via", "instead",
 ))
 NEGATIONS = frozenset(("not", "never", "no", "dont", "cannot", "nothing", "none"))
-ALTERNATIVES = (
-    ("npm", "pnpm", "yarn", "bun"),
-    ("pip", "uv", "poetry"),
-    ("jest", "vitest", "mocha"),
-    ("make", "npm run"),
-)
+ALTERNATIVES = remember.TOOL_GROUPS  # one list: `add` reads it to check a --command scope
 _NOT_A_TOOL_AFTER_MAKE = frozenset((
     "sure", "it", "a", "an", "the", "them", "this", "that", "these", "those", "certain", "sense",
     "no", "any", "your", "our", "my", "one", "things", "changes", "use",

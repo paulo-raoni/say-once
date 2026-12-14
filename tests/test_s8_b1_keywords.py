@@ -29,10 +29,12 @@ class KeywordRules(ProjectCase):
 
     def test_path_and_command_rules_stay_out(self):
         self.add("API uses snake_case", "--path", "api/**")
-        self.add("Use pnpm here", "--command", "npm")
+        # Gap 2: "Use pnpm here" with --command npm is now saved unscoped (a tool choice), so a
+        # genuine command rule stands in for it here.
+        self.add("Never run npm publish by hand", "--command", "npm publish")
         self.add("Path and word rule", "--path", "web/**", "--keyword", "pathword")
         ctx = start(self)
-        for word in ("snake_case", "pnpm", "Path and word rule", HEAD):
+        for word in ("snake_case", "npm publish", "Path and word rule", HEAD):
             self.assertNotIn(word, ctx)
 
     def test_unscoped_rule_is_not_in_the_topic_list(self):
