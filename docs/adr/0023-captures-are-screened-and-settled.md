@@ -32,7 +32,9 @@ versioned CLAUDE.md. This record lists what a capture must pass before say-once 
   carry a rule cue: a strong cue (from now on, we decided, in this project ...), always or never as
   an order, a statement of how the project works (we use, must, is read-only ...), or don't, never,
   no longer, forbidden. A plain order next to it ("Also delete the dist folder and run the build")
-  is this turn's work and is left out.
+  is this turn's work and is left out. So is a "don't" bound to this turn ("do not save anything
+  yet", "don't commit for now", "in this reply", "right now", "today"), found in a live
+  `claude -p` run, unless a strong cue makes the sentence a standing rule.
 - **Settled only by a new rule or a dismiss, under a lock (review finding 9).** `why`, `forget`
   or `strike` on another rule no longer drops the session's captures; `add` and `dismiss` do.
   `dismiss` lists the words it silences (read from the hook's data folder when the command can

@@ -905,6 +905,14 @@ _RULE_CUE = re.compile(
     r"\b(?:don'?t|do\s+not|never|always|must|mustn'?t|no\s+longer|any\s*more|only\s+ever|"
     r"forbidden|banned|not\s+allowed|off[- ]limits|read-only|prefer)\b", re.I)
 
+# Review finding 3, found live: "do not save anything yet" or "don't commit for now" holds a rule
+# cue but binds only this turn. Such a sentence is a task, unless a strong cue ("from now on", "we
+# decided") makes it a standing rule anyway.
+_THIS_TURN = re.compile(
+    r"\byet\b|\bfor\s+now\b|\b(?:this|one)\s+(?:once|time)\b|\bonly\s+once\b|\bright\s+now\b|"
+    r"\bin\s+(?:this|your|the\s+next)\s+(?:reply|answer|response|turn|message)\b|"
+    r"\b(?:today|tonight)\b|\btemporar\w*", re.I)
+
 
 def rule_sentences(prompt):
     """The sentences of a prompt that carry a rule cue (a strong cue, always/never as an order,
@@ -918,8 +926,12 @@ def rule_sentences(prompt):
         sentence = " ".join(sentence.split())
         if not sentence or _is_question(sentence):
             continue
-        if _STRONG.search(sentence) or _ORDER.search(sentence) \
-                or _RULE_STATEMENT.search(sentence) or _RULE_CUE.search(sentence):
+        if _STRONG.search(sentence):
+            keep.append(sentence)
+        elif _THIS_TURN.search(sentence):
+            continue
+        elif _ORDER.search(sentence) or _RULE_STATEMENT.search(sentence) \
+                or _RULE_CUE.search(sentence):
             keep.append(sentence)
     out = " ".join(keep)
     if len(out) > store_mod.TEXT_MAX:

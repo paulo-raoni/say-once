@@ -37,6 +37,27 @@ class Sentences(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(remember.rule_sentences(prompt), kept)
 
+    def test_a_sentence_for_this_turn_only_is_not_a_rule(self):
+        """Found live with claude -p: "do not run any tool and do not save anything yet" was kept
+        next to the real rule. A "don't" bound to this turn (yet, for now, this time, in this
+        reply, right now) is not a standing rule."""
+        for prompt, kept in (
+            ("From now on we use 4 spaces in Python files. Do not run any tool and do not save "
+             "anything yet.", "From now on we use 4 spaces in Python files."),
+            ("We use tabs here. Don't commit for now.", "We use tabs here."),
+            ("Never edit legacy/. Don't push this time.", "Never edit legacy/."),
+            ("Don't write any code in this reply. We deploy only on Tuesdays.",
+             "We deploy only on Tuesdays."),
+            ("Don't touch the tests right now.", ""),
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(remember.rule_sentences(prompt), kept)
+
+    def test_a_standing_rule_with_a_strong_cue_is_kept_whatever_else_it_says(self):
+        self.assertEqual(remember.rule_sentences("From now on, never deploy on Fridays, not even "
+                                                 "for now."),
+                         "From now on, never deploy on Fridays, not even for now.")
+
     def test_cue_sentences_are_all_kept(self):
         self.assertEqual(
             remember.rule_sentences("From now on use pnpm. Never commit the lockfile by hand."),
