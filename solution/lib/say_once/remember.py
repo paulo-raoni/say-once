@@ -914,17 +914,68 @@ def _save_captured(ctx, items):
         state.save(path, {"items": items[-CAPTURE_MAX:]})
 
 
+# The capture screen (review finding 1, ADR 0023). The scrubber knows secret shapes; a password
+# such as "hunter2-Pa55word" has none, so a capture is also doubted on a credential word or on a
+# token that looks like a value: letters mixed with digits, symbols inside a word, or a long
+# random-looking word. A doubt costs only the automatic save (Claude is still asked to save the
+# rule); a miss would put a credential in the project's versioned files, so the screen leans hard
+# towards doubt.
+_CREDENTIAL_WORD = re.compile(
+    r"\b(?:pass(?:word|wd|phrase|code)s?|\w+pass(?:word|wd)?|pwd|pw|pins?|passcodes?|"
+    r"secrets?|\w*tokens?|(?:api[-_ ]?)?keys?|\w+key|credentials?|creds|bearer|"
+    r"auth(?:entication|orization|orize)?|log\s*ins?|logins?|sign\s*ins?|signin|usernames?|"
+    r"user\s+names?|otp|2fa|mfa|ssh|private|cookies?|sessions?\s+ids?)\b"
+    r"|\bpass\s*[:=]|\bpass\s+(?:is|was|for)\b|\bwith\s+pass\b", re.I)
+_VALUE_EDGE = "\"'`()[]{}<>,.;:!?"
+_SYMBOL_INSIDE = re.compile(r"\w[@#$%^&*!~+=|\\][\w@#$%^&*!~+=|\\]")
+
+
+def _value_like(token):
+    tok = token.strip(_VALUE_EDGE)
+    if len(tok) < 4:
+        return False
+    if re.search(r"[A-Za-z]", tok) and re.search(r"\d", tok):
+        return True
+    if _SYMBOL_INSIDE.search(tok):
+        return True
+    letters = re.sub(r"[^A-Za-z]", "", tok)
+    if len(letters) >= 12 and any(c.isupper() for c in letters[1:]) \
+            and any(c.islower() for c in letters):
+        return True
+    return False
+
+
+def may_hold_credential(text):
+    """True when the words may hold a credential: a credential word (password, token, key, secret,
+    log in ...) or a word that looks like a value. Conservative on purpose (ADR 0023)."""
+    if not isinstance(text, str):
+        return False
+    text = text.replace("\u2019", "'")
+    if _CREDENTIAL_WORD.search(text):
+        return True
+    return any(_value_like(t) for t in text.split())
+
+
+DOUBT_NOTE = (" say-once did not keep these words: they may hold a credential (a password, token, "
+              "key or login). It will not save them on its own. If this is a rule, ask the person "
+              "and save it with `say-once add` without the credential; never put the value in it.")
+
+
 def capture(ctx, prompt):
     """Keep the rule a prompt states, with who and when, until the turn saves one (gap 1).
-    Nothing is kept when the scrubber finds anything in it: a credential is never written."""
+    Returns "kept", "doubt" (nothing written: the words may hold a credential) or None.
+    Nothing is kept when the scrubber finds anything in it, or when the screen doubts it: a
+    credential is never written (review finding 1)."""
     path = _capture_path(ctx)
     text = rule_sentences(prompt)
     if not path or not text:
-        return False
+        return None
+    if may_hold_credential(prompt):
+        return "doubt"
     env = secrets.load_env_values(ctx.root)
-    clean, hits = secrets.scrub(text, env)
-    if hits or clean != text:
-        return False
+    clean, hits = secrets.scrub(prompt, env)
+    if hits or clean != prompt:
+        return "doubt"
     name = _git(ctx.root, "config", "user.name") or ""
     if name and (secrets.scrub(name, env)[1] or len(name) > SAID_BY_MAX or not name.isprintable()):
         name = ""
@@ -932,7 +983,7 @@ def capture(ctx, prompt):
     items.append({"session_id": ctx.session_id, "at": store_mod.stamp(ctx.now), "by": name,
                   "text": text})
     _save_captured(ctx, items)
-    return True
+    return "kept"
 
 
 def drop_captured(ctx):
@@ -1030,10 +1081,13 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         state.set(ctx, "pending_count", count)
         state.set(ctx, "pending", count)
         try:
-            if capture(ctx, payload.get("prompt")):
-                return {"context": paths.own_commands(NUDGE + CAPTURED_NOTE)}
+            kept = capture(ctx, payload.get("prompt"))
         except Exception:
-            pass  # capture fails open: the nudge and the Stop backstop still stand
+            kept = None  # capture fails open: the nudge and the Stop backstop still stand
+        if kept == "kept":
+            return {"context": paths.own_commands(NUDGE + CAPTURED_NOTE)}
+        if kept == "doubt":
+            return {"context": paths.own_commands(NUDGE + DOUBT_NOTE)}
     return {"context": paths.own_commands(NUDGE)}
 
 
