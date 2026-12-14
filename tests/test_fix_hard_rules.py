@@ -60,10 +60,15 @@ class Hard(ProjectCase):
         self.assertNotEqual(decision(self.write_call("gen/out.js")), "deny")
 
     def test_forbidden_command_refused_the_first_time(self):
+        # Review finding 5 (ADR 0025): `add` gives a command rule no check, so it is no block at
+        # save; its scope still refuses the first call (ADR 0009), and the first break counted
+        # makes it a block, because the check derived then is the exact command.
         rid, _ = self.save("Never run npm publish by hand", "--command", "npm publish")
-        self.assertEqual(self.read_rule(rid)["mode"], "block")
+        self.assertEqual((self.read_rule(rid)["mode"], self.read_rule(rid)["check"]), ("remind", None))
         r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "npm publish"}})
         self.assertEqual(decision(r), "deny")
+        self.hook("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "npm publish"}})
+        self.assertEqual(self.read_rule(rid)["mode"], "block")
 
     def test_soft_rule_keeps_two_strikes(self):
         rid, _ = self.save("Don't edit gen/ by hand", "--path", "gen/**")
@@ -75,24 +80,25 @@ class Hard(ProjectCase):
         self.assertEqual(enforce.strikes_to_block(self.read_rule(rid)), 1)
 
     def test_a_restated_decision_may_replace_a_block_by_wording(self):
-        rid, _ = self.save("Never use npm, use pnpm", "--command", "npm")
+        # A command rule is no block at save any more (ADR 0025): a path rule is born blocked.
+        rid, _ = self.save("Never edit legacy/", "--path", "legacy/**")
         self.assertEqual(self.read_rule(rid)["mode"], "block")
-        self.hook("UserPromptSubmit", {"prompt": "Actually, from now on we use npm again."})
+        self.hook("UserPromptSubmit", {"prompt": "Actually, from now on you may edit legacy/ again."})
         r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
-            "command": 'say-once add --text "Use npm" --quote q --by person --supersedes %s' % rid}})
+            "command": 'say-once add --text "Edit legacy/ freely" --quote q --by person --supersedes %s' % rid}})
         self.assertNotEqual(decision(r), "deny", r.stdout)
 
     def test_an_earned_block_still_needs_the_person(self):
-        rid, _ = self.save("Never use npm, use pnpm", "--command", "npm")
+        rid, _ = self.save("Never edit legacy/", "--path", "legacy/**")
         path = os.path.join(self.proj, ".say-once", "rules", rid + ".json")
         with open(path) as f:
             rec = json.load(f)
         rec["strikes"] = 2
         with open(path, "w") as f:
             json.dump(rec, f)
-        self.hook("UserPromptSubmit", {"prompt": "Actually, from now on we use npm again."})
+        self.hook("UserPromptSubmit", {"prompt": "Actually, from now on you may edit legacy/ again."})
         r = self.hook("PreToolUse", {"tool_name": "Bash", "tool_input": {
-            "command": 'say-once add --text "Use npm" --quote q --by person --supersedes %s' % rid}})
+            "command": 'say-once add --text "Edit legacy/ freely" --quote q --by person --supersedes %s' % rid}})
         self.assertEqual(decision(r), "deny")
 
 

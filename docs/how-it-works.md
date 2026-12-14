@@ -163,8 +163,8 @@ be saved by a later session: [ADR 0023](adr/0023-captures-are-screened-and-settl
 - **Plugin:** a call that breaks a `remind` rule while the rule was in Claude's context counts as a
   strike on its own, with no complaint needed (once per rule per turn). UserPromptSubmit also recognises your complaint, and
   Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block` (the first,
-  for a rule worded as never, always, forbidden or must not; such a rule with a check is a block as
-  soon as it is saved, so its first break is refused: [ADR 0022](adr/0022-absolute-rules-block-the-first-break.md)). PreToolUse then
+  for a rule worded as never, always, forbidden or must not; such a rule with a path check is a block as
+  soon as it is saved, so its first break is refused: [ADR 0022](adr/0022-absolute-rules-block-the-first-break.md); a command rule blocks on its first break only when its check is the exact command the text forbids, `kubectl apply` and never the bare `kubectl`: [ADR 0025](adr/0025-first-break-blocks-only-a-precise-check.md)). PreToolUse then
   refuses every matching call. It also refuses Claude's own attempts to lift the block, unless your
   prompt asked for it. A rule about a command gets its check when the break is first counted.
 - **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.

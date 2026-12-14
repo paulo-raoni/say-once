@@ -1,6 +1,6 @@
 # 0022. A rule worded as an absolute blocks its first break
 
-**Status:** Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
+**Status:** Amended 2026-12-14 by [ADR 0025](0025-first-break-blocks-only-a-precise-check.md): only a path check is a block at save, and one strike blocks only through a precise check. Before that: Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
 found after the hackathon), on branch `fix/capture-scope-tidy`. Amends [ADR 0010](0010-two-strikes-become-a-block.md).
 
 ## Context

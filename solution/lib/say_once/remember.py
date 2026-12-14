@@ -601,16 +601,18 @@ def cmd_add(argv, ctx):
         except store_mod.RuleError:
             pass
     born_block = False
-    if enforce.is_hard(rule):
-        # Worded as never, always or forbidden (gap 6): with a check, the rule is a block now,
-        # so the first call that breaks it is refused, "just this once" included.
-        hard_check = rule.get("check") or enforce.derive_command_check(rule)
-        if hard_check:
-            try:
-                rule = store.update(rule["id"], {"check": hard_check, "mode": "block"})
-                born_block = True
-            except store_mod.RuleError:
-                pass
+    hard_check = rule.get("check")
+    if enforce.is_hard(rule) and hard_check and hard_check.get("tool") != "Bash" \
+            and enforce.precise(rule, hard_check):
+        # Worded as never, always or forbidden (gap 6): with a path check, the rule is a block
+        # now, so the first call that breaks it is refused, "just this once" included. A command
+        # rule gets no check here (main's guidance rule, review finding 5, ADR 0025): it blocks on
+        # its first counted break when the check derived then is precise.
+        try:
+            rule = store.update(rule["id"], {"mode": "block"})
+            born_block = True
+        except store_mod.RuleError:
+            pass
 
     say(ctx, "saved %s" % rule["id"])
     if born_block:

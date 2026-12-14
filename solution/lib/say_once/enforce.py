@@ -98,9 +98,27 @@ def is_hard(rule):
     return bool(_HARD.search(" ".join(str(rule.get("text") or "").split()).replace("\u2019", "'")))
 
 
-def strikes_to_block(rule):
-    """Strikes that make the rule a block: 1 for a rule worded as an absolute, else 2."""
-    return 1 if is_hard(rule) else STRIKES_TO_BLOCK
+def precise(rule, check):
+    """True when `check` refuses exactly what the rule's text forbids (review finding 5, ADR 0025):
+    a path check (derived from a text that forbids changing that path), or a command check whose
+    prefix is the whole command the text names after a negation ("never kubectl apply" ->
+    `kubectl apply`, never the bare `kubectl`)."""
+    if not isinstance(check, dict):
+        return False
+    if check.get("tool") != "Bash":
+        return bool(check.get("glob"))
+    prefix = check.get("prefix")
+    if not isinstance(prefix, str) or not prefix.split():
+        return False
+    text = " ".join(plain_words(str(rule.get("text") or "")).split())
+    return forbids_command(text, prefix) and _forbidden_forms(text, prefix) == {prefix.lower()}
+
+
+def strikes_to_block(rule, check=None):
+    """Strikes that make the rule a block: 1 for a rule worded as an absolute whose check is
+    precise (`check`, else the rule's own), else 2."""
+    check = check if check is not None else rule.get("check")
+    return 1 if is_hard(rule) and precise(rule, check) else STRIKES_TO_BLOCK
 
 
 # What a person says when a rule itself changes, and what they say for a one-off exception (which
@@ -392,6 +410,34 @@ def forbids_command(text, prefix):
     return found
 
 
+# Words after a forbidden command that are not part of it ("never kubectl apply by hand").
+_NOT_SUBCOMMAND = frozenset((
+    "in", "on", "at", "for", "to", "into", "from", "with", "without", "by", "and", "or", "but",
+    "the", "a", "an", "any", "this", "that", "these", "those", "it", "its", "here", "there", "now",
+    "again", "anymore", "ever", "directly", "manually", "yourself", "locally", "please", "only",
+    "is", "are", "was", "be", "because", "since", "when", "while", "use", "run", "instead", "of",
+    "either", "neither", "nor", "so", "then", "first", "anywhere", "everywhere"))
+_SUBCOMMAND = _Lazy(r"^(?:[a-z][a-z0-9._:-]*|--?[a-z][a-z0-9-]*)$")
+
+
+def _forbidden_forms(text, prefix):
+    """Each negated mention of `prefix` in `text`, carried on with the subcommand and flag words
+    that follow it in its clause (at most two), lowercased: "never kubectl apply" gives
+    {"kubectl apply"}. One element means every mention forbids the same command."""
+    pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
+    forms = set()
+    for m in re.finditer(pattern, text, re.I):
+        end = CLAUSE_END.search(text, m.end())
+        words = [prefix.lower()]
+        for word in text[m.end():end.start() if end else len(text)].split()[:2]:
+            bare = word.lower()
+            if bare in _NOT_SUBCOMMAND or bare in CMD_TAIL or not _SUBCOMMAND.match(bare):
+                break
+            words.append(bare)
+        forms.add(" ".join(words))
+    return forms
+
+
 def _free_text_candidates(raw):
     """The command prefixes a rule with no scope may forbid: each backticked span, then each
     "never run/use <tool> <subcommand>" that ends its clause."""
@@ -422,6 +468,13 @@ def derive_command_check(rule):
         return None
     for prefix in candidates:
         if isinstance(prefix, str) and forbids_command(text, prefix):
+            # The command the text forbids, not a shorter prefix of it (review finding 5): a
+            # rule against `kubectl apply` scoped to `kubectl` must not catch `kubectl get pods`.
+            forms = _forbidden_forms(text, prefix)
+            if len(forms) == 1:
+                (form,) = forms
+                if len(form) > len(prefix) and form.startswith(prefix.lower()):
+                    prefix = prefix + form[len(prefix):]
             return {"tool": "Bash", "prefix": prefix}
     return None
 
@@ -997,7 +1050,7 @@ def _count(payload, ctx, post=False):
         if not state.has_item(ctx, STRUCK, rid):
             continue  # the once-per-turn cap cannot hold: count nothing
         strikes = rule["strikes"] + 1
-        need = strikes_to_block(rule)
+        need = strikes_to_block(rule, derived)
         changes = {"strikes": strikes}
         if derived:
             changes["check"] = derived  # the block that follows needs it
@@ -1149,7 +1202,7 @@ def cmd_strike(argv, ctx):
     strikes = rule["strikes"] + 1
     reason = "strike %d" % strikes + (": " + " ".join(a.why.split()) if a.why.strip() else "")
     changes = {"check": check, "strikes": strikes, "status_reason": reason}
-    need = strikes_to_block(rule)
+    need = strikes_to_block(rule, check)
     if strikes >= need:
         changes["mode"] = "block"
     try:
