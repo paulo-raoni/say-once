@@ -875,9 +875,17 @@ CAPTURE_FILE = "captured.json"  # in the per-person data folder, never in the pr
 CAPTURE_MAX = 20
 
 
+# A word that makes a sentence a rule, not a task (review finding 3): a plain order ("Also delete
+# the dist folder") is work for this turn and is never captured.
+_RULE_CUE = re.compile(
+    r"\b(?:don'?t|do\s+not|never|always|must|mustn'?t|no\s+longer|any\s*more|only\s+ever|"
+    r"forbidden|banned|not\s+allowed|off[- ]limits|read-only|prefer)\b", re.I)
+
+
 def rule_sentences(prompt):
-    """The sentences of a prompt that state a rule (a strong cue, an order, a rule-shaped
-    statement), joined, in the person's own words; "" when none does."""
+    """The sentences of a prompt that carry a rule cue (a strong cue, always/never as an order,
+    "we use", "must", "don't" ...), joined, in the person's own words; "" when none does. A
+    neighbouring task sentence is left out (review finding 3)."""
     if not isinstance(prompt, str):
         return ""
     text = prompt.replace("’", "'")
@@ -886,7 +894,8 @@ def rule_sentences(prompt):
         sentence = " ".join(sentence.split())
         if not sentence or _is_question(sentence):
             continue
-        if _STRONG.search(sentence) or _ORDER.search(sentence) or rule_shaped(sentence):
+        if _STRONG.search(sentence) or _ORDER.search(sentence) \
+                or _RULE_STATEMENT.search(sentence) or _RULE_CUE.search(sentence):
             keep.append(sentence)
     out = " ".join(keep)
     if len(out) > store_mod.TEXT_MAX:

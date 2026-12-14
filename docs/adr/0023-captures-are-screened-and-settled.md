@@ -28,12 +28,19 @@ versioned CLAUDE.md. This record lists what a capture must pass before say-once 
 - **Never twice.** A capture is dropped, not saved, when its words are inside a rule's text or
   quote (or the reverse), or when its session saved a rule after it (the PostToolUse that drops it
   may not have arrived). Each check has a test that fails when it is removed.
+- **Only the rule, not the task (review finding 3).** A capture keeps only the sentences that
+  carry a rule cue: a strong cue (from now on, we decided, in this project ...), always or never as
+  an order, a statement of how the project works (we use, must, is read-only ...), or don't, never,
+  no longer, forbidden. A plain order next to it ("Also delete the dist folder and run the build")
+  is this turn's work and is left out.
 
 ## Alternatives considered
 
 - Keep the capture and only skip the automatic save: the words would still be on disk in the data
   folder, and a later change could promote them.
 - Rely on the scrubber alone: it missed "hunter2-Pa55word" in the review.
+- Keep every imperative sentence of a prompt with a strong cue (ADR 0021 as built): one-off tasks
+  became permanent rules.
 - Promote at any SessionStart (ADR 0021 as written): a second session promoted a capture while
   its own session was mid-turn and about to save a better-worded rule, and a compaction did the
   same inside the session.
