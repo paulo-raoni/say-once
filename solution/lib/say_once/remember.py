@@ -310,6 +310,12 @@ def convention_commands(text, commands):
             chosen.add(tok)
     if chosen - set(names):
         return list(commands)
+    # Both tools named ("use pnpm, not npm" with --command npm --command pnpm, seen live): one
+    # picked, every other one rejected.
+    rejected = {tok for i, tok in enumerate(toks) if tok in group and tok not in chosen
+                and ("not" in toks[max(0, i - 3):i] or toks[max(0, i - 2):i] == ["instead", "of"])}
+    if len(chosen) == 1 and len(names) > 1 and set(names) <= chosen | rejected:
+        return list(commands)
     subcommand = any(m.group(1).split()[0].lower() in names and len(m.group(1).split()) > 1
                      for m in _TICKS.finditer(text))
     if chosen and "not" not in toks and not subcommand:
