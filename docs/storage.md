@@ -13,7 +13,7 @@ Back to the [README](../README.md).
 | `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
-Nothing else is written, except empty lock files: `claude-md-<hash>.lock` in a `say-once-<uid>` folder of the system temp folder (mode 0700, this user's only), held while the CLAUDE.md block is written (ADR 0023).
+Nothing else is written, except one empty lock file: `claude-md.lock` in a `say-once-<uid>` folder of the system temp folder (mode 0700, this user's only), held while a CLAUDE.md block is written, one file for every project (ADR 0026).
 
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
 id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`

@@ -544,14 +544,15 @@ def _lock_folder() -> Optional[str]:
 
 
 def claude_md_lock(root: str) -> Optional[str]:
-    """The lock file held while <root>/CLAUDE.md is read and written (review finding 9), or None
-    when no safe folder for it exists. Outside the project: `.say-once/` holds rules only, and the
-    command line has no data folder."""
+    """The lock file held while a project's CLAUDE.md is read and written (review finding 9), or
+    None when no safe folder for it exists. Outside the project: `.say-once/` holds rules only, and
+    the command line has no data folder. One file serves every project, so nothing piles up in the
+    temp folder (second review, ADR 0026); a write holds it for a few milliseconds. `root` is kept
+    for the callers."""
     folder = _lock_folder()
     if folder is None:
         return None
-    digest = hashlib.sha256(os.path.realpath(root).encode("utf-8", "surrogateescape")).hexdigest()
-    return os.path.join(folder, "claude-md-%s.lock" % digest[:16])
+    return os.path.join(folder, "claude-md.lock")
 
 
 def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
