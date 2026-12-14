@@ -84,7 +84,10 @@ class Files(unittest.TestCase):
             if event == "PreToolUse":
                 self.assertEqual(entry["matcher"], "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep")
             elif event.startswith("PostToolUse"):
-                self.assertEqual(entry["matcher"], "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*")
+                # Review finding 8: every tool but the read-only ones (tests/test_review_matchers.py).
+                self.assertEqual(entry["matcher"], "^(?!(?:Read|Grep|Glob|WebFetch|WebSearch|TodoWrite|"
+                                 "ToolSearch|AskUserQuestion|TaskList|TaskGet|TaskOutput|NotebookRead|"
+                                 "ExitPlanMode|EnterPlanMode|BashOutput)$).*")
             (cmd,) = entry["hooks"]
             # The one-line sh and PowerShell polyglot: docs/adr/0018-hooks-polyglot-line.md.
             self.assertEqual(cmd["command"], 'set x `# <#` ; "${CLAUDE_PLUGIN_ROOT}/bin/say-once" hook '

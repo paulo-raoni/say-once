@@ -11,10 +11,10 @@
       { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Glob|Grep", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PreToolUse #> ; exit 0" } ] }
     ],
     "PostToolUse": [
-      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUse #> ; exit 0" } ] }
+      { "matcher": "^(?!(?:Read|Grep|Glob|WebFetch|WebSearch|TodoWrite|ToolSearch|AskUserQuestion|TaskList|TaskGet|TaskOutput|NotebookRead|ExitPlanMode|EnterPlanMode|BashOutput)$).*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUse #> ; exit 0" } ] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUseFailure #> ; exit 0" } ] }
+      { "matcher": "^(?!(?:Read|Grep|Glob|WebFetch|WebSearch|TodoWrite|ToolSearch|AskUserQuestion|TaskList|TaskGet|TaskOutput|NotebookRead|ExitPlanMode|EnterPlanMode|BashOutput)$).*", "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook PostToolUseFailure #> ; exit 0" } ] }
     ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "set x `# <#` ; \"${CLAUDE_PLUGIN_ROOT}/bin/say-once\" hook Stop #> ; exit 0" } ] }

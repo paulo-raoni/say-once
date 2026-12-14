@@ -125,6 +125,13 @@ nothing, except SessionStart, which says "say-once is off". The record of this c
 
 ## Hook timings
 
+**Reads with no path rule (2026-12-14, review finding 8).** PreToolUse runs for Read, Glob and Grep
+so that a path rule comes in before a read in its folder ([ADR 0013](adr/0013-scoped-rules-only-in-say-once.md)).
+With no active path rule, the entry now returns before say-once's modules load
+(`say_once/fastpath.py`). A Read through `bin/say-once`, filled bytecode cache, median of 40 runs,
+Python 3.13, 4-CPU review container: 85 ms before, 31 ms after; with a path rule the full hook
+runs (109 ms, as it shows the rule). The Post hooks run for every tool except the read-only ones.
+
 **The bytecode cache (2026-12-08).** `bin/say-once` used to run Python with `-B`, so every hook
 compiled every module again. It now passes `-X pycache_prefix=$CLAUDE_PLUGIN_DATA/pycache`, so the
 compiled files sit outside the plugin folder (the original reason for `-B`: no `__pycache__` in

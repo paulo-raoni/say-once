@@ -43,6 +43,14 @@ files.
   have been the visible one. Reason: a multi-session comparison against two other plugins saw a pnpm rule saved with
   `--command npm` never shown in a later session.
 
+- **Update (2026-12-14, review of branch `fix/capture-scope-tidy`, finding 8):** PreToolUse still
+  runs for Read, Glob and Grep, because this record needs them, but the entry returns before
+  say-once's modules load when the project has no active rule scoped to a path
+  (`say_once/fastpath.py`): measured on the review container, a Read with no such rule went from a
+  median of 85 ms to 31 ms (40 runs each); with a path rule the full hook runs as before. The Post
+  hooks run for every tool except the read-only ones the backstop skips, so an unknown tool that
+  is not an MCP tool is followed by the backstop's tree scan again, as on main.
+
 ## Decided in
 
 - `plan/plan.md`, section 8, last paragraph ("Decided here"), commit a70d716.
