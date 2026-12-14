@@ -149,29 +149,81 @@ _RULE_NEGATIVE = re.compile(
     r"off[- ]limits|frozen|alone|read-only)\b", re.I)
 
 
+# Second review (ADR 0026): a permission lifts a forbidding rule only when it names the action the
+# rule forbids. "You can read legacy files" permits reading, not editing; "you may edit anything
+# else" permits everything but the rule's object.
+_ACTION_KINDS = (
+    frozenset(("edit", "edits", "editing", "touch", "touching", "change", "changing", "modify",
+               "modifying", "write", "writing", "update", "updating", "alter", "rewrite",
+               "refactor", "fix", "patch", "delete", "remove", "rename", "move")),
+)
+_ACTION_SKIP = frozenset(("ever", "to", "you", "we", "anyone", "again", "just", "really", "even",
+                          "run", "use", "call"))
+_EXCEPT = re.compile(r"\b(?:else|other|others|except|besides|apart\s+from|outside(?:\s+of)?|"
+                     r"beyond|but\s+not)\b", re.I)
+
+
+def _forbidden_actions(text):
+    """The word right after each negation in the rule ("Never edit anything in legacy/" -> edit),
+    widened to its kind (edit, touch, change ...); the run/use/call verbs are skipped to the tool
+    they name. Empty when the rule names no such word."""
+    out = set()
+    for m in _RULE_NEGATIVE.finditer(text):
+        for word in re.findall(r"[a-z][a-z0-9_'-]*", text[m.end():].lower())[:3]:
+            if word in _ACTION_SKIP:
+                continue
+            out.add(word)
+            break
+    for kind in _ACTION_KINDS:
+        if out & kind:
+            out |= kind
+    return out
+
+
+def _clause_words(clause):
+    return set(re.findall(r"[a-z][a-z0-9_'-]*", clause.lower()))
+
+
 def contradicts(prompt, rule):
     """True when the prompt lifts or contradicts the rule (ADR 0022's supersede path, ADR 0025),
     not when it repeats it: a clause that shares a word with the rule and names a lift ("no longer",
-    "lift the rule"), or, for a rule that forbids, permits the thing ("you may edit legacy/ again",
-    "from now on we use npm"), or, for a rule that requires, says not to do it."""
+    "lift the rule"), or, for a rule that forbids, permits the forbidden action itself ("you may
+    edit legacy/ again", "from now on we use npm"), or, for a rule that requires, says not to do it.
+    A prompt that repeats a forbidding rule in any clause ("Never touch legacy.") lifts nothing
+    (ADR 0026)."""
     if not isinstance(prompt, str):
         return False
     prompt = prompt.replace("\u2019", "'")
     text = str(rule.get("text") or "").replace("\u2019", "'")
     ours = _content_words(text)
     negative = bool(_RULE_NEGATIVE.search(text))
+    actions = _forbidden_actions(text) if negative else set()
     decides = bool(_DECIDES.search(prompt))
-    for clause in _CLAUSES.split(prompt):
-        if not clause or not (_content_words(clause) & ours):
-            continue
+    clauses = [c for c in _CLAUSES.split(prompt) if c and _content_words(c) & ours]
+    if negative and any(_NEGATING.search(c) and not _STRONG_LIFT.search(c)
+                        and _forbidden_words(text) & _content_words(c) for c in clauses):
+        return False
+    for clause in clauses:
         if _STRONG_LIFT.search(clause) and not _NEGATED_LIFT.search(clause):
             return True
         negated = bool(_NEGATING.search(clause))
-        if negative and not negated and (_PERMITS.search(clause) or decides):
+        if negative and not negated and (_PERMITS.search(clause) or decides) \
+                and not _EXCEPT.search(clause) \
+                and (not actions or actions & _clause_words(clause)):
             return True
         if not negative and negated and decides:
             return True
     return False
+
+
+def _forbidden_words(text):
+    """The content words of the rule's clauses that hold a negation: what the rule forbids
+    ("Use pnpm, not npm" -> npm; "Never edit anything in legacy/" -> edit, anything, legacy)."""
+    out = set()
+    for clause in _CLAUSES.split(text):
+        if clause and _RULE_NEGATIVE.search(clause):
+            out |= _content_words(clause)
+    return out
 
 
 def born_blocked(rule):
