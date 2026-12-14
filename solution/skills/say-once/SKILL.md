@@ -78,7 +78,8 @@ allowed-tools:
 - `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" block`: the CLAUDE.md block as it should be now.
 - `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" dismiss`: what the person said this session is not a rule. say-once keeps the
   words of a prompt that states a rule; if no rule is saved and nothing is dismissed, it saves them as the
-  person's rule at the next session start.
+  person's rule at a session start after this session has ended. Words that may hold a credential
+  are never kept: save that rule yourself, without the value, after asking the person.
 - `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" strike <id> --path '<glob>' [--forbid <code>] | --command <prefix>`: a rule was broken
   again. A person's "you did it again" or "it keeps getting broken" is a strike on the existing
   rule, once per reported break, up to two. Never add a second rule or a CLAUDE.md line for it.

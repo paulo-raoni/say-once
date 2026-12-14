@@ -11,8 +11,9 @@ import unittest
 import support
 from support import BIN, REPO, SOLUTION, clean_env
 
+# SessionEnd: a session's captures wait for it to end (ADR 0023).
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-          "PostToolUseFailure", "Stop")
+          "PostToolUseFailure", "Stop", "SessionEnd")
 
 
 def python_files():

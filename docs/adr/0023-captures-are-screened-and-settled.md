@@ -20,12 +20,23 @@ versioned CLAUDE.md. This record lists what a capture must pass before say-once 
   Claude to save the rule, and tells it say-once kept nothing because the words may hold a
   credential, so Claude asks the person and saves the rule without the value. The scrubber's own
   findings are a doubt too, as before.
+- **Only after the session ended (review finding 2).** A capture is promoted by a SessionStart
+  only when the session that kept it has ended: a new `SessionEnd` hook marks the session ended in
+  `captured.json`, and a capture whose session never said so (a crash) is settled once it is 7
+  days old, the age at which its session file is pruned. A SessionStart never promotes its own
+  session's captures (a compact, a resume or a clear), and a resume marks its session live again.
+- **Never twice.** A capture is dropped, not saved, when its words are inside a rule's text or
+  quote (or the reverse), or when its session saved a rule after it (the PostToolUse that drops it
+  may not have arrived). Each check has a test that fails when it is removed.
 
 ## Alternatives considered
 
 - Keep the capture and only skip the automatic save: the words would still be on disk in the data
   folder, and a later change could promote them.
 - Rely on the scrubber alone: it missed "hunter2-Pa55word" in the review.
+- Promote at any SessionStart (ADR 0021 as written): a second session promoted a capture while
+  its own session was mid-turn and about to save a better-worded rule, and a compaction did the
+  same inside the session.
 
 ## Consequences
 
@@ -33,3 +44,5 @@ versioned CLAUDE.md. This record lists what a capture must pass before say-once 
   such as "key" or "token" is not saved automatically; Claude is still asked to save it, so the
   only cost is the fallback.
 - No new place holds a credential; `captured.json` only ever holds words that passed the screen.
+- A session that is killed without a SessionEnd keeps its captures for 7 days before another
+  session saves them.

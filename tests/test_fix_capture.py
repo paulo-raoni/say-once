@@ -21,6 +21,8 @@ class Capture(ProjectCase):
         return [self.read_rule(os.path.basename(p)[:-5]) for p in self.rule_files()]
 
     def next_session(self):
+        # The session that captured ends first: a live session's capture waits (ADR 0023).
+        self.hook("SessionEnd", {"reason": "prompt_input_exit"})
         return context(self.hook("SessionStart", {"source": "startup", "session_id": OTHER}))
 
     def test_unsaved_decision_is_promoted_at_the_next_session(self):

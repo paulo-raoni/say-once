@@ -899,19 +899,35 @@ def _capture_path(ctx):
     return os.path.join(data, CAPTURE_FILE) if data else None
 
 
-def _captured(ctx):
+ENDED_MAX = 50  # sessions remembered as ended, newest last
+# A capture whose session never said it ended (a crash, a killed terminal) is settled once it is
+# as old as a session file the prune deletes: that session's marks are gone by then anyway.
+CAPTURE_STALE = state.SESSION_MAX_AGE
+
+
+def _capture_data(ctx):
     path = _capture_path(ctx)
-    items = state.load(path).get("items") if path else None
-    if not isinstance(items, list):
-        return []
-    return [i for i in items if isinstance(i, dict) and isinstance(i.get("text"), str)
-            and isinstance(i.get("at"), str) and store_mod.STAMP_RE.match(i["at"])]
+    data = state.load(path) if path else {}
+    items = data.get("items")
+    items = [i for i in items if isinstance(i, dict) and isinstance(i.get("text"), str)
+             and isinstance(i.get("at"), str) and store_mod.STAMP_RE.match(i["at"])] \
+        if isinstance(items, list) else []
+    ended = data.get("ended")
+    ended = [e for e in ended if isinstance(e, str) and store_mod.SESSION_RE.match(e)] \
+        if isinstance(ended, list) else []
+    return items, ended
 
 
-def _save_captured(ctx, items):
+def _captured(ctx):
+    return _capture_data(ctx)[0]
+
+
+def _save_captured(ctx, items, ended=None):
     path = _capture_path(ctx)
     if path:
-        state.save(path, {"items": items[-CAPTURE_MAX:]})
+        if ended is None:
+            ended = _capture_data(ctx)[1]
+        state.save(path, {"items": items[-CAPTURE_MAX:], "ended": ended[-ENDED_MAX:]})
 
 
 # The capture screen (review finding 1, ADR 0023). The scrubber knows secret shapes; a password
@@ -998,21 +1014,67 @@ def _plain_words(text):
     return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
 
 
+def _same_words(a, b):
+    """True when one plain-word string holds the other whole (word boundaries kept): a rule saved
+    as "use pnpm not npm" settles the capture "from now on use pnpm not npm", and the reverse."""
+    if not a or not b:
+        return False
+    a, b = " %s " % a, " %s " % b
+    return a in b or b in a
+
+
+def on_SessionEnd(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
+    """The session ended: its captures may now be promoted by the next session (ADR 0023)."""
+    if ctx.session_id == "unknown" or not _capture_path(ctx):
+        return None
+    items, ended = _capture_data(ctx)
+    if ctx.session_id not in ended:
+        _save_captured(ctx, items, [e for e in ended if e != ctx.session_id] + [ctx.session_id])
+    return None
+
+
+def _ended(item, ended, ctx):
+    sid = item.get("session_id")
+    if sid == ctx.session_id:
+        return False  # never this session's own captures: a compact, a resume or a clear
+    if isinstance(sid, str) and sid != "unknown" and sid in ended:
+        return True
+    try:
+        when = datetime.datetime.strptime(item["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return False
+    return (ctx.now - when).total_seconds() > CAPTURE_STALE
+
+
 def promote_captured(ctx, store):
-    """SessionStart: save every capture that its session left unsaved, as the person's rule with
-    their words, name and time. Returns the new rules. A capture already in the store (same text
-    or quote) is dropped, not saved twice."""
-    items = _captured(ctx)
+    """SessionStart: save every capture that an ended session left unsaved, as the person's rule
+    with their words, name and time (ADR 0021, 0023). Returns the new rules. A capture of a session
+    that has not ended (another live session, or this one after a compact or resume) waits. A
+    capture already settled is dropped, not saved twice: its words are inside a rule's text or
+    quote, or its session saved a rule after it."""
+    items, ended = _capture_data(ctx)
+    if ctx.session_id in ended:  # this session is live again (a resume)
+        ended = [e for e in ended if e != ctx.session_id]
+        _save_captured(ctx, items, ended)
     if not items:
         return []
-    known = set()
-    for r in store.list(None):
-        known.add(_plain_words(r["text"]))
-        known.add(_plain_words(r["source"].get("quote")))
-    saved = []
+    rules = store.list(None)
+    known = []
+    for r in rules:
+        known.append(_plain_words(r["text"]))
+        known.append(_plain_words(r["source"].get("quote")))
+    saved, waiting = [], []
     for item in items:
+        if not _ended(item, ended, ctx):
+            waiting.append(item)
+            continue
         words = _plain_words(item["text"])
-        if not words or words in known:
+        if not words or any(_same_words(words, k) for k in known):
+            continue
+        sid = item.get("session_id")
+        if isinstance(sid, str) and sid != "unknown" and any(
+                r["source"].get("session_id") == sid and r["said_at"] >= item["at"] for r in rules):
             continue
         sid = item.get("session_id")
         when = datetime.datetime.strptime(item["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -1026,9 +1088,9 @@ def promote_captured(ctx, store):
                            "quote": item["text"]}})
         except store_mod.RuleError:
             continue
-        known.add(words)
+        known.append(words)
         saved.append(rule)
-    _save_captured(ctx, [])
+    _save_captured(ctx, waiting, ended)
     return saved
 
 
