@@ -382,7 +382,16 @@ def replacing_lines(rules, env):
 
 
 def malformed_line(problem):
-    """What to tell the person when the block markers in CLAUDE.md are malformed (ADR 0024)."""
+    """What to tell the person when the block markers in CLAUDE.md are malformed (ADR 0024), or a
+    code fence is never closed (ADR 0026)."""
+    if "code fence" in problem:
+        return ("say-once did not write CLAUDE.md: it has %s, and its say-once block may sit inside "
+                "it. Tell the person, and do not edit the file for them: they repair it by closing "
+                "the code fence (a line of the same backticks or tildes after the code). Each "
+                "say-once marker must stand on a line of its own, once, outside any code: %s before "
+                "the block and %s after it. The next say-once command or session start then writes "
+                "the block. The block as it should be:"
+                % (problem, store_mod.BLOCK_START, store_mod.BLOCK_END))
     return ("say-once did not write CLAUDE.md: its say-once markers are malformed (%s), so "
             "say-once cannot tell where its block ends and the person's own text begins. Each "
             "marker must stand on a line of its own, once: %s before the block and %s after it. "

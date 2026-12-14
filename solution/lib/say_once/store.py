@@ -397,37 +397,52 @@ def render_block(rules: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-_FENCE = re.compile(r"^\s*(```|~~~)")
+# A fence line as CommonMark reads it: at most three spaces of indent, then three or more backticks
+# or tildes. A closing fence uses the same character, is at least as long, and has nothing after it.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def block_spans(text: str) -> tuple[list[tuple[int, int]], Optional[str]]:
-    """(spans, problem) for the managed blocks in `text` (review finding 4, ADR 0024).
+    """(spans, problem) for the managed blocks in `text` (review finding 4, ADR 0024 and 0026).
 
-    A marker counts only when it stands on a line of its own (spaces around it allowed) outside a
-    fenced code block: one quoted inline, in backticks or in a fence, is text. Each span is (start,
-    end) of a well-formed block, markers included, in order. `problem` names the first malformed
-    marker (an end with no start, a start inside an open block, a start never closed) with its
-    line number; when it is set the caller must not write the file."""
-    spans, start, start_line, fence, pos = [], None, 0, None, 0
+    A marker counts only when it stands on a line of its own, indented by at most three spaces,
+    outside a fenced code block: one quoted inline, in backticks, in a fence or in an indented code
+    block is text. A fence closes only on a line of the same character, at least as long, with
+    nothing after it. Each span is (start, end) of a well-formed block, markers included, in order.
+    `problem` names the first malformed marker (an end with no start, a start inside an open block,
+    a start never closed) or a code fence never closed, with its line number; when it is set the
+    caller must not write the file."""
+    spans: list[tuple[int, int]] = []
+    start, start_line, fence, fence_line, pos = None, 0, None, 0, 0
     for number, line in enumerate(text.splitlines(True), 1):
-        bare = line.strip()
-        m = _FENCE.match(line)
-        if m:
-            if fence is None:
-                fence = m.group(1)
-            elif m.group(1) == fence:
+        body = line.rstrip("\r\n")
+        m = _FENCE.match(body)
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+                    and not m.group(2).strip():
                 fence = None
-        elif fence is None and bare == BLOCK_START:
+            pos += len(line)
+            continue
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence, fence_line = m.group(1), number
+            pos += len(line)
+            continue
+        indent = len(body) - len(body.lstrip(" "))
+        bare = body.strip() if indent <= 3 and not body.lstrip(" ").startswith("\t") else None
+        if bare == BLOCK_START:
             if start is not None:
                 return spans, ("a second start marker on line %d inside the block opened on line %d"
                                % (number, start_line))
             start, start_line = pos + line.index(BLOCK_START), number
-        elif fence is None and bare == BLOCK_END:
+        elif bare == BLOCK_END:
             if start is None:
                 return spans, "an end marker on line %d with no start marker before it" % number
             spans.append((start, pos + line.index(BLOCK_END) + len(BLOCK_END)))
             start = None
         pos += len(line)
+    if fence is not None:
+        return spans, ("a code fence opened on line %d and never closed, so say-once cannot tell "
+                       "what is code" % fence_line)
     if start is not None:
         return spans, "a start marker on line %d with no end marker after it" % start_line
     return spans, None
