@@ -643,13 +643,42 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
     return {"context": paths.own_commands(NUDGE)}
 
 
-def _split_segments(command):
-    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
+_SEPARATOR = re.compile(r"&&|\|\||[;|\n]")
 
-    A lone `&` does not cut and a quoted separator does. That is enough for finding a
+
+def _split_segments(command):
+    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines outside quotes.
+
+    A separator inside single or double quotes (`--text "use pnpm; not npm"`) does not cut, and
+    a backslash outside single quotes escapes the next character. A lone `&` does not cut. When a
+    quote is left open, the command is cut at every separator, quoted or not, as before: a
+    `say-once` call hidden after an open quote is still found. That is enough for finding a
     `say-once` call (here and in enforce.cli_calls), where the words are read afterwards with
     shlex; it must not be used to decide what a command writes."""
-    return [s for s in re.split(r"&&|\|\||[;|\n]", command) if s.strip()]
+    out, start, i, quote, n = [], 0, 0, None, len(command)
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = None
+        elif c in "'\"":
+            quote = c
+        else:
+            m = _SEPARATOR.match(command, i)
+            if m:
+                out.append(command[start:i])
+                start = i = m.end()
+                continue
+        i += 1
+    if quote is not None:
+        return [s for s in _SEPARATOR.split(command) if s.strip()]
+    out.append(command[start:])
+    return [s for s in out if s.strip()]
 
 
 def is_save_command(command):
