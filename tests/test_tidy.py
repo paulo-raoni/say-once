@@ -308,11 +308,17 @@ class CuesThroughTheHook(ProjectCase):
         for prompt in ("what's the test command in this project?", "let's keep going"):
             self.hook("UserPromptSubmit", {"prompt": prompt})
         self.hook("UserPromptSubmit", {"prompt": "In this project we use pnpm"})
+        # Gap 1: captured.json holds the rule-shaped prompt the hook keeps; only that one is in it.
         files = [os.path.join(dp, f) for dp, _, fs in os.walk(self.data) for f in fs
-                 if f.endswith(".json")]
+                 if f.endswith(".json") and f != "captured.json"]
         self.assertEqual(len(files), 1)
         with open(files[0]) as f:
             self.assertEqual(json.load(f).get("pending_count"), 1)
+        (captured,) = [os.path.join(dp, f) for dp, _, fs in os.walk(self.data) for f in fs
+                       if f == "captured.json"]
+        with open(captured) as f:
+            self.assertEqual([i["text"] for i in json.load(f)["items"]],
+                             ["In this project we use pnpm"])
 
 
 if __name__ == "__main__":

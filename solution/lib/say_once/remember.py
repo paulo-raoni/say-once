@@ -220,8 +220,12 @@ BLOCK_DIFFERS = ("say-once: the agreed-rules block in CLAUDE.md differs from the
 STOP_BLOCK = ("The person stated a decision this turn and nothing was saved: save it now with "
               "`say-once add` (leave --why out if no reason was given), then ask why; or say in "
               "one line why it is not a rule.")
+# Said with the nudge when say-once captured the prompt (gap 1): unsaved, it is saved for them.
+CAPTURED_NOTE = (" say-once kept the person's words: unless a rule is saved or `say-once dismiss` "
+                 "is run this session (when it is not a rule), say-once saves them as a rule at "
+                 "the next session start.")
 
-SAVE_WORDS = ("add", "strike", "forget", "why")
+SAVE_WORDS = ("add", "strike", "forget", "why", "dismiss")
 
 # What "already shown or refused this session" means is lost with the context on compaction.
 COMPACT_RESETS = ("shown", "refused", "fails_refused")
@@ -775,10 +779,19 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
             names = scrub(", ".join(skipped), secrets.load_env_values(ctx.root))
             parts.append("say-once skipped rule files it could not read: %s." % names)
     parts.append(paths.own_commands(PROTOCOL))
+    promoted = []
+    try:
+        promoted = promote_captured(ctx, store)
+    except Exception:
+        pass
+    if promoted:
+        parts.append("\n".join(promoted_lines(promoted, secrets.load_env_values(ctx.root))))
+    told = {r["id"] for r in promoted}
 
     rules = store.list()
     shown, left_out = store_mod.block_rules(rules)
-    recall = [r for r in shown + left_out if not store_mod.in_block_on_disk(ctx.root, r)]
+    recall = [r for r in shown + left_out if not store_mod.in_block_on_disk(ctx.root, r)
+              and r["id"] not in told]
     if recall:
         lines = ["Agreed rules for this project (say-once; not in CLAUDE.md):"]
         env = secrets.load_env_values(ctx.root)
@@ -819,6 +832,149 @@ def is_own_command(prompt):
     return bool(m) and m.group(1) in own_commands()
 
 
+# ---------------------------------------------------------------- capture (gap 1)
+
+CAPTURE_FILE = "captured.json"  # in the per-person data folder, never in the project
+CAPTURE_MAX = 20
+
+
+def rule_sentences(prompt):
+    """The sentences of a prompt that state a rule (a strong cue, an order, a rule-shaped
+    statement), joined, in the person's own words; "" when none does."""
+    if not isinstance(prompt, str):
+        return ""
+    text = prompt.replace("’", "'")
+    keep = []
+    for sentence in _SENTENCE_END.split(text):
+        sentence = " ".join(sentence.split())
+        if not sentence or _is_question(sentence):
+            continue
+        if _STRONG.search(sentence) or _ORDER.search(sentence) or rule_shaped(sentence):
+            keep.append(sentence)
+    out = " ".join(keep)
+    if len(out) > store_mod.TEXT_MAX:
+        out = out[:store_mod.TEXT_MAX].rsplit(" ", 1)[0]
+    return out
+
+
+def _capture_path(ctx):
+    data = getattr(ctx, "data_dir", None)
+    return os.path.join(data, CAPTURE_FILE) if data else None
+
+
+def _captured(ctx):
+    path = _capture_path(ctx)
+    items = state.load(path).get("items") if path else None
+    if not isinstance(items, list):
+        return []
+    return [i for i in items if isinstance(i, dict) and isinstance(i.get("text"), str)
+            and isinstance(i.get("at"), str) and store_mod.STAMP_RE.match(i["at"])]
+
+
+def _save_captured(ctx, items):
+    path = _capture_path(ctx)
+    if path:
+        state.save(path, {"items": items[-CAPTURE_MAX:]})
+
+
+def capture(ctx, prompt):
+    """Keep the rule a prompt states, with who and when, until the turn saves one (gap 1).
+    Nothing is kept when the scrubber finds anything in it: a credential is never written."""
+    path = _capture_path(ctx)
+    text = rule_sentences(prompt)
+    if not path or not text:
+        return False
+    env = secrets.load_env_values(ctx.root)
+    clean, hits = secrets.scrub(text, env)
+    if hits or clean != text:
+        return False
+    name = _git(ctx.root, "config", "user.name") or ""
+    if name and (secrets.scrub(name, env)[1] or len(name) > SAID_BY_MAX or not name.isprintable()):
+        name = ""
+    items = [i for i in _captured(ctx) if i.get("text") != text]
+    items.append({"session_id": ctx.session_id, "at": store_mod.stamp(ctx.now), "by": name,
+                  "text": text})
+    _save_captured(ctx, items)
+    return True
+
+
+def drop_captured(ctx):
+    """This session saved or dismissed a rule: its captures are settled."""
+    items = _captured(ctx)
+    keep = [i for i in items if i.get("session_id") != ctx.session_id]
+    if len(keep) != len(items):
+        _save_captured(ctx, keep)
+
+
+def _plain_words(text):
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def promote_captured(ctx, store):
+    """SessionStart: save every capture that its session left unsaved, as the person's rule with
+    their words, name and time. Returns the new rules. A capture already in the store (same text
+    or quote) is dropped, not saved twice."""
+    items = _captured(ctx)
+    if not items:
+        return []
+    known = set()
+    for r in store.list(None):
+        known.add(_plain_words(r["text"]))
+        known.add(_plain_words(r["source"].get("quote")))
+    saved = []
+    for item in items:
+        words = _plain_words(item["text"])
+        if not words or words in known:
+            continue
+        sid = item.get("session_id")
+        when = datetime.datetime.strptime(item["at"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc)
+        by = item.get("by") if isinstance(item.get("by"), str) else ""
+        try:
+            rule = store_mod.Store(ctx.root, now=when, data_dir=getattr(ctx, "paths_dir", None)).add({
+                "text": item["text"], "said_by": "person", "said_by_name": by,
+                "source": {"session_id": sid if isinstance(sid, str)
+                           and store_mod.SESSION_RE.match(sid) else "unknown",
+                           "quote": item["text"]}})
+        except store_mod.RuleError:
+            continue
+        known.add(words)
+        saved.append(rule)
+    _save_captured(ctx, [])
+    return saved
+
+
+_PROMOTED_HEAD = ("say-once", "saved", "these", "rules", "the", "person", "stated", "in", "an",
+                  "earlier", "session,", "where", "they", "were", "not", "saved", "(their",
+                  "words,", "name", "and", "time", "are", "kept):")
+
+
+def promoted_lines(rules, env):
+    if not rules:
+        return []
+    lines = [" ".join(_PROMOTED_HEAD)]
+    for r in rules:
+        r = _scrubbed_rule(r, env)
+        lines.append("- %s (said by %s, %s; id %s)" % (r["text"], common.who(r), r["said_at"][:10],
+                                                        r["id"]))
+    lines.append(paths.own_commands(
+        "If one is not a rule, run `say-once forget <id>`; when its reason is known, "
+        "`say-once why <id> \"<reason>\"`; if it should apply only to some folders or commands, "
+        "save it again with a scope and `--supersedes <id>`."))
+    return lines
+
+
+def cmd_dismiss(argv, ctx):
+    p = Parser(prog="say-once dismiss", allow_abbrev=False,
+               description="The person's words this turn are not a rule: do not save them.")
+    p.parse_args(argv)
+    say(ctx, "dismissed: what the person said this session is not saved as a rule.")
+    return 0
+
+
+COMMANDS["dismiss"] = cmd_dismiss
+
+
 def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     if is_own_command(payload.get("prompt")):
         # Running a command is no decision, and a strong prompt whose turn never reached Stop
@@ -836,6 +992,11 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         count = count + 1 if isinstance(count, int) else 1
         state.set(ctx, "pending_count", count)
         state.set(ctx, "pending", count)
+        try:
+            if capture(ctx, payload.get("prompt")):
+                return {"context": paths.own_commands(NUDGE + CAPTURED_NOTE)}
+        except Exception:
+            pass  # capture fails open: the nudge and the Stop backstop still stand
     return {"context": paths.own_commands(NUDGE)}
 
 
@@ -900,6 +1061,10 @@ def on_PostToolUse(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     tool_input = payload.get("tool_input") or {}
     if isinstance(tool_input, dict) and is_save_command(tool_input.get("command")):
         state.reset(ctx, "pending")
+        try:
+            drop_captured(ctx)
+        except Exception:
+            pass
         _mark_shown(ctx, _response_text(payload.get("tool_response")))
     return None
 
@@ -948,6 +1113,7 @@ def on_PostToolUseFailure(payload: dict[str, Any], ctx) -> Optional[dict[str, An
                 or rule["source"].get("session_id") != ctx.session_id:
             return None
         state.reset(ctx, "pending")
+        drop_captured(ctx)
         _mark_shown(ctx, error)
     except Exception:
         pass

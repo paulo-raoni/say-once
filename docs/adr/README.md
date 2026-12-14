@@ -30,3 +30,4 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
 | [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
 | [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |
+| [0021](0021-hooks-capture-unsaved-rules.md) | Accepted, 2026-12-14 | The prompt hook keeps a stated rule's words, who and when; the next SessionStart saves it if Claude did not. |
