@@ -109,7 +109,11 @@ or why caps a job at 2 ([results](plan/s8/blind-grading-4.md)).
 - Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them.
 - Its own state goes to the plugin data folder, under `~/.claude/plugins/data/`.
 - Compiled Python (the bytecode cache) goes to `pycache/` in that same folder, never into the plugin folder.
-- It never edits `CLAUDE.md` itself: Claude proposes the change and you accept it.
+- It keeps one managed block in the project's own `CLAUDE.md`, between `<!-- say-once:start -->` and
+  `<!-- say-once:end -->`, in step with the rules that have no scope: it replaces that block in place
+  and never touches a line outside it ([ADR 0020](docs/adr/0020-plugin-writes-its-claude-md-block.md)).
+  To keep the old behaviour, where Claude proposes each change and you accept it, set
+  `SAY_ONCE_CLAUDE_MD=off` in the environment Claude Code starts from.
 
 It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from
 what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where),

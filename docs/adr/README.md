@@ -21,7 +21,7 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0009](0009-refuse-once.md) | Accepted, 2026-12-04; amended 2026-12-05 | Refuse once, narrowly, with the rule and its why. |
 | [0010](0010-two-strikes-become-a-block.md) | Accepted, 2026-12-04; extended 2026-12-05 | Remind first; two strikes make a block that only the person lifts. |
 | [0011](0011-stop-backstop-once-per-turn.md) | Accepted, 2026-12-04 | The Stop backstop blocks at most once per turn, only on a strong cue. |
-| [0012](0012-plugin-never-rewrites-claude-md.md) | Accepted, 2026-12-04; confirmed 2026-12-05 | The plugin never rewrites CLAUDE.md itself; Claude applies, the person accepts. |
+| [0012](0012-plugin-never-rewrites-claude-md.md) | Superseded 2026-12-14 by 0020 | The plugin never rewrites CLAUDE.md itself; Claude applies, the person accepts. |
 | [0013](0013-scoped-rules-only-in-say-once.md) | Accepted, 2026-12-04 | Scoped rules live only in `.say-once/`, never as `.claude/rules` files. |
 | [0014](0014-allow-list-guard.md) | Accepted, 2026-12-05 | Guard the store with allow-lists, not deny patterns: the hardening lesson. |
 | [0015](0015-one-fix-round.md) | Accepted, 2026-12-04; extended 2026-12-05 | One fix round per slice; edge cases go to `plan/hardening.md`. |
@@ -29,3 +29,4 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |
 | [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
 | [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
+| [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |

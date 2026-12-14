@@ -461,9 +461,10 @@ def cmd_supersede(argv, ctx):
     except store_mod.RuleError as e:
         return remember.fail(str(e))
     remember.say(ctx, "superseded %s by %s" % (a.old, a.by))
-    if store_mod.is_global(old) or store_mod.is_global(new) \
-            or store_mod.in_block_on_disk(ctx.root, old):
-        remember.say(ctx, remember.block_report(store, ctx.root))
+    on_disk = store_mod.in_block_on_disk(ctx.root, old)
+    synced = remember.sync(store, ctx.root)
+    if store_mod.is_global(old) or store_mod.is_global(new) or on_disk:
+        remember.say(ctx, remember.block_report(store, ctx.root, synced=synced))
     else:
         remember.say(ctx, "Both rules are scoped; CLAUDE.md does not change.")
     return 0

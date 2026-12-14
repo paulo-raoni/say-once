@@ -4,16 +4,28 @@ running; it is saved unscoped, keeping the command as its check. A rule that rep
 always shown at SessionStart, even when it is scoped."""
 
 import json
+import os
 import unittest
 
-from support import ProjectCase
+from support import ProjectCase, sync_on
 
 
 def context(r):
     return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else ""
 
 
-class Normalised(ProjectCase):
+class Visible(ProjectCase):
+    def visible_at_start(self):
+        """What a new session sees: SessionStart's context plus the project's CLAUDE.md."""
+        ctx = context(self.hook("SessionStart", {"source": "startup"}))
+        try:
+            with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+                return ctx + "\n" + f.read()
+        except OSError:
+            return ctx
+
+
+class Normalised(Visible):
     def save(self, text, *extra):
         r = self.cli("add", "--text", text, "--why", "lockfile", "--quote", text.lower(),
                      "--by", "person", *extra)
@@ -26,7 +38,7 @@ class Normalised(ProjectCase):
         self.assertEqual(rule["scope"]["commands"], [])
         self.assertEqual(rule["check"], {"tool": "Bash", "prefix": "npm"})
         self.assertIn("saved without --command", out)
-        self.assertIn("Use pnpm, not npm", context(self.hook("SessionStart", {"source": "startup"})))
+        self.assertIn("Use pnpm, not npm", self.visible_at_start())
 
     def test_choice_without_rejection_is_normalised_too(self):
         rid, _ = self.save("Use pnpm for every install", "--command", "pnpm")
@@ -49,15 +61,29 @@ class Normalised(ProjectCase):
         self.assertIn("this breaks rule", context(r))
 
 
-class ReplacingRuleShown(ProjectCase):
+class ReplacingRuleShown(Visible):
     def test_a_scoped_replacement_shows_at_session_start(self):
         old = self.add("Deploy with the deploy.sh script")
         r = self.cli("add", "--text", "In infra/, deploy with make deploy", "--why", "w",
                      "--quote", "q", "--by", "person", "--path", "infra/**", "--supersedes", old)
         self.assertEqual(r.returncode, 0, r.stderr)
-        ctx = context(self.hook("SessionStart", {"source": "startup"}))
+        ctx = self.visible_at_start()
         self.assertIn("In infra/, deploy with make deploy", ctx)
         self.assertNotIn("Deploy with the deploy.sh script", ctx)
+
+
+class WithTheWriteOn(Normalised):
+    """The same, with say-once writing its CLAUDE.md block (the default outside the old tests)."""
+
+    def setUp(self):
+        super(WithTheWriteOn, self).setUp()
+        sync_on(self)
+
+
+class ReplacingWithTheWriteOn(ReplacingRuleShown):
+    def setUp(self):
+        super(ReplacingWithTheWriteOn, self).setUp()
+        sync_on(self)
 
 
 if __name__ == "__main__":

@@ -14,4 +14,4 @@ Retire the rule with Bash:
 ```
 
 If no id was given, run `"${CLAUDE_PLUGIN_ROOT}/bin/say-once" list` first and ask which rule to
-retire. If the output prints a CLAUDE.md block, apply it with Edit to the project's own CLAUDE.md, so the person can accept it.
+retire. say-once updates its block in the project's own CLAUDE.md itself; only if the output asks you to apply a printed block, apply it with Edit to the project's own CLAUDE.md, so the person can accept it.

@@ -35,8 +35,12 @@ deletes `.tmp-*.json` files older than 60 seconds, rule files over 2 MiB and any
 is not a rule id. It removes symlinks (the link, never what it points to).
 
 **CLAUDE.md.** The managed block sits between `<!-- say-once:start -->` and `<!-- say-once:end -->`.
-It lists the newest 25 active rules that have no scope. When it should change, say-once prints the
-new block and Claude applies it with Edit (or Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
+It lists the newest 25 active rules that have no scope. say-once rewrites it itself whenever those
+rules change (after `add`, `why`, `forget`, `supersede`, `block`, when a rule ends, and at
+SessionStart): the first block is replaced in place, a second copy is removed, nothing outside the
+markers changes, the file keeps its mode, and a CLAUDE.md that is a link is never written through.
+With `SAY_ONCE_CLAUDE_MD=off`, say-once only prints the new block and Claude applies it with Edit (or
+Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
 beyond the newest 25 are given to Claude at SessionStart instead. It only ever points at the
 project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 

@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 
 from say_once import secrets, state
 
@@ -449,6 +450,105 @@ def in_block_on_disk(root: str, rule: dict[str, Any]) -> bool:
     lines = disk.splitlines()
     raw = rule_line(rule)
     return raw in lines or printed(raw, root) in lines
+
+
+SYNC_OFF_ENV = "SAY_ONCE_CLAUDE_MD"  # "off": the plugin leaves CLAUDE.md to Claude and the person
+WROTE = ("created", "appended", "replaced")
+
+
+def _block_spans(text):
+    """(start, end) of every managed block in `text`, markers included, in order."""
+    out, pos = [], 0
+    while True:
+        start = text.find(BLOCK_START, pos)
+        if start < 0:
+            return out
+        end = text.find(BLOCK_END, start)
+        if end < 0:
+            return out
+        out.append((start, end + len(BLOCK_END)))
+        pos = end + len(BLOCK_END)
+
+
+def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
+    """Write the managed block into <root>/CLAUDE.md so it holds the current unscoped rules
+    (ADR 0020). Returns "created", "appended" or "replaced" after a write, "off" when the person
+    turned it off (SAY_ONCE_CLAUDE_MD=off), "skipped" when the file is a link, not a regular file
+    or not UTF-8 text, and None when the file already holds this block.
+
+    Only the text between the markers changes: the first block is replaced in place and any later
+    copy is removed, so a rule line is never written twice. With no block on disk, one is added at
+    the end only when some rule belongs in it. The block is the printed (scrubbed) form, so no
+    .env value or secret shape reaches the file. A link is never written through."""
+    if os.environ.get(SYNC_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return "off"
+    path = os.path.join(root, "CLAUDE.md")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    except OSError:
+        return "skipped"
+    if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)):
+        return "skipped"
+    text = ""
+    if st is not None:
+        try:
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return "skipped"
+    block = printed_block(root, rules, env)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = block.replace("\n", newline)
+    spans = _block_spans(text)
+    if spans:
+        (first_start, first_end), rest = spans[0], spans[1:]
+        new = text[:first_start] + block
+        pos = first_end
+        for start, end in rest:
+            between = text[pos:start]
+            new += between.rstrip("\r\n") + newline if between.strip() else ""
+            pos = end
+            if text[pos:pos + len(newline)] == newline:
+                pos += len(newline)
+        new += text[pos:]
+        how = "replaced"
+    else:
+        if not block_rules(rules)[0]:
+            return None
+        body = text.rstrip("\r\n")
+        new = (body + newline + newline if body else "") + block + newline
+        how = "appended" if st is not None else "created"
+    if new == text:
+        return None
+    if st is not None:
+        mode = stat.S_IMODE(st.st_mode)
+    else:
+        mask = os.umask(0)
+        os.umask(mask)
+        mode = 0o666 & ~mask
+    _write_text(path, new, mode)
+    return how
+
+
+def _write_text(path, text, mode):
+    """Replace `path` with `text` byte for byte (no newline translation), all at once, with `mode`."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".say-once-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------- the store

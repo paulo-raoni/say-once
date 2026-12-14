@@ -134,6 +134,19 @@ def scrubbed(text, max_len=None):
 
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 
+# Gap 4 (ADR 0020): say-once now writes its block into CLAUDE.md itself. The tests written before
+# that check the mode where Claude applies the block, which the person keeps with
+# SAY_ONCE_CLAUDE_MD=off, so that mode is the default here. The tests of the write turn it on
+# (sync_on below). SAY_ONCE_TEST_CLAUDE_MD=on runs every test with the write on.
+os.environ["SAY_ONCE_CLAUDE_MD"] = os.environ.get("SAY_ONCE_TEST_CLAUDE_MD", "off")
+
+
+def sync_on(case):
+    """Turn the CLAUDE.md write on for one test (ProjectCase.setUp or a test method)."""
+    old = os.environ.get("SAY_ONCE_CLAUDE_MD")
+    os.environ["SAY_ONCE_CLAUDE_MD"] = "on"
+    case.addCleanup(os.environ.__setitem__, "SAY_ONCE_CLAUDE_MD", old if old is not None else "off")
+
 # SAY_ONCE_TEST_NO_GIT=1: every test project is a bare folder, no .git and no CLAUDE.md.
 NO_GIT = os.environ.get("SAY_ONCE_TEST_NO_GIT") == "1"
 # The git binary itself can be missing too (the python:3.9-slim image has none).

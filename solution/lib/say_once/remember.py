@@ -361,9 +361,24 @@ def replacing_lines(rules, env):
     return lines
 
 
-def block_report(store, root, rules=None, env=None):
-    """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
-    project's .env values when the caller already loaded them."""
+WROTE_BLOCK = ("say-once wrote this block into the project's own CLAUDE.md, at the project root, "
+               "between its markers: nothing to apply. Do not edit the block by hand; say-once "
+               "rewrites it whenever the rules change.")
+
+
+def sync(store, root, env=None):
+    """Bring the managed block in CLAUDE.md in step with the store (ADR 0020); never raises.
+    Returns what store.sync_block returned, or "skipped" on an error."""
+    try:
+        return store_mod.sync_block(root, store.list(), env)
+    except Exception:
+        return "skipped"
+
+
+def block_report(store, root, rules=None, env=None, synced=None):
+    """The lines that tell Claude about the managed block, scrubbed. `env` is the project's .env
+    values when the caller already loaded them. `synced` is what `sync` just did: after a write
+    the block is shown as written; otherwise (turned off, a link) Claude is told how to apply it."""
     rules = store.list() if rules is None else rules
     if env is None:
         env = secrets.load_env_values(root)
@@ -371,7 +386,9 @@ def block_report(store, root, rules=None, env=None):
     _, left_out = store_mod.block_rules(rules)
     lines = []
     claude_md = os.path.join(root, "CLAUDE.md")
-    if store_mod.block_matches(root, rules):
+    if synced in store_mod.WROTE:
+        lines.append(WROTE_BLOCK)
+    elif store_mod.block_matches(root, rules):
         if store_mod.block_on_disk(root) is None:
             lines.append("No rule belongs in the CLAUDE.md block; nothing to apply.")
         else:
@@ -385,7 +402,7 @@ def block_report(store, root, rules=None, env=None):
     else:
         lines.append("Replace the say-once block in the project's own CLAUDE.md, at the project "
                      "root (start to end marker), with this, using Edit:")
-    if secrets.SECRET in block:
+    if secrets.SECRET in block and synced not in store_mod.WROTE:
         lines.append("The %s marks in this block are deliberate: copy the block exactly as "
                      "printed, marks included." % secrets.SECRET)
     lines.append(block)
@@ -569,13 +586,16 @@ def cmd_add(argv, ctx):
              "`say-once forget <id>`:", cli=True))
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
+    synced = sync(store, ctx.root, env)
     if store_mod.is_global(rule):
         say(ctx, "This rule applies across this project, so it belongs in the project's own "
              "CLAUDE.md at the project root (next to .say-once/), never in ~/.claude/CLAUDE.md "
              "or a CLAUDE.md above the project.")
-        say(ctx, block_report(store, ctx.root, env=env))
+        say(ctx, block_report(store, ctx.root, env=env, synced=synced))
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
+        if synced in store_mod.WROTE:  # a replaced unscoped rule left the block
+            say(ctx, block_report(store, ctx.root, env=env, synced=synced))
     return 0
 
 
@@ -613,8 +633,9 @@ def cmd_why(argv, ctx):
     if store.last_hits:
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
+    synced = sync(store, ctx.root)
     if store_mod.is_global(rule):
-        say(ctx, block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root, synced=synced))
     return 0
 
 
@@ -663,7 +684,7 @@ def cmd_forget(argv, ctx):
         say(ctx, "rule %s already ended (%s: %s); nothing changed"
             % (a.id, rule["status"], scrub(reason, store.env_values)))
         if store_mod.in_block_on_disk(ctx.root, rule):
-            say(ctx, block_report(store, ctx.root))
+            say(ctx, block_report(store, ctx.root, synced=sync(store, ctx.root)))
         return 0
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
@@ -672,8 +693,10 @@ def cmd_forget(argv, ctx):
     except store_mod.RuleError as e:
         return fail(str(e))
     say(ctx, "retired %s" % a.id)
-    if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        say(ctx, block_report(store, ctx.root))
+    on_disk = store_mod.in_block_on_disk(ctx.root, rule)
+    synced = sync(store, ctx.root)
+    if was_shown or on_disk:
+        say(ctx, block_report(store, ctx.root, synced=synced))
     return 0
 
 
@@ -682,7 +705,7 @@ def cmd_block(argv, ctx):
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
     store = common.store(ctx)
-    say(ctx, block_report(store, ctx.root))
+    say(ctx, block_report(store, ctx.root, synced=sync(store, ctx.root)))
     return 0
 
 
@@ -767,6 +790,9 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
     replacing = replacing_lines(rules, secrets.load_env_values(ctx.root))
     if replacing:
         parts.append("\n".join(replacing))
+    # Written after the recall above: the session may have read CLAUDE.md before this hook, so a
+    # rule the write adds is still told once, here.
+    sync(store, ctx.root)
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
