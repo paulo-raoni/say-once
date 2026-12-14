@@ -29,7 +29,8 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0017](0017-merge-commits-only.md) | Accepted, 2026-12-04 | Each slice lands by its own pull request with a merge commit; never squash, rebase or force-push. |
 | [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
 | [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
-| [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |
+| [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0024 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |
 | [0021](0021-hooks-capture-unsaved-rules.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0023 | The prompt hook keeps a stated rule's words, who and when; the next SessionStart saves it if Claude did not. |
 | [0022](0022-absolute-rules-block-the-first-break.md) | Accepted, 2026-12-14 | A rule worded as never/always/forbidden with a check is a block from its save; softer rules keep two strikes. |
 | [0023](0023-captures-are-screened-and-settled.md) | Accepted, 2026-12-14 | A capture is saved only when it is safe, settled and a rule: a possible credential is never kept. |
+| [0024](0024-claude-md-markers-on-their-own-line.md) | Accepted, 2026-12-14 | The CLAUDE.md block is written only between markers on their own lines; a malformed block leaves the file untouched. |

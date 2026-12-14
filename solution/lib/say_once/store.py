@@ -397,20 +397,67 @@ def render_block(rules: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def block_on_disk(root: str) -> Optional[str]:
-    """The managed block in <root>/CLAUDE.md, markers included, or None."""
+_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def block_spans(text: str) -> tuple[list[tuple[int, int]], Optional[str]]:
+    """(spans, problem) for the managed blocks in `text` (review finding 4, ADR 0024).
+
+    A marker counts only when it stands on a line of its own (spaces around it allowed) outside a
+    fenced code block: one quoted inline, in backticks or in a fence, is text. Each span is (start,
+    end) of a well-formed block, markers included, in order. `problem` names the first malformed
+    marker (an end with no start, a start inside an open block, a start never closed) with its
+    line number; when it is set the caller must not write the file."""
+    spans, start, start_line, fence, pos = [], None, 0, None, 0
+    for number, line in enumerate(text.splitlines(True), 1):
+        bare = line.strip()
+        m = _FENCE.match(line)
+        if m:
+            if fence is None:
+                fence = m.group(1)
+            elif m.group(1) == fence:
+                fence = None
+        elif fence is None and bare == BLOCK_START:
+            if start is not None:
+                return spans, ("a second start marker on line %d inside the block opened on line %d"
+                               % (number, start_line))
+            start, start_line = pos + line.index(BLOCK_START), number
+        elif fence is None and bare == BLOCK_END:
+            if start is None:
+                return spans, "an end marker on line %d with no start marker before it" % number
+            spans.append((start, pos + line.index(BLOCK_END) + len(BLOCK_END)))
+            start = None
+        pos += len(line)
+    if start is not None:
+        return spans, "a start marker on line %d with no end marker after it" % start_line
+    return spans, None
+
+
+def _read_claude_md(root):
     try:
-        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
+        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8", newline="") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
         return None
-    start = text.find(BLOCK_START)
-    if start < 0:
+
+
+def block_problem(root: str) -> Optional[str]:
+    """What is malformed about the block markers in <root>/CLAUDE.md, or None."""
+    text = _read_claude_md(root)
+    return block_spans(text)[1] if text is not None else None
+
+
+def block_on_disk(root: str) -> Optional[str]:
+    """The managed block in <root>/CLAUDE.md, markers included, or None (also when the markers
+    are malformed: no block is taken as the one on disk then)."""
+    text = _read_claude_md(root)
+    if text is None:
         return None
-    end = text.find(BLOCK_END, start)
-    if end < 0:
+    spans, problem = block_spans(text)
+    if problem or not spans:
         return None
-    return text[start:end + len(BLOCK_END)]
+    start, end = spans[0]
+    return text[start:end]
 
 
 def _norm(block):
@@ -454,27 +501,15 @@ def in_block_on_disk(root: str, rule: dict[str, Any]) -> bool:
 
 SYNC_OFF_ENV = "SAY_ONCE_CLAUDE_MD"  # "off": the plugin leaves CLAUDE.md to Claude and the person
 WROTE = ("created", "appended", "replaced")
-
-
-def _block_spans(text):
-    """(start, end) of every managed block in `text`, markers included, in order."""
-    out, pos = [], 0
-    while True:
-        start = text.find(BLOCK_START, pos)
-        if start < 0:
-            return out
-        end = text.find(BLOCK_END, start)
-        if end < 0:
-            return out
-        out.append((start, end + len(BLOCK_END)))
-        pos = end + len(BLOCK_END)
+MALFORMED = "malformed"  # the markers are unmatched or nested: the file is left as it is
 
 
 def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
     """Write the managed block into <root>/CLAUDE.md so it holds the current unscoped rules
     (ADR 0020). Returns "created", "appended" or "replaced" after a write, "off" when the person
     turned it off (SAY_ONCE_CLAUDE_MD=off), "skipped" when the file is a link, not a regular file
-    or not UTF-8 text, and None when the file already holds this block.
+    or not UTF-8 text, MALFORMED when a marker is unmatched or nested (ADR 0024: the file is left
+    byte for byte; `block_problem` says which), and None when the file already holds this block.
 
     Only the text between the markers changes: the first block is replaced in place and any later
     copy is removed, so a rule line is never written twice. With no block on disk, one is added at
@@ -501,7 +536,9 @@ def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] 
     block = printed_block(root, rules, env)
     newline = "\r\n" if "\r\n" in text else "\n"
     block = block.replace("\n", newline)
-    spans = _block_spans(text)
+    spans, problem = block_spans(text)
+    if problem:
+        return MALFORMED
     if spans:
         (first_start, first_end), rest = spans[0], spans[1:]
         new = text[:first_start] + block

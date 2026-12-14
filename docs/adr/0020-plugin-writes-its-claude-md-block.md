@@ -1,6 +1,6 @@
 # 0020. The plugin writes its own block in the project's CLAUDE.md
 
-**Status:** Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
+**Status:** Amended 2026-12-14 by [ADR 0024](0024-claude-md-markers-on-their-own-line.md) (markers on their own line; a malformed block is never written). Before that: Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
 found after the hackathon), on branch `fix/capture-scope-tidy`. Supersedes [ADR 0012](0012-plugin-never-rewrites-claude-md.md),
 whose S8 part (nothing writes `~/.claude/CLAUDE.md`) still holds.
 

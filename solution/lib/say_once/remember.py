@@ -385,6 +385,18 @@ def replacing_lines(rules, env):
     return lines
 
 
+def malformed_line(problem):
+    """What to tell the person when the block markers in CLAUDE.md are malformed (ADR 0024)."""
+    return ("say-once did not write CLAUDE.md: its say-once markers are malformed (%s), so "
+            "say-once cannot tell where its block ends and the person's own text begins. Each "
+            "marker must stand on a line of its own, once: %s before the block and %s after it. "
+            "Tell the person, and do not edit the file for them: they repair it by putting the "
+            "missing marker back on a line of its own, or by deleting the stray marker (with the "
+            "old rule lines under it). The next say-once command or session start then writes "
+            "the block. The block as it should be:"
+            % (problem, store_mod.BLOCK_START, store_mod.BLOCK_END))
+
+
 WROTE_BLOCK = ("say-once wrote this block into the project's own CLAUDE.md, at the project root, "
                "between its markers: nothing to apply. Do not edit the block by hand; say-once "
                "rewrites it whenever the rules change.")
@@ -410,8 +422,11 @@ def block_report(store, root, rules=None, env=None, synced=None):
     _, left_out = store_mod.block_rules(rules)
     lines = []
     claude_md = os.path.join(root, "CLAUDE.md")
+    problem = store_mod.block_problem(root) if synced not in store_mod.WROTE else None
     if synced in store_mod.WROTE:
         lines.append(WROTE_BLOCK)
+    elif problem:
+        lines.append(malformed_line(problem))
     elif store_mod.block_matches(root, rules):
         if store_mod.block_on_disk(root) is None:
             lines.append("No rule belongs in the CLAUDE.md block; nothing to apply.")
@@ -842,7 +857,9 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
         parts.append("\n".join(replacing))
     # Written after the recall above: the session may have read CLAUDE.md before this hook, so a
     # rule the write adds is still told once, here.
-    sync(store, ctx.root)
+    if sync(store, ctx.root) == store_mod.MALFORMED:
+        parts.append(malformed_line(store_mod.block_problem(ctx.root) or "unmatched markers")
+                     .split(" The block as it should be:")[0])
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
