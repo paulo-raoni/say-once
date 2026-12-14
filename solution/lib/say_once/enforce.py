@@ -121,12 +121,57 @@ def strikes_to_block(rule, check=None):
     return 1 if is_hard(rule) and precise(rule, check) else STRIKES_TO_BLOCK
 
 
-# What a person says when a rule itself changes, and what they say for a one-off exception (which
-# never lifts a block: that is the person's own `/say-once:unblock`).
-_REPLACES = re.compile(r"\b(?:actually|instead|switch(?:ing)?|no\s+longer|any\s*more|go(?:ing)?\s+back|"
-                       r"change\s+of\s+plan|replac\w*|from\s+now\s+on|we\s+decided|we\s+agreed)\b", re.I)
+# What a person says for a one-off exception (which never lifts a block: that is the person's own
+# `/say-once:unblock`).
 _ONE_OFF = re.compile(r"\b(?:just\s+)?(?:this|one)\s+(?:once|time)\b|\bonly\s+once\b|\bfor\s+now\b|"
                       r"\btemporar\w*|\bjust\s+for\s+(?:this|today|now)\b|\bexception\b", re.I)
+
+
+# Review finding 7 (ADR 0025): only a lift or a contradiction lets Claude replace a block by wording.
+# "Instead of touching legacy, put the change in src/" shares a word with "Never edit legacy/" and
+# holds "instead", yet it repeats the rule.
+_CLAUSES = re.compile(r"[,;:!?]+|\.(?:\s|$)|\s+(?:and|but|so)\s+", re.I)
+_NEGATING = re.compile(
+    r"\b(?:never|not|no|don'?t|do\s+not|doesn'?t|won'?t|avoid|stop|skip|without|instead\s+of|"
+    r"rather\s+than|away\s+from|leave|alone|frozen|off[- ]limits|forbidden|banned|must\s+not|"
+    r"mustn'?t|can'?t|cannot|read-only)\b", re.I)
+_STRONG_LIFT = re.compile(
+    r"\b(?:no\s+longer|not\s+any\s*more|any\s*more|unblock\w*|lift\w*|retire\w*|supersed\w*|"
+    r"(?:drop|forget|remove|replace)\s+(?:the|that|this)\s+(?:\w+\s+)?rule)\b", re.I)
+_NEGATED_LIFT = re.compile(r"\b(?:never|don'?t|do\s+not|not)\s+(?:\w+\s+)?(?:unblock|lift|retire|"
+                           r"supersede|drop|forget|remove|replace)", re.I)
+_PERMITS = re.compile(r"\b(?:may|can|allowed|ok(?:ay)?\s+to|fine\s+to|feel\s+free|go\s+ahead|"
+                      r"freely|again|is\s+ours|we\s+own)\b", re.I)
+_DECIDES = re.compile(r"\b(?:from\s+now\s+on|we\s+use|we\s+decided|we\s+agreed|switch\w*\s+to|"
+                      r"go(?:ing)?\s+back\s+to|actually)\b", re.I)
+_RULE_NEGATIVE = re.compile(
+    r"\b(?:never|don'?t|do\s+not|no|not|avoid|forbidden|prohibited|banned|must\s+not|mustn'?t|"
+    r"off[- ]limits|frozen|alone|read-only)\b", re.I)
+
+
+def contradicts(prompt, rule):
+    """True when the prompt lifts or contradicts the rule (ADR 0022's supersede path, ADR 0025),
+    not when it repeats it: a clause that shares a word with the rule and names a lift ("no longer",
+    "lift the rule"), or, for a rule that forbids, permits the thing ("you may edit legacy/ again",
+    "from now on we use npm"), or, for a rule that requires, says not to do it."""
+    if not isinstance(prompt, str):
+        return False
+    prompt = prompt.replace("\u2019", "'")
+    text = str(rule.get("text") or "").replace("\u2019", "'")
+    ours = _content_words(text)
+    negative = bool(_RULE_NEGATIVE.search(text))
+    decides = bool(_DECIDES.search(prompt))
+    for clause in _CLAUSES.split(prompt):
+        if not clause or not (_content_words(clause) & ours):
+            continue
+        if _STRONG_LIFT.search(clause) and not _NEGATED_LIFT.search(clause):
+            return True
+        negated = bool(_NEGATING.search(clause))
+        if negative and not negated and (_PERMITS.search(clause) or decides):
+            return True
+        if not negative and negated and decides:
+            return True
+    return False
 
 
 def born_blocked(rule):
@@ -700,10 +745,11 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         # A block that comes from the wording alone was never broken: the person restating a
         # decision about it ("actually, we use npm again") lets Claude replace it. A block earned
         # by strikes still needs the person's own unblock.
-        if (remember.cue_strength(prompt) == "strong" or _REPLACES.search(prompt)) \
-                and not _ONE_OFF.search(prompt.replace("\u2019", "'")):
+        # Only a lift or a contradiction counts, never a prompt that repeats the rule ("Instead of
+        # touching legacy, put the change in src/"): review finding 7, ADR 0025.
+        if not _ONE_OFF.search(prompt.replace("\u2019", "'")):
             for rule in rules:
-                if born_blocked(rule) and words & _content_words(rule["text"]):
+                if born_blocked(rule) and contradicts(prompt, rule):
                     state.add_item(ctx, UNBLOCK_OK, rule["id"])
         if not _CUES.search(prompt.replace("’", "'")):
             return None

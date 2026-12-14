@@ -27,6 +27,16 @@ then refused `kubectl get pods` and `kubectl logs`.
 - **One strike only when precise.** An absolute blocks after one counted break only when its check
   is precise (`enforce.precise`): a path check, or a command prefix equal to every command the text
   forbids. Otherwise it keeps two strikes, like a softer rule.
+- **Only a lift or a contradiction lets Claude replace a block by wording (finding 7).** ADR 0022
+  let Claude supersede a block that came from the wording alone when the prompt held a strong cue or
+  a word such as "actually" or "instead" and shared one word with the rule. "Instead of touching
+  legacy, put the change in src/" passed that test for "Never edit anything in legacy/", although it
+  repeats the rule. Now a clause of the prompt that shares a word with the rule must lift it ("no
+  longer", "lift the rule"), or contradict it: permit what a forbidding rule forbids ("you may edit
+  legacy/ again", "from now on we use npm") in a clause with no negation, or, for a rule that
+  requires something, say not to do it after a decision cue. "instead of", "rather than", "away
+  from", "leave", "frozen" and other negations in the clause mean the prompt repeats the rule.
+  `enforce.contradicts` holds the test; a block earned by strikes still needs the person's unblock.
 
 ## Alternatives considered
 

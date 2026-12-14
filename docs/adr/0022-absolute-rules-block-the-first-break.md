@@ -19,7 +19,7 @@ never, always or forbidden was treated like a preference.
   "just this once" included.
 - Only the person lifts such a block (`/say-once:unblock <id>`), as before. A one-off request ("just
   this once", "for now", "temporarily") never lets Claude lift it.
-- A block that comes from the wording alone was never broken, so when the person restates a decision
+- A block that comes from the wording alone was never broken, so when the person restates a decision (since ADR 0025: only a lift or a contradiction, never a prompt that repeats the rule)
   about the rule (a strong cue or a replacing word such as "actually", "instead", "from now on", and
   a word the rule shares), Claude may replace it with `add --supersedes` or `supersede`. A block
   earned by strikes still needs the person's own unblock.
