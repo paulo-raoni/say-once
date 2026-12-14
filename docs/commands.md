@@ -8,7 +8,6 @@ Back to the [README](../README.md).
 | `say-once list [--all]` | List the rules; `--all` adds retired, expired, stale and superseded ones |
 | `say-once why <id> <reason>` | Set the reason of a saved rule; nothing else changes |
 | `say-once forget <id> [--why]` | Retire a rule; a rule that already ended is left as it is |
-| `say-once dismiss` | What the person said this session is not a rule: the words say-once kept are not saved when a later session starts |
 | `say-once supersede <old> --by <new>` | Mark a rule as replaced, and print the CLAUDE.md block |
 | `say-once strike <id> --path G [--forbid C] \| --command P [--why]` | Record that a rule was broken; the second strike makes it a block |
 | `say-once unblock <id> [--why]` | Lift a block; only the person asks for this |

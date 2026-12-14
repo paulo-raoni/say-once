@@ -47,11 +47,9 @@ project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 
 **The data folder.** It is `$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/` (`try-plugin` and
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
-project gets a subfolder named by a hash of its path. It holds `captured.json` (the sentences of a
-prompt that stated a rule, with who and when, until the session saves a rule or runs `dismiss`, and the ids of sessions that ended, so a later session saves only an ended session's words; never
-written when the scrubber finds anything in them, or when they may hold a credential: a credential
-word or a word that looks like a value, ADR 0023), `session-<id>.json` state and
-`session-<id>.lock` lock files (and `usage.lock`, `written.lock` and `captured.lock`). The session state holds ids,
+project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
+`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). No file holds the words of a
+prompt: the prompt hook only reminds Claude to save a rule (ADR 0026). The session state holds ids,
 counters and hashes, at most 64 characters a value. The folder also holds `storewatch.json` (the
 rule fingerprints, a file of its own, not part of any session's state),
 `usage.json` (when sessions started, and

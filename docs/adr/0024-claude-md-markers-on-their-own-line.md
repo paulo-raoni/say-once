@@ -1,6 +1,6 @@
 # 0024. The CLAUDE.md block is written only between well-formed markers
 
-**Status:** Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`,
+**Status:** Amended 2026-12-14 by [ADR 0026](0026-hooks-remind-claude-saves.md) (fences are read as CommonMark reads them; an unclosed fence or a marker indented by four spaces is never taken as the block). Before that: Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`,
 finding 4). Amends [ADR 0020](0020-plugin-writes-its-claude-md-block.md).
 
 ## Context

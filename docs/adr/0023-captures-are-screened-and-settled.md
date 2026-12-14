@@ -1,6 +1,6 @@
 # 0023. A capture is saved only when it is safe, settled and a rule
 
-**Status:** Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`, which
+**Status:** Superseded 2026-12-14 by [ADR 0026](0026-hooks-remind-claude-saves.md) (auto-capture removed; the CLAUDE.md lock stays). Before that: Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`, which
 returned REWORK). Amends [ADR 0021](0021-hooks-capture-unsaved-rules.md).
 
 ## Context

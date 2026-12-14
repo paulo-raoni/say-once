@@ -1,6 +1,6 @@
 # 0025. A first break blocks only through a check that names exactly what is forbidden
 
-**Status:** Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`,
+**Status:** Amended 2026-12-14 by [ADR 0026](0026-hooks-remind-claude-saves.md) (a qualified command is not precise; a permission must name the forbidden action). Before that: Accepted, 2026-12-14, by the owner (the review of branch `fix/capture-scope-tidy`,
 findings 5 and 7). Amends [ADR 0022](0022-absolute-rules-block-the-first-break.md).
 
 ## Context

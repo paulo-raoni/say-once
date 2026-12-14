@@ -13,7 +13,7 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0001](0001-no-model-or-network-calls.md) | Accepted, 2026-12-04 | No model calls and no network calls: Claude in the session does the language work. |
 | [0002](0002-python-stdlib-runtime.md) | Accepted, 2026-12-04 | Python 3.9 standard library, no dependencies, over Node, bash or perl. |
 | [0003](0003-one-json-file-per-rule-committed.md) | Accepted, 2026-12-04 | One JSON file per rule in `.say-once/rules/`, committed in the project. |
-| [0004](0004-hooks-notice-claude-writes.md) | Accepted, 2026-12-04 | Hooks notice, Claude writes, through one guarded and scrubbed write path. |
+| [0004](0004-hooks-notice-claude-writes.md) | Accepted, 2026-12-04; amended by 0021, restored 2026-12-14 by 0026 | Hooks notice, Claude writes, through one guarded and scrubbed write path. |
 | [0005](0005-secret-policy.md) | Accepted, 2026-12-04 | Exact `.env` values, known token shapes and random-looking strings are guaranteed; prose is best effort. |
 | [0006](0006-env-value-rules.md) | Accepted, 2026-12-04 | Which `.env` values are redacted, and which harmless values are kept. |
 | [0007](0007-commit-hashes-redacted-unless-confirmed.md) | Accepted, 2026-12-05 | Commit hashes stay redacted unless git confirms a commit in this repo (not built yet). |
@@ -30,8 +30,9 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0018](0018-hooks-polyglot-line.md) | Accepted, 2026-12-06 | Every hook command is one line read by both sh and PowerShell, so a missing Git Bash on Windows cannot block a tool call. |
 | [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
 | [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0024 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |
-| [0021](0021-hooks-capture-unsaved-rules.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0023 | The prompt hook keeps a stated rule's words, who and when; the next SessionStart saves it if Claude did not. |
+| [0021](0021-hooks-capture-unsaved-rules.md) | Superseded 2026-12-14 by 0026 | The prompt hook keeps a stated rule's words, who and when; the next SessionStart saves it if Claude did not. |
 | [0022](0022-absolute-rules-block-the-first-break.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0025 | A rule worded as never/always/forbidden with a check is a block from its save; softer rules keep two strikes. |
-| [0023](0023-captures-are-screened-and-settled.md) | Accepted, 2026-12-14 | A capture is saved only when it is safe, settled and a rule: a possible credential is never kept. |
-| [0024](0024-claude-md-markers-on-their-own-line.md) | Accepted, 2026-12-14 | The CLAUDE.md block is written only between markers on their own lines; a malformed block leaves the file untouched. |
-| [0025](0025-first-break-blocks-only-a-precise-check.md) | Accepted, 2026-12-14 | `add` gives a command rule no check; an absolute blocks on its first break only through a check that names exactly what it forbids. |
+| [0023](0023-captures-are-screened-and-settled.md) | Superseded 2026-12-14 by 0026 | A capture is saved only when it is safe, settled and a rule: a possible credential is never kept. |
+| [0024](0024-claude-md-markers-on-their-own-line.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0026 | The CLAUDE.md block is written only between markers on their own lines; a malformed block leaves the file untouched. |
+| [0025](0025-first-break-blocks-only-a-precise-check.md) | Accepted, 2026-12-14; amended 2026-12-14 by 0026 | `add` gives a command rule no check; an absolute blocks on its first break only through a check that names exactly what it forbids. |
+| [0026](0026-hooks-remind-claude-saves.md) | Accepted, 2026-12-14 | The hooks only remind; Claude decides what to save. No auto-capture, no promotion, no `dismiss`. |

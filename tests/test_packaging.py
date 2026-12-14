@@ -11,9 +11,9 @@ import unittest
 import support
 from support import BIN, REPO, SOLUTION, clean_env
 
-# SessionEnd: a session's captures wait for it to end (ADR 0023).
+# No SessionEnd: say-once keeps no prompt words for a session to settle (ADR 0026).
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-          "PostToolUseFailure", "Stop", "SessionEnd")
+          "PostToolUseFailure", "Stop")
 
 
 def python_files():

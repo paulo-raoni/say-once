@@ -1,6 +1,6 @@
 # 0021. A rule the person stated is captured by the hook and saved if Claude does not
 
-**Status:** Amended 2026-12-14 by [ADR 0023](0023-captures-are-screened-and-settled.md). Before that: Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
+**Status:** Superseded 2026-12-14 by [ADR 0026](0026-hooks-remind-claude-saves.md) (the hooks only remind). Before that: Amended 2026-12-14 by [ADR 0023](0023-captures-are-screened-and-settled.md). Before that: Accepted, 2026-12-14, by the owner (the fix task for the gaps a multi-session comparison
 found after the hackathon), on branch `fix/capture-scope-tidy`. Amends [ADR 0004](0004-hooks-notice-claude-writes.md):
 the hooks still never decide what a rule means, but one now saves the person's own words.
 

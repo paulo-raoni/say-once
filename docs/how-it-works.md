@@ -48,9 +48,10 @@ A line you already wrote in CLAUDE.md, such as "Never edit `generated/`", takes 
 | 5. Keep CLAUDE.md short | "Actually, use yarn" after a pnpm rule: say-once points at the contradiction and the old rule is superseded, so CLAUDE.md holds one line, not two. |
 | 6. Block a rule that keeps being broken | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
 
-Hooks run for seven events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
-PostToolUseFailure, Stop and SessionEnd (it only marks the session ended, so the words it kept can
-be saved by a later session: [ADR 0023](adr/0023-captures-are-screened-and-settled.md)). The skill
+Hooks run for six events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+PostToolUseFailure and Stop. The hooks never save a rule themselves: when a prompt states a rule,
+the prompt hook reminds Claude to save it, and the Stop hook asks once more if nothing was saved
+([ADR 0026](adr/0026-hooks-remind-claude-saves.md)). The skill
 `solution/skills/say-once/SKILL.md` tells Claude how to turn what you say into a rule.
 
 ### 1. Remember: who, when and why

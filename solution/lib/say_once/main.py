@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 MODULES = ("guard", "expire", "remember", "scope", "failures", "enforce", "allow", "tidy", "store", "backstop")
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-          "PostToolUseFailure", "Stop", "SessionEnd")
+          "PostToolUseFailure", "Stop")
 _ALLOW = ("al", "low")  # a tuple: secrets.own_text reads string constants, not these words
 CONTEXT_MAX = 8000
 REASON_MAX = 4000
