@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from support import UUID, ProjectCase
+from support import UUID, ProjectCase, sync_off
 
 from say_once import allow, main, paths
 
@@ -373,7 +373,16 @@ class RuleTextIsNeverRewritten(ProjectCase):
     def test_block_unchanged(self):
         self.assertUnchanged(self.cli("block").stdout)
 
+    def test_the_block_written_at_session_start_is_unchanged(self):
+        r = self.hook("SessionStart", {"source": "startup"}, CLAUDE_PLUGIN_ROOT=ROOT)
+        ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`%s add --text" % ('"%s"' % FULL), ctx)
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertUnchanged(f.read())
+
     def test_session_start_context_unchanged_but_the_hint_is_spelled_out(self):
+        sync_off(self)  # the opt-out: the rule is recalled in the context
+        os.remove(os.path.join(self.proj, "CLAUDE.md"))  # setUp's add wrote the block
         for source in ("startup",):
             r = self.hook("SessionStart", {"source": source}, CLAUDE_PLUGIN_ROOT=ROOT)
             ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]

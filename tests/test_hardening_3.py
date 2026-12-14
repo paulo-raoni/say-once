@@ -11,7 +11,7 @@ import time
 import unittest
 
 import support
-from support import ProjectCase
+from support import ProjectCase, sync_off
 
 from test_hooks import context
 
@@ -64,6 +64,7 @@ class Item1RedactedReason(BlockCase):
         self.assertNotIn("differs from the store", ctx)
 
     def test_both_rules_and_a_later_add(self):
+        sync_off(self)  # the person applies the printed block (SAY_ONCE_CLAUDE_MD=off)
         self.add_rule(*API_RULE)
         self.add_rule(*PASSWORD_RULE)
         self.apply_block()
@@ -72,6 +73,7 @@ class Item1RedactedReason(BlockCase):
         self.assertIn("Replace the say-once block", self.cli("block").stdout)
 
     def test_forget_a_rule_left_out_of_the_block_prints_the_report(self):
+        sync_off(self)  # the person applies the printed block (SAY_ONCE_CLAUDE_MD=off)
         rule_id = self.add_rule(*API_RULE)
         path = os.path.join(self.proj, ".say-once", "rules", rule_id + ".json")
         with open(path) as f:
@@ -92,8 +94,21 @@ class Item1RedactedReason(BlockCase):
         self.assertIn("retired", out)
         self.assertIn(MARK, out)
 
+    def test_hand_edited_reason_is_written_back(self):
+        self.add_rule(*API_RULE)
+        path = os.path.join(self.proj, "CLAUDE.md")
+        with open(path, encoding="utf-8") as f:
+            written = f.read()
+        self.assertIn("(why: [secret] injects", written)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(written.replace("(why: [secret] injects", "(why: [secret] reads"))
+        self.start()
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), written)
+
     def test_hand_edited_reason_still_differs(self):
         """Passes on main by design: a hand edit cannot hide behind [secret]."""
+        sync_off(self)  # a hand edit is reported, not rewritten, only with the opt-out
         rule_id = self.add_rule(*API_RULE)
         self.apply_block()
         block = self.printed_block()

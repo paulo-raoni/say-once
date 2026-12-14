@@ -40,3 +40,5 @@ copy a block.
 - The person no longer accepts each block change in the UI; the opt-out restores that.
 - The tests written for ADR 0012 run with the opt-out (`tests/support.py`); the tests of the write
   turn it on. `SAY_ONCE_TEST_CLAUDE_MD=on` runs every test with the write on.
+- Amended (review finding 6): the suite now runs with the write on, as shipped; the tests
+  that check the opt-out call `sync_off`, and `SAY_ONCE_TEST_CLAUDE_MD` is gone.

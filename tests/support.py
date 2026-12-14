@@ -134,32 +134,40 @@ def scrubbed(text, max_len=None):
 
 UUID = "123e4567-e89b-42d3-a456-426614174000"
 
-# Gap 4 (ADR 0020): say-once now writes its block into CLAUDE.md itself. The tests written before
-# that check the mode where Claude applies the block, which the person keeps with
-# SAY_ONCE_CLAUDE_MD=off, so that mode is the default here. The tests of the write turn it on
-# (sync_on below). SAY_ONCE_TEST_CLAUDE_MD=on runs every test with the write on.
-os.environ["SAY_ONCE_CLAUDE_MD"] = os.environ.get("SAY_ONCE_TEST_CLAUDE_MD", "off")
+# Review finding 6: the suite runs with the options as shipped. SAY_ONCE_CLAUDE_MD (ADR 0020: say-once
+# writes its CLAUDE.md block) and SAY_ONCE_HARD_RULES (ADR 0022, 0025: an absolute rule with a
+# precise check blocks its first break) are on unless a person turns them off, so neither is set
+# here; an outer value is cleared so a developer's own setting cannot change what the tests check.
+# The opt-outs are checked by the tests that name them, through sync_off and hard_off below.
+for _var in ("SAY_ONCE_CLAUDE_MD", "SAY_ONCE_HARD_RULES"):
+    os.environ.pop(_var, None)
 
 
-# Gap 6 (ADR 0022): a rule worded as never/always/forbidden blocks its first break. The tests written
-# before that check the two-strike flow (ADR 0010) with such rules, which the person keeps with
-# SAY_ONCE_HARD_RULES=off, so that is the default here; the tests of the new rule turn it on
-# (hard_on below). SAY_ONCE_TEST_HARD_RULES=on runs every test with it on.
-os.environ["SAY_ONCE_HARD_RULES"] = os.environ.get("SAY_ONCE_TEST_HARD_RULES", "off")
+def _setting(case, var, value):
+    old = os.environ.get(var)
+    os.environ[var] = value
+    case.addCleanup(lambda: os.environ.pop(var, None) if old is None
+                    else os.environ.__setitem__(var, old))
 
 
 def hard_on(case):
-    """Turn first-break blocks on for one test."""
-    old = os.environ.get("SAY_ONCE_HARD_RULES")
-    os.environ["SAY_ONCE_HARD_RULES"] = "on"
-    case.addCleanup(os.environ.__setitem__, "SAY_ONCE_HARD_RULES", old if old is not None else "off")
+    """First-break blocks on for one test (the shipped value, stated where a test depends on it)."""
+    _setting(case, "SAY_ONCE_HARD_RULES", "on")
+
+
+def hard_off(case):
+    """The opt-out SAY_ONCE_HARD_RULES=off for one test: every rule takes two strikes (ADR 0010)."""
+    _setting(case, "SAY_ONCE_HARD_RULES", "off")
 
 
 def sync_on(case):
-    """Turn the CLAUDE.md write on for one test (ProjectCase.setUp or a test method)."""
-    old = os.environ.get("SAY_ONCE_CLAUDE_MD")
-    os.environ["SAY_ONCE_CLAUDE_MD"] = "on"
-    case.addCleanup(os.environ.__setitem__, "SAY_ONCE_CLAUDE_MD", old if old is not None else "off")
+    """The CLAUDE.md write on for one test (the shipped value)."""
+    _setting(case, "SAY_ONCE_CLAUDE_MD", "on")
+
+
+def sync_off(case):
+    """The opt-out SAY_ONCE_CLAUDE_MD=off for one test: Claude applies the printed block (ADR 0012)."""
+    _setting(case, "SAY_ONCE_CLAUDE_MD", "off")
 
 # SAY_ONCE_TEST_NO_GIT=1: every test project is a bare folder, no .git and no CLAUDE.md.
 NO_GIT = os.environ.get("SAY_ONCE_TEST_NO_GIT") == "1"

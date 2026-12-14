@@ -236,7 +236,22 @@ class Cache(ProjectCase):
 class WholeSessionStart(ProjectCase):
     git = True
 
+    def test_session_start_output_with_an_ended_rule_shipped(self):
+        rid = self.add("Use the old API", "--until-date", "2020-01-01")
+        other = self.add("Run make test")
+        out = json.loads(self.hook("SessionStart", {"source": "startup"}).stdout)
+        text = out["hookSpecificOutput"]["additionalContext"]
+        cut = EXPECTED.index("\n\nAgreed rules")
+        self.assertEqual(text, EXPECTED[:cut])  # the recall lives in CLAUDE.md
+        self.assertEqual(self.read_rule(rid)["status"], "expired")
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            block = f.read()
+        self.assertIn("- Run make test (why: the npm script is broken;", block)
+        self.assertNotIn("Use the old API", block)
+        self.assertNotIn(other, text)
+
     def test_session_start_output_with_an_ended_rule_equals_mains(self):
+        support.sync_off(self)  # byte for byte what main prints with the opt-out
         rid = self.add("Use the old API", "--until-date", "2020-01-01")
         other = self.add("Run make test")
         out = json.loads(self.hook("SessionStart", {"source": "startup"}).stdout)

@@ -5,7 +5,7 @@ import unittest
 
 import os
 
-from support import UUID, ProjectCase, gh_token
+from support import UUID, ProjectCase, gh_token, sync_off
 
 HEAD = "Rules that apply when these topics come up"
 
@@ -124,6 +124,7 @@ class KeywordRules(ProjectCase):
         self.assertNotIn("\n\n## ", ctx)
 
     def test_nothing_after_the_list_is_lost(self):
+        sync_off(self)  # only the recall in the context can grow this long
         from say_once import main, remember
         for i in range(25):
             self.add("Plain convention number %02d " % i + "z" * 135)

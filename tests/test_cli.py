@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 import support
-from support import ProjectCase, clean_env, gh_token, tokens
+from support import ProjectCase, clean_env, gh_token, sync_off, tokens
 
 
 class AddAttacks(ProjectCase):
@@ -131,7 +131,16 @@ class AddBehaviour(ProjectCase):
         self.assertEqual(rule["status"], "active")
         self.assertRegex(rule["said_at"], r"Z$")
 
+    def test_global_rule_is_written_into_claude_md(self):
+        r = self.cli("add", "--text", "Use make test", "--quote", "q", "--by", "person")
+        self.assertIn("say-once wrote this block", r.stdout)
+        with open(os.path.join(self.proj, "CLAUDE.md")) as f:
+            text = f.read()
+        self.assertIn("<!-- say-once:start -->", text)
+        self.assertIn("- Use make test (why: not given; the person,", text)
+
     def test_global_rule_prints_block(self):
+        sync_off(self)  # the opt-out SAY_ONCE_CLAUDE_MD=off: Claude applies the printed block
         r = self.cli("add", "--text", "Use make test", "--quote", "q", "--by", "person")
         self.assertIn("CLAUDE.md does not exist: create it with Write", r.stdout)
         self.assertIn("<!-- say-once:start -->", r.stdout)

@@ -40,3 +40,6 @@ never, always or forbidden was treated like a preference.
 - An absolute rule saved with a wrong scope is refused at once; the person lifts or forgets it.
 - The tests written for ADR 0010 run with the switch off (`tests/support.py`); the tests of this
   record turn it on. `SAY_ONCE_TEST_HARD_RULES=on` runs every test with it on.
+- Amended (review finding 6): the suite now runs with the switch on, as shipped; the tests
+  that check the two-strike flow with an absolute rule call `hard_off`, and
+  `SAY_ONCE_TEST_HARD_RULES` is gone.

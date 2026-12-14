@@ -326,6 +326,17 @@ class Item4RecallAndListStayRight(support.ProjectCase):
                      "--quote", "q", "--by", "person")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("(why: CI injects it at deploy", self.cli("list").stdout)
+        self.hook("SessionStart", {"source": "startup"})
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            block = f.read()  # the shipped recall; the block masks "CI" as it did on main
+        self.assertIn("- Never print the token (why: ", block)
+        self.assertIn("injects it at deploy", block)
+
+    def test_recall_with_the_opt_out(self):
+        support.sync_off(self)  # with the opt-out the recall is in the context
+        r = self.cli("add", "--text", "Never print the token", "--why", "CI injects it at deploy",
+                     "--quote", "q", "--by", "person")
+        self.assertEqual(r.returncode, 0, r.stderr)
         out = _out(self.hook("SessionStart", {"source": "startup"}))
         self.assertIn("(why: CI injects it at deploy", out.get("additionalContext", ""))
 
