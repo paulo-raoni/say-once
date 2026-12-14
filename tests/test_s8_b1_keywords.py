@@ -37,6 +37,22 @@ class KeywordRules(ProjectCase):
         for word in ("snake_case", "npm publish", "Path and word rule", HEAD):
             self.assertNotIn(word, ctx)
 
+    def test_a_tool_choice_is_unscoped_and_never_a_topic_line(self):
+        # Review finding 10: the pnpm case back as an assertion. "Use pnpm here" with --command npm
+        # is a project-wide tool choice (gap 2): saved unscoped, it reaches the session at start as
+        # an agreed rule, never as a topic line.
+        rid = self.add("Use pnpm here", "--command", "npm")
+        self.assertEqual(self.read_rule(rid)["scope"]["commands"], [])
+        ctx = start(self)
+        claude_md = os.path.join(self.proj, "CLAUDE.md")
+        on_disk = ""
+        if os.path.exists(claude_md):
+            with open(claude_md, encoding="utf-8") as f:
+                on_disk = f.read()
+        # Shown at start, or written into the CLAUDE.md block (ADR 0020) that the session reads.
+        self.assertTrue("- Use pnpm here" in ctx or "- Use pnpm here" in on_disk, (ctx, on_disk))
+        self.assertNotIn(HEAD, ctx)
+
     def test_unscoped_rule_is_not_in_the_topic_list(self):
         self.add("Run the tests with make test")
         self.assertNotIn(HEAD, start(self))

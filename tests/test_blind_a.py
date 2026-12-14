@@ -178,6 +178,18 @@ class BlockReport(Fast):
         self.assertIn("No rule belongs in the CLAUDE.md block; nothing to apply.", out)
         self.assertNotIn("already holds", out)
 
+    def test_a_tool_choice_belongs_in_the_block(self):
+        # Review finding 10: the pnpm case back as an assertion. "Use pnpm for installs" with
+        # --command pnpm is a project-wide tool choice (gap 2), so it is saved unscoped and the
+        # block holds it: never "No rule belongs in the CLAUDE.md block".
+        self.write("CLAUDE.md", "# P\n\nUse npm for installs.\n")
+        rid = self.fast("add", "--text", "Use pnpm for installs", "--quote", "q", "--by", "person",
+                        "--command", "pnpm").stdout.split()[1]
+        self.assertEqual(self.read_rule(rid)["scope"]["commands"], [])
+        out = self.fast("block").stdout
+        self.assertNotIn("No rule belongs in the CLAUDE.md block", out)
+        self.assertIn("- Use pnpm for installs (why:", out)
+
     def test_old_line_inside_markers_is_still_replaced(self):
         self.write("CLAUDE.md", "# P\n\n<!-- say-once:start -->\n## Agreed rules\n\n"
                    "- Use npm for installs. (why: x; the person, 2026-01-01)\n"
