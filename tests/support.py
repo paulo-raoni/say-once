@@ -141,6 +141,20 @@ UUID = "123e4567-e89b-42d3-a456-426614174000"
 os.environ["SAY_ONCE_CLAUDE_MD"] = os.environ.get("SAY_ONCE_TEST_CLAUDE_MD", "off")
 
 
+# Gap 6 (ADR 0022): a rule worded as never/always/forbidden blocks its first break. The tests written
+# before that check the two-strike flow (ADR 0010) with such rules, which the person keeps with
+# SAY_ONCE_HARD_RULES=off, so that is the default here; the tests of the new rule turn it on
+# (hard_on below). SAY_ONCE_TEST_HARD_RULES=on runs every test with it on.
+os.environ["SAY_ONCE_HARD_RULES"] = os.environ.get("SAY_ONCE_TEST_HARD_RULES", "off")
+
+
+def hard_on(case):
+    """Turn first-break blocks on for one test."""
+    old = os.environ.get("SAY_ONCE_HARD_RULES")
+    os.environ["SAY_ONCE_HARD_RULES"] = "on"
+    case.addCleanup(os.environ.__setitem__, "SAY_ONCE_HARD_RULES", old if old is not None else "off")
+
+
 def sync_on(case):
     """Turn the CLAUDE.md write on for one test (ProjectCase.setUp or a test method)."""
     old = os.environ.get("SAY_ONCE_CLAUDE_MD")

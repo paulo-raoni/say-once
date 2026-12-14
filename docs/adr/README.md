@@ -19,7 +19,7 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0007](0007-commit-hashes-redacted-unless-confirmed.md) | Accepted, 2026-12-05 | Commit hashes stay redacted unless git confirms a commit in this repo (not built yet). |
 | [0008](0008-failures-keep-signature-only.md) | Accepted, 2026-12-04 | A failed command keeps only its scrubbed signature, never its output. |
 | [0009](0009-refuse-once.md) | Accepted, 2026-12-04; amended 2026-12-05 | Refuse once, narrowly, with the rule and its why. |
-| [0010](0010-two-strikes-become-a-block.md) | Accepted, 2026-12-04; extended 2026-12-05 | Remind first; two strikes make a block that only the person lifts. |
+| [0010](0010-two-strikes-become-a-block.md) | Accepted, 2026-12-04; extended 2026-12-05; amended 2026-12-14 by 0022 | Remind first; two strikes make a block that only the person lifts. |
 | [0011](0011-stop-backstop-once-per-turn.md) | Accepted, 2026-12-04 | The Stop backstop blocks at most once per turn, only on a strong cue. |
 | [0012](0012-plugin-never-rewrites-claude-md.md) | Superseded 2026-12-14 by 0020 | The plugin never rewrites CLAUDE.md itself; Claude applies, the person accepts. |
 | [0013](0013-scoped-rules-only-in-say-once.md) | Accepted, 2026-12-04 | Scoped rules live only in `.say-once/`, never as `.claude/rules` files. |
@@ -31,3 +31,4 @@ and landing session, which decided some forks while the owner was away (each ADR
 | [0019](0019-one-python-launch-per-call.md) | Accepted, 2026-12-07 | The wrapper starts Python once per call; a too-old Python hands back to the wrapper, and a crashing one is no longer skipped. |
 | [0020](0020-plugin-writes-its-claude-md-block.md) | Accepted, 2026-12-14 | The plugin writes its own managed block in the project's CLAUDE.md, in place; `SAY_ONCE_CLAUDE_MD=off` keeps 0012. |
 | [0021](0021-hooks-capture-unsaved-rules.md) | Accepted, 2026-12-14 | The prompt hook keeps a stated rule's words, who and when; the next SessionStart saves it if Claude did not. |
+| [0022](0022-absolute-rules-block-the-first-break.md) | Accepted, 2026-12-14 | A rule worded as never/always/forbidden with a check is a block from its save; softer rules keep two strikes. |

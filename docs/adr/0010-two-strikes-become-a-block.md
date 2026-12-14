@@ -1,6 +1,7 @@
 # 0010. Remind first, block after two strikes, and only the person lifts it
 
-**Status:** Accepted, 2026-12-04, by the author in the design (with the critique's changes) and in
+**Status:** Amended 2026-12-14 by [ADR 0022](0022-absolute-rules-block-the-first-break.md): two strikes now hold
+only for softer rules. Before that: Accepted, 2026-12-04, by the author in the design (with the critique's changes) and in
 the S4 slice the owner's plan set out. Extended 2026-12-05 by the owner: strikes without a
 complaint.
 

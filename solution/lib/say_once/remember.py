@@ -268,6 +268,26 @@ def _tool_tokens(text):
     return out
 
 
+def folder_check(ctx, text):
+    """The check of an unscoped rule that forbids changing a project folder its text names
+    ("Never touch legacy/"): `{"tool": "Edit", "glob": "legacy/**"}`, or None. Only a folder that
+    exists inside the project counts, and only when the text forbids changing it (enforce)."""
+    from say_once import enforce  # lazy: enforce imports this module (cycle kept)
+    root = os.path.realpath(ctx.root)
+    for raw, quoted in _anchor_candidates(text):
+        tok = expire.path_token(ctx, raw, quoted)
+        if not tok:
+            continue
+        rel = paths.to_rule_form(os.path.normpath(tok)).rstrip("/")
+        real = os.path.realpath(os.path.join(ctx.root, rel))
+        if not rel or not real.startswith(root + os.sep) or not os.path.isdir(real):
+            continue
+        check = enforce.derive_check({"text": text, "scope": {"paths": [rel + "/**"]}})
+        if check:
+            return check
+    return None
+
+
 def convention_commands(text, commands):
     """The `--command` scopes to drop because the rule is a project-wide tool choice (gap 2).
 
@@ -526,6 +546,8 @@ def cmd_add(argv, ctx):
                 {"text": a.text, "scope": {"paths": [], "commands": dropped, "keywords": []},
                  "check": None})
         a.command = [c for c in a.command if c not in dropped]
+    if check is None and not (a.path or a.command or a.keyword) and enforce.is_hard({"text": a.text}):
+        check = folder_check(ctx, a.text)  # "never touch legacy/" saved with no --path (gap 6)
     probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
                                        "keywords": a.keyword}, "check": check}
     derived = check or enforce.derive_command_check(probe) or enforce.derive_check(probe)
@@ -563,8 +585,23 @@ def cmd_add(argv, ctx):
             rule = store.update(rule["id"], {"check": check})
         except store_mod.RuleError:
             pass
+    born_block = False
+    if enforce.is_hard(rule):
+        # Worded as never, always or forbidden (gap 6): with a check, the rule is a block now,
+        # so the first call that breaks it is refused, "just this once" included.
+        hard_check = rule.get("check") or enforce.derive_command_check(rule)
+        if hard_check:
+            try:
+                rule = store.update(rule["id"], {"check": hard_check, "mode": "block"})
+                born_block = True
+            except store_mod.RuleError:
+                pass
 
     say(ctx, "saved %s" % rule["id"])
+    if born_block:
+        say(ctx, "This rule is worded as never, always or forbidden, so it is a block: a call "
+            "that breaks it is refused from the first time, and only the person can lift that, "
+            "by typing `/say-once:unblock %s`." % rule["id"])
     if dropped:
         say(ctx, "saved without --command %s: the rule picks a tool for the whole project, so it "
             "applies everywhere and shows at every session start%s."

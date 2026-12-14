@@ -38,7 +38,7 @@ ANNOUNCED = "announced"    # ids whose block was announced this session
 UNBLOCK_OK = "unblock_ok"  # ids the person asked to lift this turn
 NAMED = "named"            # ids the person's prompt named this turn
 
-STRIKES_TO_BLOCK = 2
+STRIKES_TO_BLOCK = 2  # a softer preference; a rule worded as never/always/forbidden takes 1
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 LIFT_VERBS = ("unblock", "forget", "supersede")
 _LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
@@ -79,6 +79,41 @@ LIFT_REFUSAL = ("say-once: only the person can lift a block. Rule %s is blocked:
 
 def _env(ctx):
     return secrets.load_env_values(ctx.root)
+
+
+# A rule worded as an absolute (gap 6): its first break is refused, not a strike of two.
+_HARD = re.compile(
+    r"\b(?:never|always|forbidden|forbid|prohibited|banned|must\s+not|mustn'?t|not\s+allowed|"
+    r"under\s+no\s+circumstances|off[- ]limits)\b", re.I)
+
+
+HARD_OFF_ENV = "SAY_ONCE_HARD_RULES"  # "off": every rule takes two strikes, as before gap 6
+
+
+def is_hard(rule):
+    """True when the rule's text says never, always, forbidden, must not ... (not a preference).
+    Always False when the person set SAY_ONCE_HARD_RULES=off."""
+    if os.environ.get(HARD_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return False
+    return bool(_HARD.search(" ".join(str(rule.get("text") or "").split()).replace("\u2019", "'")))
+
+
+def strikes_to_block(rule):
+    """Strikes that make the rule a block: 1 for a rule worded as an absolute, else 2."""
+    return 1 if is_hard(rule) else STRIKES_TO_BLOCK
+
+
+# What a person says when a rule itself changes, and what they say for a one-off exception (which
+# never lifts a block: that is the person's own `/say-once:unblock`).
+_REPLACES = re.compile(r"\b(?:actually|instead|switch(?:ing)?|no\s+longer|any\s*more|go(?:ing)?\s+back|"
+                       r"change\s+of\s+plan|replac\w*|from\s+now\s+on|we\s+decided|we\s+agreed)\b", re.I)
+_ONE_OFF = re.compile(r"\b(?:just\s+)?(?:this|one)\s+(?:once|time)\b|\bonly\s+once\b|\bfor\s+now\b|"
+                      r"\btemporar\w*|\bjust\s+for\s+(?:this|today|now)\b|\bexception\b", re.I)
+
+
+def born_blocked(rule):
+    """A block that comes from the rule's wording alone: no break was ever counted."""
+    return rule["mode"] == "block" and not rule["strikes"] and is_hard(rule)
 
 
 def _rules(ctx):
@@ -609,6 +644,14 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         for rule in rules:
             if rule["id"] in ids or len(words & _content_words(rule["text"])) >= 2:
                 state.add_item(ctx, NAMED, rule["id"])
+        # A block that comes from the wording alone was never broken: the person restating a
+        # decision about it ("actually, we use npm again") lets Claude replace it. A block earned
+        # by strikes still needs the person's own unblock.
+        if (remember.cue_strength(prompt) == "strong" or _REPLACES.search(prompt)) \
+                and not _ONE_OFF.search(prompt.replace("\u2019", "'")):
+            for rule in rules:
+                if born_blocked(rule) and words & _content_words(rule["text"]):
+                    state.add_item(ctx, UNBLOCK_OK, rule["id"])
         if not _CUES.search(prompt.replace("’", "'")):
             return None
         scrub = scope.field_scrubber(ctx)
@@ -623,8 +666,8 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
 def _counted(rule):
     if rule["mode"] == "block":
         return "is already blocked: no strike is needed"
-    return "has %d of %d strikes already counted" % (min(rule["strikes"], STRIKES_TO_BLOCK),
-                                                      STRIKES_TO_BLOCK)
+    need = strikes_to_block(rule)
+    return "has %d of %d strikes already counted" % (min(rule["strikes"], need), need)
 
 
 def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
@@ -954,16 +997,16 @@ def _count(payload, ctx, post=False):
         if not state.has_item(ctx, STRUCK, rid):
             continue  # the once-per-turn cap cannot hold: count nothing
         strikes = rule["strikes"] + 1
+        need = strikes_to_block(rule)
         changes = {"strikes": strikes}
         if derived:
             changes["check"] = derived  # the block that follows needs it
-        if strikes >= STRIKES_TO_BLOCK:
+        if strikes >= need:
             changes["mode"] = "block"
         store.update(rid, changes)
         line = ("say-once: this breaks rule %s (%s), strike %d of %d."
-                % (rid, " ".join(rule["text"].split()), min(strikes, STRIKES_TO_BLOCK),
-                   STRIKES_TO_BLOCK))
-        if strikes >= STRIKES_TO_BLOCK and not state.has_item(ctx, ANNOUNCED, rid):
+                % (rid, " ".join(rule["text"].split()), min(strikes, need), need))
+        if strikes >= need and not state.has_item(ctx, ANNOUNCED, rid):
             state.add_item(ctx, ANNOUNCED, rid)
             line += (" The rule is now a block: the next call that breaks it is refused, and "
                      "only the person can lift it with `/say-once:unblock %s`." % rid)
@@ -1002,11 +1045,11 @@ def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
         if rule is None:
             continue
         strikes = rule["strikes"] + 1
-        mode = "block" if strikes >= STRIKES_TO_BLOCK else "remind"
-        written.record(ctx, rid, mode, min(strikes, STRIKES_TO_BLOCK))
+        need = strikes_to_block(rule)
+        mode = "block" if strikes >= need else "remind"
+        written.record(ctx, rid, mode, min(strikes, need))
         line = ("say-once: this breaks rule %s (%s), strike %d of %d."
-                % (rid, _written_body(rule, scrub), min(strikes, STRIKES_TO_BLOCK),
-                   STRIKES_TO_BLOCK))
+                % (rid, _written_body(rule, scrub), min(strikes, need), need))
         if mode == "block" and not state.has_item(ctx, ANNOUNCED, rid):
             state.add_item(ctx, ANNOUNCED, rid)
             line += (" The rule is now a block: the next call that breaks it is refused, and "
@@ -1106,17 +1149,18 @@ def cmd_strike(argv, ctx):
     strikes = rule["strikes"] + 1
     reason = "strike %d" % strikes + (": " + " ".join(a.why.split()) if a.why.strip() else "")
     changes = {"check": check, "strikes": strikes, "status_reason": reason}
-    if strikes >= STRIKES_TO_BLOCK:
+    need = strikes_to_block(rule)
+    if strikes >= need:
         changes["mode"] = "block"
     try:
         store.update(a.id, changes)
     except store_mod.RuleError as e:
         return remember.fail(str(e))
-    shown = min(strikes, STRIKES_TO_BLOCK)
-    remember.say(ctx, "struck %s: strike %d of %d." % (a.id, shown, STRIKES_TO_BLOCK))
+    shown = min(strikes, need)
+    remember.say(ctx, "struck %s: strike %d of %d." % (a.id, shown, need))
     if was_block:
         remember.say(ctx, "Rule %s was already blocked; it stays blocked." % a.id)
-    elif strikes >= STRIKES_TO_BLOCK:
+    elif strikes >= need:
         remember.say(ctx, "Rule %s is now a block: a call that breaks it is refused, every time. Only the "
              "person can lift it, by typing `/say-once:unblock %s`." % (a.id, a.id))
     else:

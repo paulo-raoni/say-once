@@ -161,7 +161,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **You:** "You did it again, that file is generated."
 - **Plugin:** a call that breaks a `remind` rule while the rule was in Claude's context counts as a
   strike on its own, with no complaint needed (once per rule per turn). UserPromptSubmit also recognises your complaint, and
-  Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block`. PreToolUse then
+  Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block` (the first,
+  for a rule worded as never, always, forbidden or must not; such a rule with a check is a block as
+  soon as it is saved, so its first break is refused: [ADR 0022](adr/0022-absolute-rules-block-the-first-break.md)). PreToolUse then
   refuses every matching call. It also refuses Claude's own attempts to lift the block, unless your
   prompt asked for it. A rule about a command gets its check when the break is first counted.
 - **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.
