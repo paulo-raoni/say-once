@@ -8,7 +8,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from support import BIN, REPO, UUID, ProjectCase, clean_env, needs_git
+from support import BIN, REPO, UUID, ProjectCase, clean_env, needs_git, sync_off
 
 from say_once import enforce, main, remember
 
@@ -171,12 +171,37 @@ class Why(Fast):
 class BlockReport(Fast):
     def test_empty_block_and_no_markers_is_not_claimed_to_be_held(self):
         self.write("CLAUDE.md", "# P\n\nUse npm for installs.\n")
-        self.add("Use pnpm for installs", "--command", "pnpm")
+        # Gap 2: a tool choice ("Use pnpm for installs", --command pnpm) is now saved unscoped,
+        # so a genuine command rule stands in for the scoped-only store here.
+        self.add("Run terraform plan before apply", "--command", "terraform")
         out = self.fast("block").stdout
         self.assertIn("No rule belongs in the CLAUDE.md block; nothing to apply.", out)
         self.assertNotIn("already holds", out)
 
+    def test_a_tool_choice_belongs_in_the_block(self):
+        # Review finding 10: the pnpm case back as an assertion. "Use pnpm for installs" with
+        # --command pnpm is a project-wide tool choice (gap 2), so it is saved unscoped and the
+        # block holds it: never "No rule belongs in the CLAUDE.md block".
+        self.write("CLAUDE.md", "# P\n\nUse npm for installs.\n")
+        rid = self.fast("add", "--text", "Use pnpm for installs", "--quote", "q", "--by", "person",
+                        "--command", "pnpm").stdout.split()[1]
+        self.assertEqual(self.read_rule(rid)["scope"]["commands"], [])
+        out = self.fast("block").stdout
+        self.assertNotIn("No rule belongs in the CLAUDE.md block", out)
+        self.assertIn("- Use pnpm for installs (why:", out)
+
     def test_old_line_inside_markers_is_still_replaced(self):
+        self.write("CLAUDE.md", "# P\n\n<!-- say-once:start -->\n## Agreed rules\n\n"
+                   "- Use npm for installs. (why: x; the person, 2026-01-01)\n"
+                   "<!-- say-once:end -->\n")
+        out = self.fast("block").stdout
+        # say-once replaces it itself under the shipped options (ADR 0020).
+        self.assertIn("say-once wrote this block", out)
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertNotIn("Use npm for installs", f.read())
+
+    def test_old_line_inside_markers_is_still_replaced_with_the_opt_out(self):
+        sync_off(self)  # the opt-out asks Claude to replace it
         self.write("CLAUDE.md", "# P\n\n<!-- say-once:start -->\n## Agreed rules\n\n"
                    "- Use npm for installs. (why: x; the person, 2026-01-01)\n"
                    "<!-- say-once:end -->\n")
@@ -263,7 +288,8 @@ class HookCase(Fast):
 
 class Strikes(HookCase):
     def test_three_edits_in_three_turns_give_two_strikes_then_a_block(self):
-        rid = self.saved("never edit generated/", "--path", "generated/**")
+        # "don't": two strikes (ADR 0010); "never" is a block from its save (test_never_...).
+        rid = self.saved("don't edit generated/", "--path", "generated/**")
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": self.page}})
         self.run_hook("UserPromptSubmit", {"prompt": "change the api"})
         self.edit("post")
@@ -273,6 +299,12 @@ class Strikes(HookCase):
         rule = self.read_rule(rid)
         self.assertEqual((rule["strikes"], rule["mode"]), (2, "block"))
         self.run_hook("UserPromptSubmit", {"prompt": "once more"})
+        self.assertEqual(self.edit("pre")["permissionDecision"], "deny")
+
+    def test_never_is_a_block_from_its_save(self):
+        rid = self.saved("never edit generated/", "--path", "generated/**")
+        self.assertEqual(self.read_rule(rid)["mode"], "block")
+        self.run_hook("UserPromptSubmit", {"prompt": "change the api"})
         self.assertEqual(self.edit("pre")["permissionDecision"], "deny")
 
     def test_a_rule_without_a_check_is_never_struck(self):
@@ -346,7 +378,8 @@ class NewFiles(HookCase):
     def test_a_file_git_does_not_track_is_neither_a_strike_nor_a_block(self):
         self.write("migrations/001_init.sql", "create table a;\n")
         self.commit()
-        rid = self.saved("never edit migrations/ by hand", "--path", "migrations/**")
+        # "don't": strikes first (ADR 0010); the "never" wording is AbsoluteNewFiles below.
+        rid = self.saved("don't edit migrations/ by hand", "--path", "migrations/**")
         self.assertEqual(self.read_rule(rid)["check"],
                          {"tool": "Edit", "glob": "migrations/**"})
         new = self.write("migrations/002_email.sql", "-- new\n")  # as `migrate:new` does
@@ -360,6 +393,19 @@ class NewFiles(HookCase):
         self.run_hook("UserPromptSubmit", {"prompt": "next"})
         self.edit("post", old)
         self.assertEqual(self.read_rule(rid)["mode"], "block")
+        self.assertEqual(self.edit("pre", new), {})
+        self.assertEqual(self.edit("pre", old)["permissionDecision"], "deny")
+
+    @needs_git
+    def test_an_absolute_block_still_lets_a_new_untracked_file_through(self):
+        self.write("migrations/001_init.sql", "create table a;\n")
+        self.commit()
+        rid = self.saved("never edit migrations/ by hand", "--path", "migrations/**")
+        self.assertEqual(self.read_rule(rid)["mode"], "block")
+        new = self.write("migrations/002_email.sql", "-- new\n")  # as `migrate:new` does
+        old = os.path.join(self.proj, "migrations", "001_init.sql")
+        self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": old}})
+        self.run_hook("UserPromptSubmit", {"prompt": "next"})
         self.assertEqual(self.edit("pre", new), {})
         self.assertEqual(self.edit("pre", old)["permissionDecision"], "deny")
 
@@ -394,8 +440,8 @@ class NewFiles(HookCase):
         rid = self.saved("leave generated/ alone", "--path", "generated/**")
         self.strike_twice(rid, "generated/**")
         self.assertEqual(self.edit("pre")["permissionDecision"], "deny")
-        # And the derived check counts there too.
-        rid2 = self.saved("never edit web/legacy/", "--path", "web/**")
+        # And the derived check counts there too ("don't": a reminder that strikes, ADR 0010).
+        rid2 = self.saved("don't edit web/legacy/", "--path", "web/**")
         self.write("web/legacy/a.html", "x\n")
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {
             "file_path": os.path.join(self.proj, "web", "legacy", "a.html")}})
@@ -407,7 +453,7 @@ class NewFiles(HookCase):
         self.write(".gitignore", "generated/\n")
         self.write("README", "x\n")
         self.commit()
-        rid = self.saved("never edit generated/", "--path", "generated/**")
+        rid = self.saved("don't edit generated/", "--path", "generated/**")  # strikes (ADR 0010)
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": self.page}})
         self.edit("post")
         self.run_hook("UserPromptSubmit", {"prompt": "again"})
@@ -419,7 +465,7 @@ class NewFiles(HookCase):
         # Not a repository: the path is unknown to git, so the old behaviour holds.
         import shutil
         shutil.rmtree(os.path.join(self.proj, ".git"), ignore_errors=True)
-        rid = self.saved("never edit generated/", "--path", "generated/**")
+        rid = self.saved("don't edit generated/", "--path", "generated/**")  # strikes (ADR 0010)
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": self.page}})
         self.edit("post")
         self.assertEqual(self.read_rule(rid)["strikes"], 1)

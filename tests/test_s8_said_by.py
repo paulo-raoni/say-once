@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest import mock
 
-from support import HAS_GIT, NO_GIT, ProjectCase, clean_env
+from support import HAS_GIT, NO_GIT, ProjectCase, clean_env, sync_off
 
 from say_once import main, remember
 
@@ -38,6 +38,15 @@ class SaidBy(ProjectCase):
         listed = self.cli("list").stdout
         self.assertIn("Marta", listed)
         self.assertNotIn("Typist", listed)
+        self.hook("SessionStart", {"source": "startup"})
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            block = f.read()  # the shipped recall
+        self.assertIn("Marta", block)
+        self.assertNotIn("Typist", block)
+
+    def test_session_start_shows_the_name_with_the_opt_out(self):
+        sync_off(self)  # the opt-out recalls the rule in the context
+        self.saved(self.add_by("--said-by", "  Marta  "))
         ctx = self.hook("SessionStart", {"source": "startup"}).stdout
         self.assertIn("Marta", ctx)
         self.assertNotIn("Typist", ctx)

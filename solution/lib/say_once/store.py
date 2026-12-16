@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 
 from say_once import secrets, state
 
@@ -396,20 +397,86 @@ def render_block(rules: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def block_on_disk(root: str) -> Optional[str]:
-    """The managed block in <root>/CLAUDE.md, markers included, or None."""
+# A fence line as CommonMark reads it: at most three spaces of indent, then three or more backticks
+# or tildes. A closing fence uses the same character, is at least as long, and has nothing after it.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def block_spans(text: str) -> tuple[list[tuple[int, int]], Optional[str]]:
+    """(spans, problem) for the managed blocks in `text` (review finding 4, ADR 0024 and 0026).
+
+    A marker counts only when it stands on a line of its own, indented by at most three spaces,
+    outside a fenced code block: one quoted inline, in backticks, in a fence or in an indented code
+    block is text. A fence closes only on a line of the same character, at least as long, with
+    nothing after it. Each span is (start, end) of a well-formed block, markers included, in order.
+    `problem` names the first malformed marker (an end with no start, a start inside an open block,
+    a start never closed) or a code fence never closed, with its line number; when it is set the
+    caller must not write the file. A byte order mark that opens the text is not part of line 1."""
+    spans: list[tuple[int, int]] = []
+    start, start_line, fence, fence_line, pos = None, 0, None, 0, 0
+    for number, line in enumerate(text.splitlines(True), 1):
+        if number == 1 and line.startswith("\ufeff"):
+            # A byte order mark (third review) is not text: an editor that re-saves the file with
+            # one must not turn the start marker on line 1 into "no start marker". It stays as is.
+            pos, line = 1, line[1:]
+        body = line.rstrip("\r\n")
+        m = _FENCE.match(body)
+        if fence is not None:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+                    and not m.group(2).strip():
+                fence = None
+            pos += len(line)
+            continue
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence, fence_line = m.group(1), number
+            pos += len(line)
+            continue
+        indent = len(body) - len(body.lstrip(" "))
+        bare = body.strip() if indent <= 3 and not body.lstrip(" ").startswith("\t") else None
+        if bare == BLOCK_START:
+            if start is not None:
+                return spans, ("a second start marker on line %d inside the block opened on line %d"
+                               % (number, start_line))
+            start, start_line = pos + line.index(BLOCK_START), number
+        elif bare == BLOCK_END:
+            if start is None:
+                return spans, "an end marker on line %d with no start marker before it" % number
+            spans.append((start, pos + line.index(BLOCK_END) + len(BLOCK_END)))
+            start = None
+        pos += len(line)
+    if fence is not None:
+        return spans, ("a code fence opened on line %d and never closed, so say-once cannot tell "
+                       "what is code" % fence_line)
+    if start is not None:
+        return spans, "a start marker on line %d with no end marker after it" % start_line
+    return spans, None
+
+
+def _read_claude_md(root):
     try:
-        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
+        with open(os.path.join(root, "CLAUDE.md"), encoding="utf-8", newline="") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
         return None
-    start = text.find(BLOCK_START)
-    if start < 0:
+
+
+def block_problem(root: str) -> Optional[str]:
+    """What is malformed about the block markers in <root>/CLAUDE.md, or None."""
+    text = _read_claude_md(root)
+    return block_spans(text)[1] if text is not None else None
+
+
+def block_on_disk(root: str) -> Optional[str]:
+    """The managed block in <root>/CLAUDE.md, markers included, or None (also when the markers
+    are malformed: no block is taken as the one on disk then)."""
+    text = _read_claude_md(root)
+    if text is None:
         return None
-    end = text.find(BLOCK_END, start)
-    if end < 0:
+    spans, problem = block_spans(text)
+    if problem or not spans:
         return None
-    return text[start:end + len(BLOCK_END)]
+    start, end = spans[0]
+    return text[start:end]
 
 
 def _norm(block):
@@ -449,6 +516,143 @@ def in_block_on_disk(root: str, rule: dict[str, Any]) -> bool:
     lines = disk.splitlines()
     raw = rule_line(rule)
     return raw in lines or printed(raw, root) in lines
+
+
+SYNC_OFF_ENV = "SAY_ONCE_CLAUDE_MD"  # "off": the plugin leaves CLAUDE.md to Claude and the person
+WROTE = ("created", "appended", "replaced")
+MALFORMED = "malformed"  # the markers are unmatched or nested: the file is left as it is
+
+
+def _lock_folder() -> Optional[str]:
+    """A folder for lock files that only this user can use, or None. The system temp folder is
+    shared on Linux, so locks go in a say-once-<uid> folder in it, made with mode 0700 and used
+    only when it is a real folder this user owns with no group or other bits (anyone else could
+    otherwise hold the lock forever). Windows' temp folder is the user's own."""
+    base = tempfile.gettempdir()
+    if os.name == "nt" or not hasattr(os, "getuid"):
+        return os.path.join(base, "say-once-locks")
+    folder = os.path.join(base, "say-once-%d" % os.getuid())
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        return None
+    try:
+        st = os.lstat(folder)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        return None
+    return folder
+
+
+def claude_md_lock(root: str) -> Optional[str]:
+    """The lock file held while a project's CLAUDE.md is read and written (review finding 9), or
+    None when no safe folder for it exists. Outside the project: `.say-once/` holds rules only, and
+    the command line has no data folder. One file serves every project, so nothing piles up in the
+    temp folder (second review, ADR 0026); a write holds it for a few milliseconds. `root` is kept
+    for the callers."""
+    folder = _lock_folder()
+    if folder is None:
+        return None
+    return os.path.join(folder, "claude-md.lock")
+
+
+def sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
+    """`_sync_block` under the CLAUDE.md lock, so two writers at once cannot lose a block line
+    (review finding 9). Without a safe lock folder it runs unlocked, as before."""
+    if os.environ.get(SYNC_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return "off"
+    lock = claude_md_lock(root)
+    if lock is None:
+        return _sync_block(root, rules, env)
+    with state.lock_file(lock):
+        return _sync_block(root, rules, env)
+
+
+def _sync_block(root: str, rules: list[dict[str, Any]], env: Optional[list[str]] = None) -> Optional[str]:
+    """Write the managed block into <root>/CLAUDE.md so it holds the current unscoped rules
+    (ADR 0020). Returns "created", "appended" or "replaced" after a write, "off" when the person
+    turned it off (SAY_ONCE_CLAUDE_MD=off), "skipped" when the file is a link, not a regular file
+    or not UTF-8 text, MALFORMED when a marker is unmatched or nested (ADR 0024: the file is left
+    byte for byte; `block_problem` says which), and None when the file already holds this block.
+
+    Only the text between the markers changes: the first block is replaced in place and any later
+    copy is removed, so a rule line is never written twice. With no block on disk, one is added at
+    the end only when some rule belongs in it. The block is the printed (scrubbed) form, so no
+    .env value or secret shape reaches the file. A link is never written through."""
+    if os.environ.get(SYNC_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return "off"
+    path = os.path.join(root, "CLAUDE.md")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        st = None
+    except OSError:
+        return "skipped"
+    if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)):
+        return "skipped"
+    text = ""
+    if st is not None:
+        try:
+            with open(path, "rb") as f:
+                text = f.read().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return "skipped"
+    block = printed_block(root, rules, env)
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = block.replace("\n", newline)
+    spans, problem = block_spans(text)
+    if problem:
+        return MALFORMED
+    if spans:
+        (first_start, first_end), rest = spans[0], spans[1:]
+        new = text[:first_start] + block
+        pos = first_end
+        for start, end in rest:
+            between = text[pos:start]
+            new += between.rstrip("\r\n") + newline if between.strip() else ""
+            pos = end
+            if text[pos:pos + len(newline)] == newline:
+                pos += len(newline)
+        new += text[pos:]
+        how = "replaced"
+    else:
+        if not block_rules(rules)[0]:
+            return None
+        body = text.rstrip("\r\n")
+        new = (body + newline + newline if body else "") + block + newline
+        how = "appended" if st is not None else "created"
+    if new == text:
+        return None
+    if st is not None:
+        mode = stat.S_IMODE(st.st_mode)
+    else:
+        mask = os.umask(0)
+        os.umask(mask)
+        mode = 0o666 & ~mask
+    _write_text(path, new, mode)
+    return how
+
+
+def _write_text(path, text, mode):
+    """Replace `path` with `text` byte for byte (no newline translation), all at once, with `mode`."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".say-once-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text.encode("utf-8"))
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------- the store

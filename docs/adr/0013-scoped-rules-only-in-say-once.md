@@ -34,6 +34,22 @@ files.
   any.
 - Matches the code: no module writes under `.claude/rules`.
 - **Update (2026-12-06):** the plugin now reads rules a person wrote in CLAUDE.md, CLAUDE.local.md and `.claude/rules/*.md` (PR #40, `written.py`). They are struck and blocked like saved rules, not remind-only, and are never written back.
+- **Update (2026-12-14, branch `fix/capture-scope-tidy`):** the scope Claude passes to `add` is
+  checked. A `--command` that is a bare tool name of a known group (npm, pnpm, yarn, bun; pip, uv,
+  poetry; ...) on a text that picks a tool ("use pnpm, not npm") is dropped: scoped to `npm`, the
+  rule only came back once npm was already running, and never at SessionStart. The rule is saved
+  unscoped and keeps the command as its check, so a call to it still counts as a break. A
+  scoped rule that replaces another is listed at SessionStart, because the rule it replaced may
+  have been the visible one. Reason: a multi-session comparison against two other plugins saw a pnpm rule saved with
+  `--command npm` never shown in a later session.
+
+- **Update (2026-12-14, review of branch `fix/capture-scope-tidy`, finding 8):** PreToolUse still
+  runs for Read, Glob and Grep, because this record needs them, but the entry returns before
+  say-once's modules load when the project has no active rule scoped to a path
+  (`say_once/fastpath.py`): measured on the review container, a Read with no such rule went from a
+  median of 85 ms to 31 ms (40 runs each); with a path rule the full hook runs as before. The Post
+  hooks run for every tool except the read-only ones the backstop skips, so an unknown tool that
+  is not an MCP tool is followed by the backstop's tree scan again, as on main.
 
 ## Decided in
 

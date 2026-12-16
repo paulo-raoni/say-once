@@ -10,7 +10,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from support import HAS_GIT, NO_GIT, UUID, ProjectCase, clean_env, gh_token, needs_git
+from support import HAS_GIT, NO_GIT, UUID, ProjectCase, clean_env, gh_token, hard_off, needs_git
 
 from say_once import main, store as store_mod, written
 
@@ -293,7 +293,23 @@ class Strikes(Base):
         super().setUp()
         self.claude("# Rules\n\n" + PUBLISH)
 
+    def test_a_never_line_blocks_on_its_first_break(self):
+        wid = self.wid()
+        self.start()
+        self.turn()
+        self.assertEqual(self.pre("npm publish"), {})
+        first = self.post("npm publish")["additionalContext"]
+        self.assertIn("this breaks rule %s" % wid, first)
+        self.assertIn("strike 1 of 1", first)
+        self.assertIn("/say-once:unblock " + wid, first)
+        self.assertEqual(self.state(wid), {"id": wid, "mode": "block", "strikes": 1})
+        self.turn()
+        out = self.pre("npm publish --tag next")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("blocked by rule " + wid, out["permissionDecisionReason"])
+
     def test_two_strikes_then_a_block(self):
+        hard_off(self)  # the opt-out keeps the two-strike path of ADR 0010
         wid = self.wid()
         self.start()
         self.turn()
@@ -349,7 +365,7 @@ class Strikes(Base):
         self.assertIsNone(self.state(wid))
         out = self.post("", tool="Edit", file_path=os.path.join(self.proj, "migrations/001_init.sql"),
                         old_string="1", new_string="2")
-        self.assertIn("strike 1 of 2", out["additionalContext"])
+        self.assertIn("strike 1 of 1", out["additionalContext"])
         self.assertEqual(self.state(wid)["strikes"], 1)
 
     @unittest.skipUnless(NO_GIT, "the no-git run only")
@@ -534,10 +550,12 @@ class Lifting(Base):
         self.assertEqual(r.returncode, 1)
 
     def test_strike_from_the_cli_strikes_nothing(self):
+        before = self.state(self.wid0)
         r = self.fast("strike", self.wid0, "--command", "npm publish")
         self.assertEqual(r.returncode, 0)
         self.assertIn("counts", r.stdout)
-        self.assertEqual(self.state(self.wid0)["strikes"], 2)
+        self.assertEqual(self.state(self.wid0), before)
+        self.assertEqual(before["mode"], "block")
 
     def path(self):
         return os.path.join(self.proj, "CLAUDE.md")

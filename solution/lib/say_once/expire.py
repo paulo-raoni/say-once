@@ -614,6 +614,16 @@ def _head_hash(ctx):
 
 # ---------------------------------------------------------------- ending rules
 
+def _still_in_block(ctx, store, rule):
+    """After a rule ended: bring the CLAUDE.md block in step (ADR 0020), then say whether its
+    line is still there (it is when the person turned the write off, or the file is a link)."""
+    try:
+        store_mod.sync_block(ctx.root, store.list())
+    except Exception:
+        pass
+    return store_mod.in_block_on_disk(ctx.root, rule)
+
+
 def _ended_line(rec, in_block):
     tail = "; it is still listed in CLAUDE.md." if in_block else "."
     return "say-once: rule ended: %s (%s)%s" % (rec["text"], rec["status_reason"], tail)
@@ -631,10 +641,9 @@ def _end_rules(ctx, store):
         except Exception:
             continue
         if met:
-            in_block = store_mod.in_block_on_disk(ctx.root, rule)
             rec = store.update(rule["id"], dict(changes, status="expired", status_reason=reason))
             ended.add(rule["id"])
-            lines.append(_ended_line(rec, in_block))
+            lines.append(_ended_line(rec, _still_in_block(ctx, store, rule)))
         elif changes:
             store.update(rule["id"], changes)
     return lines, ended
@@ -1145,11 +1154,10 @@ def _pr_merged(ctx, store, prompt):
         names = ["PR #%d" % n for n in numbers]
         said = names[0] + " was" if len(names) == 1 else \
             "%s and %s were" % (", ".join(names[:-1]), names[-1])
-        in_block = store_mod.in_block_on_disk(ctx.root, rule)
         rec = store.update(rule["id"], {
             "status": "expired",
             "status_reason": "held until '%s'; the person said %s merged" % (cond, said)})
-        lines.append(_ended_line(rec, in_block))
+        lines.append(_ended_line(rec, _still_in_block(ctx, store, rule)))
     return lines
 
 

@@ -13,7 +13,7 @@ Back to the [README](../README.md).
 | `rulepaths.json` in that project's data folder | One sha256 per path value say-once wrote into a rule (hashes only, never the path), so a rescan can tell it from a hand edit | The hooks and the `say-once` command (`add`, `update`) |
 | The file named by `CLAUDE_ENV_FILE`, at SessionStart | Two lines: `export SAY_ONCE_PROJECT=<project root>` and `export SAY_ONCE_DATA=<this project's data folder>` | The SessionStart hook |
 
-Nothing else is written. The plugin never writes `CLAUDE.md`.
+Nothing else is written, except one empty lock file: `claude-md.lock` in a `say-once-<uid>` folder of the system temp folder (mode 0700, this user's only), held while a CLAUDE.md block is written, one file for every project (ADR 0026).
 
 **Rule file fields:** `id`, `text`, `why`, `said_by`, `said_by_name`, `said_at`, `source` (session
 id and your quote), `scope` (paths, commands, keywords), `fails`, `until`, `anchors`, `check`
@@ -35,15 +35,21 @@ deletes `.tmp-*.json` files older than 60 seconds, rule files over 2 MiB and any
 is not a rule id. It removes symlinks (the link, never what it points to).
 
 **CLAUDE.md.** The managed block sits between `<!-- say-once:start -->` and `<!-- say-once:end -->`.
-It lists the newest 25 active rules that have no scope. When it should change, say-once prints the
-new block and Claude applies it with Edit (or Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
+It lists the newest 25 active rules that have no scope. say-once rewrites it itself whenever those
+rules change (after `add`, `why`, `forget`, `supersede`, `block`, when a rule ends, and at
+SessionStart): the first block is replaced in place, a second copy is removed, nothing outside the
+markers changes, a marker counts only on a line of its own outside a code fence, unmatched or
+nested markers leave the file untouched and say how to repair it (ADR 0024), the file keeps its mode, and a CLAUDE.md that is a link is never written through.
+With `SAY_ONCE_CLAUDE_MD=off`, say-once only prints the new block and Claude applies it with Edit (or
+Write, if there is no CLAUDE.md yet), so you see the change and accept it. Project-wide rules
 beyond the newest 25 are given to Claude at SessionStart instead. It only ever points at the
 project's own CLAUDE.md, never at `~/.claude/CLAUDE.md`.
 
 **The data folder.** It is `$CLAUDE_PLUGIN_DATA`, under `~/.claude/plugins/data/` (`try-plugin` and
 `--plugin-dir` give it the id `say-once-inline`; a marketplace install uses its own id). Each
 project gets a subfolder named by a hash of its path. It holds `session-<id>.json` state and
-`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). The session state holds ids,
+`session-<id>.lock` lock files (and `usage.lock` and `written.lock`). No file holds the words of a
+prompt: the prompt hook only reminds Claude to save a rule (ADR 0026). The session state holds ids,
 counters and hashes, at most 64 characters a value. The folder also holds `storewatch.json` (the
 rule fingerprints, a file of its own, not part of any session's state),
 `usage.json` (when sessions started, and
@@ -116,6 +122,13 @@ nothing, except SessionStart, which says "say-once is off". The record of this c
 [ADR 0002](adr/0002-python-stdlib-runtime.md).
 
 ## Hook timings
+
+**Reads with no path rule (2026-12-14, review finding 8).** PreToolUse runs for Read, Glob and Grep
+so that a path rule comes in before a read in its folder ([ADR 0013](adr/0013-scoped-rules-only-in-say-once.md)).
+With no active path rule, the entry now returns before say-once's modules load
+(`say_once/fastpath.py`). A Read through `bin/say-once`, filled bytecode cache, median of 40 runs,
+Python 3.13, 4-CPU review container: 85 ms before, 31 ms after; with a path rule the full hook
+runs (109 ms, as it shows the rule). The Post hooks run for every tool except the read-only ones.
 
 **The bytecode cache (2026-12-08).** `bin/say-once` used to run Python with `-B`, so every hook
 compiled every module again. It now passes `-X pycache_prefix=$CLAUDE_PLUGIN_DATA/pycache`, so the

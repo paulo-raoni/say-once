@@ -37,12 +37,7 @@ STOP_WORDS = frozenset((
     "because", "since", "when", "which", "who", "what", "via", "instead",
 ))
 NEGATIONS = frozenset(("not", "never", "no", "dont", "cannot", "nothing", "none"))
-ALTERNATIVES = (
-    ("npm", "pnpm", "yarn", "bun"),
-    ("pip", "uv", "poetry"),
-    ("jest", "vitest", "mocha"),
-    ("make", "npm run"),
-)
+ALTERNATIVES = remember.TOOL_GROUPS  # one list: `add` reads it to check a --command scope
 _NOT_A_TOOL_AFTER_MAKE = frozenset((
     "sure", "it", "a", "an", "the", "them", "this", "that", "these", "those", "certain", "sense",
     "no", "any", "your", "our", "my", "one", "things", "changes", "use",
@@ -161,7 +156,9 @@ def compare(r1, r2):
 def instruction_lines(text):
     """(line number, text) for the lines of a CLAUDE.md-style file a person wrote as instructions:
     not the say-once managed block, not fenced code, not blank, heading or `<!--` lines. The list
-    mark is stripped."""
+    mark is stripped. A byte order mark that opens the text is not part of line 1."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     out, fence, block = [], None, False
     for n, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
@@ -307,6 +304,20 @@ def line_hits(rules, lines):
     return out
 
 
+def _line_advice(rule, n):
+    """What to do with hand-written line `n` that a rule may contradict. Removing the line is
+    advised only when the rule is visible everywhere the line was: an unscoped rule, which goes
+    into the CLAUDE.md block. A scoped rule shows only in its scope and is not written into
+    CLAUDE.md, so removing the line would leave nothing in its place (gap 3)."""
+    if store_mod.is_global(rule):
+        return ("propose removing line %d of CLAUDE.md; rule %s replaces it (the project's own "
+                "CLAUDE.md)." % (n, rule["id"]))
+    return ("rule %s is scoped, so it is not in CLAUDE.md and shows only in its scope: do not "
+            "remove line %d. Propose changing line %d to agree with the rule, or, if the rule "
+            "holds for the whole project, saving it again without a scope with `--supersedes %s` "
+            "(the project's own CLAUDE.md)." % (rule["id"], n, n, rule["id"]))
+
+
 def _supersede_cmd(older, newer, cli=False):
     return paths.own_commands("`say-once supersede %s --by %s`", older, newer, cli=cli)
 
@@ -353,9 +364,8 @@ def report(root, rules):
                 lines.append("- line %d %s repeats rule %s: propose removing this line or "
                              "merging it into the rule." % (n, q(text), rule["id"]))
             else:
-                lines.append("- line %d %s may contradict rule %s %s: propose removing line %d "
-                             "of CLAUDE.md; rule %s replaces it (the project's own CLAUDE.md)."
-                             % (n, q(text), rule["id"], q(rule["text"]), n, rule["id"]))
+                lines.append("- line %d %s may contradict rule %s %s: %s"
+                             % (n, q(text), rule["id"], q(rule["text"]), _line_advice(rule, n)))
         if len(hits) > HAND_MAX:
             lines.append(paths.own_commands("- and %d more line(s); run `say-once tidy` again after these.",
                          len(hits) - HAND_MAX, cli=True))
@@ -413,8 +423,7 @@ def new_rule_hits(root, store, rule_id):
         if compare_line(rule, text) == "contradiction":
             contra = True
             lines.append("say-once: rule %s may contradict line %d of CLAUDE.md %s: if it does, "
-                         "propose removing line %d of CLAUDE.md; rule %s replaces it "
-                         "(the project's own CLAUDE.md)." % (rule_id, n, q(text), n, rule_id))
+                         "%s" % (rule_id, n, q(text), _line_advice(rule, n)))
     return lines[:3], contra
 
 
@@ -454,9 +463,10 @@ def cmd_supersede(argv, ctx):
     except store_mod.RuleError as e:
         return remember.fail(str(e))
     remember.say(ctx, "superseded %s by %s" % (a.old, a.by))
-    if store_mod.is_global(old) or store_mod.is_global(new) \
-            or store_mod.in_block_on_disk(ctx.root, old):
-        remember.say(ctx, remember.block_report(store, ctx.root))
+    on_disk = store_mod.in_block_on_disk(ctx.root, old)
+    synced = remember.sync(store, ctx.root)
+    if store_mod.is_global(old) or store_mod.is_global(new) or on_disk:
+        remember.say(ctx, remember.block_report(store, ctx.root, synced=synced))
     else:
         remember.say(ctx, "Both rules are scoped; CLAUDE.md does not change.")
     return 0

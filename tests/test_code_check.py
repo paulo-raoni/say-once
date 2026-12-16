@@ -17,7 +17,9 @@ from test_enforce import EnforceCase
 CODE = "print("
 
 
-def rule_args(*extra, text="In api/ never use print(; use logging", path="api/**", forbid=CODE):
+# A reminder first, then two strikes (ADR 0010): "don't" is not an absolute. Worded with "never",
+# the rule is a block from its save under the shipped options (ADR 0022, AbsoluteCode below).
+def rule_args(*extra, text="In api/ don't use print(; use logging", path="api/**", forbid=CODE):
     args = ["add", "--text", text, "--why", "stdout is lost in production", "--quote",
             "no print in api", "--by", "person"]
     if path:
@@ -301,6 +303,17 @@ class Strikes(CodeCase):
         rid = self.shown_rule()
         self.assertEqual(self.api_edit("# plain"), {})
         self.assertEqual(self.strikes(rid), (0, "remind"))
+
+
+class AbsoluteCode(CodeCase):
+    def test_a_never_rule_with_code_refuses_the_first_copy(self):
+        rid, r = self.saved(text="In api/ never use print(; use logging")
+        self.assertEqual(self.strikes(rid), (0, "block"))
+        self.assertIn("refused from the first", r.stdout)
+        self.prompt("go on")
+        out = self.api_edit("print(x)", hook="pre")
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertEqual(self.api_edit("# a comment", hook="pre"), {})
 
 
 class StrikeCli(CodeCase):

@@ -17,7 +17,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from support import ProjectCase, clean_env, needs_git
+from support import ProjectCase, clean_env, needs_git, sync_off
 
 from say_once import gitrun, main, scope, secrets
 
@@ -338,8 +338,18 @@ class KeptHash(CommitCase):
         rid = self.saved(self.text())
         self.assertIn(self.H, self.rule_text(rid))
         self.assertIn(self.H, self.fast("list").stdout)
+        self.run_hook("SessionStart", {"source": "startup"})
+        self.assertIn(self.H, self.claude_md())
+
+    def test_13_recalled_with_the_opt_out(self):
+        sync_off(self)  # the opt-out recalls the rule in the context
+        self.saved(self.text())
         started = self.run_hook("SessionStart", {"source": "startup"})
         self.assertIn(self.H, started.get("additionalContext", ""))
+
+    def claude_md(self):
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            return f.read()
 
     def test_made_up_hash_is_still_redacted(self):
         fake = made_up(1)
@@ -367,6 +377,15 @@ class KeptHash(CommitCase):
         self.assertIn(prefix, self.scrub("revert " + prefix))
 
     def test_8_one_git_call_per_hash_in_a_dispatch(self):
+        self.saved(self.text())
+        self.secret_calls.clear()
+        self.run_hook("SessionStart", {"source": "startup"})
+        self.assertIn(self.H, self.claude_md())
+        cat = [a for a in self.hex_calls(self.H) if a[0] == "cat-file"]
+        self.assertEqual(len(cat), 1, self.secret_calls)
+
+    def test_8_one_git_call_per_hash_in_a_dispatch_with_the_opt_out(self):
+        sync_off(self)
         self.saved(self.text())
         self.secret_calls.clear()
         started = self.run_hook("SessionStart", {"source": "startup"})

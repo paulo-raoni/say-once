@@ -371,7 +371,17 @@ class EndingRules(ExpireCase):
         self.assertNotIn("rule ended", ctx_text(
             expire.on_SessionStart({"source": "startup"}, self.ctx())))
 
+    def test_the_ended_rule_leaves_the_block(self):
+        rule = self.add(until={"date": "2026-02-01"})
+        self.write("CLAUDE.md", "# P\n\n" + self.store().render_block() + "\n")
+        self.assertTrue(store_mod.in_block_on_disk(self.root, rule))
+        text = ctx_text(expire.on_SessionStart({"source": "startup"}, self.ctx()))
+        self.assertIn("(date 2026-02-01 passed).", text)
+        self.assertNotIn("still listed", text)
+        self.assertFalse(store_mod.in_block_on_disk(self.root, rule))
+
     def test_line_mentions_the_block(self):
+        support.sync_off(self)  # only the opt-out leaves the ended line in CLAUDE.md
         rule = self.add(until={"date": "2026-02-01"})
         self.write("CLAUDE.md", "# P\n\n" + self.store().render_block() + "\n")
         self.assertTrue(store_mod.in_block_on_disk(self.root, rule))
@@ -640,6 +650,21 @@ class Attacks(ExpireCase):
     def test_real_expire_runs_before_remember_recalls(self):
         """Revision 5 item 9, with the real module: the ended rule is not recalled."""
         self.assertEqual(main.MODULES[:3], ("guard", "expire", "remember"))
+        if not support.NO_GIT:
+            os.makedirs(os.path.join(self.root, ".git"))
+        self.add("freeze the API until the launch", until={"date": "2020-01-01"})
+        self.add("use make test")
+        out, err = self.dispatch("SessionStart", {"source": "startup"})
+        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(err, "")
+        self.assertIn("rule ended: freeze the API until the launch", context)
+        with open(os.path.join(self.root, "CLAUDE.md"), encoding="utf-8") as f:
+            recall = f.read()  # the shipped recall is the block say-once writes
+        self.assertIn("use make test", recall)
+        self.assertNotIn("freeze the API", recall)
+
+    def test_real_expire_runs_before_remember_recalls_with_the_opt_out(self):
+        support.sync_off(self)  # with the opt-out the recall lists the rules in the context
         if not support.NO_GIT:
             os.makedirs(os.path.join(self.root, ".git"))
         self.add("freeze the API until the launch", until={"date": "2020-01-01"})

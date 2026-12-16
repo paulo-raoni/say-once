@@ -119,6 +119,76 @@ def cue_strength(prompt):
     return None
 
 
+# A weak cue only nudges inside a rule-shaped sentence (gap 7): an order, or a statement of how
+# the project works. "Why don't the tests pass?" or "It failed because the DB was down" hold a
+# cue word and are neither.
+_SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|\n+")
+_CLAUSE_END = re.compile(r"[,:;]\s*")
+_FILLERS = frozenset((
+    "please", "and", "but", "also", "just", "so", "ok", "okay", "actually", "no", "then", "now",
+    "hey", "well", "oh", "here", "yes", "right", "sorry", "hmm", "instead", "rather",
+    "again", "still", "only"))
+_QUESTION_WORDS = frozenset((
+    "why", "what", "how", "when", "where", "who", "whom", "which", "whose", "can", "could",
+    "would", "should", "does", "did", "is", "are", "was", "were", "will", "have", "has", "had",
+    "shall", "may", "might", "am", "isn't", "aren't", "doesn't", "didn't", "won't", "wouldn't",
+    "couldn't", "shouldn't", "haven't", "hasn't"))
+_IMPERATIVES = frozenset((
+    "use", "run", "keep", "put", "add", "avoid", "stop", "start", "prefer", "make", "write", "call",
+    "name", "leave", "move", "delete", "remove", "edit", "touch", "change", "commit", "push",
+    "deploy", "install", "test", "check", "ask", "tell", "set", "follow", "wait", "switch",
+    "include", "exclude", "skip", "ignore", "pin", "bump", "lint", "format", "rebase", "merge",
+    "squash", "document", "log", "return", "throw", "store", "save", "send", "create", "build",
+    "update", "upgrade", "import", "export", "rename", "place", "mark", "treat", "go", "try",
+    "let's", "lets", "don't", "dont", "never", "always", "do", "stick", "drop", "pass", "handle",
+    "validate", "sort", "split", "wrap", "prefix", "default", "require", "reuse", "target",
+    "ship", "release", "tag", "branch", "open", "close", "fix", "patch", "mock", "stub"))
+_RULE_STATEMENT = re.compile(
+    r"\bwe\s+(?:always\s+|never\s+|only\s+|now\s+)?(?:use|prefer|run|keep|ship|deploy|don'?t|"
+    r"do\s+not|never|always|avoid|stick)\b"
+    r"|\b(?:must|mustn'?t|have\s+to|has\s+to|needs?\s+to|is\s+(?:forbidden|banned|not\s+allowed|"
+    r"off[- ]limits|read-only)|are\s+(?:forbidden|banned|not\s+allowed|off[- ]limits))\b", re.I)
+
+
+def _starts_with_order(clause):
+    words = [w.strip("\"'`()[]") for w in clause.lower().split()]
+    while words and words[0].strip(",.!:") in _FILLERS:
+        words = words[1:]
+    if not words:
+        return False
+    first = words[0].strip(",.!:")
+    if first == "do":
+        return words[1:2] == ["not"]
+    if first in ("never", "always"):
+        return bool(_ORDER.search(clause))
+    return first in _IMPERATIVES
+
+
+def _is_question(sentence):
+    words = sentence.lower().split()
+    while words and words[0].strip(",.!:") in _FILLERS:
+        words = words[1:]
+    return sentence.rstrip().endswith("?") or bool(words) and \
+        words[0].strip(",.!:") in _QUESTION_WORDS
+
+
+def rule_shaped(prompt):
+    """True when some sentence of the prompt is an order ("Don't touch legacy/", "Actually, use
+    yarn") or states how the project works ("We use pnpm", "main is read-only, it must not ..."),
+    and is not a question. A cue word alone is not enough."""
+    if not isinstance(prompt, str):
+        return False
+    text = prompt.replace("’", "'")
+    for sentence in _SENTENCE_END.split(text):
+        if not sentence.strip() or _is_question(sentence):
+            continue
+        if _RULE_STATEMENT.search(sentence):
+            return True
+        if any(_starts_with_order(c) for c in _CLAUSE_END.split(sentence)):
+            return True
+    return False
+
+
 NO_REASON = ("If no reason was given, save it now without --why, then ask the person why, once; "
              "when they answer, run `say-once why <id> \"<reason>\"`. Never end a turn asking "
              "why without saving.")
@@ -172,6 +242,87 @@ def _git(root, *args):
     return result[1].strip()
 
 
+# Tools that do the same job: a rule naming one of a group picks it over the others. tidy reads
+# the same groups to spot "use npm" against "use pnpm" (tidy.ALTERNATIVES).
+TOOL_GROUPS = (
+    ("npm", "pnpm", "yarn", "bun"),
+    ("pip", "uv", "poetry"),
+    ("jest", "vitest", "mocha"),
+    ("make", "npm run"),
+)
+_TOOL_TOKEN = re.compile(r"[a-z0-9][a-z0-9_'./+-]*")
+_NOT_WORDS = frozenset(("not", "never", "no", "dont", "cannot", "nothing", "none", "avoid",
+                        "stop", "banned", "forbidden", "deprecated"))
+
+
+def _tool_tokens(text):
+    out = []
+    for tok in _TOOL_TOKEN.findall((text or "").lower().replace("’", "'")):
+        tok = tok.rstrip(".'/-+")
+        if tok:
+            out.append("not" if tok.endswith("n't") or tok in _NOT_WORDS else tok)
+    return out
+
+
+def folder_check(ctx, text):
+    """The check of an unscoped rule that forbids changing a project folder its text names
+    ("Never touch legacy/"): `{"tool": "Edit", "glob": "legacy/**"}`, or None. Only a folder that
+    exists inside the project counts, and only when the text forbids changing it (enforce)."""
+    from say_once import enforce  # lazy: enforce imports this module (cycle kept)
+    root = os.path.realpath(ctx.root)
+    for raw, quoted in _anchor_candidates(text):
+        tok = expire.path_token(ctx, raw, quoted)
+        if not tok:
+            continue
+        rel = paths.to_rule_form(os.path.normpath(tok)).rstrip("/")
+        real = os.path.realpath(os.path.join(ctx.root, rel))
+        if not rel or not real.startswith(root + os.sep) or not os.path.isdir(real):
+            continue
+        check = enforce.derive_check({"text": text, "scope": {"paths": [rel + "/**"]}})
+        if check:
+            return check
+    return None
+
+
+def convention_commands(text, commands):
+    """The `--command` scopes to drop because the rule is a project-wide tool choice (gap 2).
+
+    Every --command must be a bare tool name of one group (npm, pnpm, yarn, bun; pip, uv,
+    poetry; ...). The scope is dropped when the text picks another tool of that group ("use
+    pnpm, not npm" with --command npm), or picks the command's own tool with no negation or ban
+    word anywhere and no subcommand of it in backticks ("use pnpm for every install" with
+    --command pnpm). Scoped to the tool, such a rule would show only once the tool is already
+    running. "Never run npm publish by hand" (--command "npm publish"), "Do not use `npm ci`"
+    and a tool outside the groups keep their scope. Returns [] when nothing is dropped."""
+    if not commands:
+        return []
+    names = [c.strip().lower() for c in commands]
+    if any(len(n.split()) != 1 for n in names):
+        return []
+    group = next((g for g in TOOL_GROUPS if all(n in g for n in names)), None)
+    if group is None:
+        return []
+    toks = _tool_tokens(text)
+    chosen = set()
+    for i, tok in enumerate(toks):
+        if tok in group and "not" not in toks[max(0, i - 3):i] \
+                and toks[max(0, i - 2):i] != ["instead", "of"]:
+            chosen.add(tok)
+    if chosen - set(names):
+        return list(commands)
+    # Both tools named ("use pnpm, not npm" with --command npm --command pnpm, seen live): one
+    # picked, every other one rejected.
+    rejected = {tok for i, tok in enumerate(toks) if tok in group and tok not in chosen
+                and ("not" in toks[max(0, i - 3):i] or toks[max(0, i - 2):i] == ["instead", "of"])}
+    if len(chosen) == 1 and len(names) > 1 and set(names) <= chosen | rejected:
+        return list(commands)
+    subcommand = any(m.group(1).split()[0].lower() in names and len(m.group(1).split()) > 1
+                     for m in _TICKS.finditer(text))
+    if chosen and "not" not in toks and not subcommand:
+        return list(commands)
+    return []
+
+
 def _describe(rule):
     return "%s [%s] %s (why: %s; %s, %s)" % (
         rule["id"], rule["status"], rule["text"], rule["why"], common.who(rule), rule["said_at"][:10])
@@ -211,9 +362,70 @@ def _topic_lines(rules, env):
     return lines
 
 
-def block_report(store, root, rules=None, env=None):
-    """The lines that tell Claude how to apply the managed block, scrubbed. `env` is the
-    project's .env values when the caller already loaded them."""
+_REPLACING_HEAD = ("Scoped", "rules", "that", "replace", "earlier", "ones", "(say-once;", "not",
+                   "in", "CLAUDE.md;", "each", "applies", "only", "in", "its", "scope):")
+
+
+def replacing_lines(rules, env):
+    """SessionStart lines for the active scoped rules that replace another rule (gap 2): the
+    rule they replace may have been the visible one, so the replacement is shown up front, even
+    though a scoped rule otherwise comes up only in its scope. Keyword-only rules are left out:
+    the topic lines show them already."""
+    picked = [r for r in rules if r["status"] == "active" and r["supersedes"]
+              and not store_mod.is_global(r)
+              and (r["scope"]["paths"] or r["scope"]["commands"])]
+    if not picked:
+        return []
+    lines = [" ".join(_REPLACING_HEAD)]
+    for r in sorted(picked, key=lambda r: (r["said_at"], r["id"])):
+        r = _scrubbed_rule(r, env)
+        where = "; ".join("%s: %s" % (k, ", ".join(scrub(v, env) for v in r["scope"][k]))
+                          for k in ("paths", "commands") if r["scope"][k])
+        lines.append("- %s [%s] (why: %s; said by %s, %s; id %s, replaces %s)"
+                     % (r["text"], where, r["why"], common.who(r), r["said_at"][:10], r["id"],
+                        ", ".join(r["supersedes"])))
+    return lines
+
+
+def malformed_line(problem):
+    """What to tell the person when the block markers in CLAUDE.md are malformed (ADR 0024), or a
+    code fence is never closed (ADR 0026)."""
+    if "code fence" in problem:
+        return ("say-once did not write CLAUDE.md: it has %s, and its say-once block may sit inside "
+                "it. Tell the person, and do not edit the file for them: they repair it by closing "
+                "the code fence (a line of the same backticks or tildes after the code). Each "
+                "say-once marker must stand on a line of its own, once, outside any code: %s before "
+                "the block and %s after it. The next say-once command or session start then writes "
+                "the block. The block as it should be:"
+                % (problem, store_mod.BLOCK_START, store_mod.BLOCK_END))
+    return ("say-once did not write CLAUDE.md: its say-once markers are malformed (%s), so "
+            "say-once cannot tell where its block ends and the person's own text begins. Each "
+            "marker must stand on a line of its own, once: %s before the block and %s after it. "
+            "Tell the person, and do not edit the file for them: they repair it by putting the "
+            "missing marker back on a line of its own, or by deleting the stray marker (with the "
+            "old rule lines under it). The next say-once command or session start then writes "
+            "the block. The block as it should be:"
+            % (problem, store_mod.BLOCK_START, store_mod.BLOCK_END))
+
+
+WROTE_BLOCK = ("say-once wrote this block into the project's own CLAUDE.md, at the project root, "
+               "between its markers: nothing to apply. Do not edit the block by hand; say-once "
+               "rewrites it whenever the rules change.")
+
+
+def sync(store, root, env=None):
+    """Bring the managed block in CLAUDE.md in step with the store (ADR 0020); never raises.
+    Returns what store.sync_block returned, or "skipped" on an error."""
+    try:
+        return store_mod.sync_block(root, store.list(), env)
+    except Exception:
+        return "skipped"
+
+
+def block_report(store, root, rules=None, env=None, synced=None):
+    """The lines that tell Claude about the managed block, scrubbed. `env` is the project's .env
+    values when the caller already loaded them. `synced` is what `sync` just did: after a write
+    the block is shown as written; otherwise (turned off, a link) Claude is told how to apply it."""
     rules = store.list() if rules is None else rules
     if env is None:
         env = secrets.load_env_values(root)
@@ -221,7 +433,12 @@ def block_report(store, root, rules=None, env=None):
     _, left_out = store_mod.block_rules(rules)
     lines = []
     claude_md = os.path.join(root, "CLAUDE.md")
-    if store_mod.block_matches(root, rules):
+    problem = store_mod.block_problem(root) if synced not in store_mod.WROTE else None
+    if synced in store_mod.WROTE:
+        lines.append(WROTE_BLOCK)
+    elif problem:
+        lines.append(malformed_line(problem))
+    elif store_mod.block_matches(root, rules):
         if store_mod.block_on_disk(root) is None:
             lines.append("No rule belongs in the CLAUDE.md block; nothing to apply.")
         else:
@@ -235,7 +452,7 @@ def block_report(store, root, rules=None, env=None):
     else:
         lines.append("Replace the say-once block in the project's own CLAUDE.md, at the project "
                      "root (start to end marker), with this, using Edit:")
-    if secrets.SECRET in block:
+    if secrets.SECRET in block and synced not in store_mod.WROTE:
         lines.append("The %s marks in this block are deliberate: copy the block exactly as "
                      "printed, marks included." % secrets.SECRET)
     lines.append(block)
@@ -345,6 +562,18 @@ def cmd_add(argv, ctx):
             return fail("--supersedes names no rule in this project")
 
     from say_once import enforce, written  # lazy: enforce imports this module (cycle kept)
+    dropped = convention_commands(a.text, a.command)
+    if dropped:
+        # A project-wide tool choice saved as a command scope would show only once the wrong
+        # tool is already running, and never at SessionStart (gap 2). Keep the command as the
+        # rule's check, so a call to it still counts as breaking the rule.
+        if check is None:
+            check = enforce.derive_command_check(
+                {"text": a.text, "scope": {"paths": [], "commands": dropped, "keywords": []},
+                 "check": None})
+        a.command = [c for c in a.command if c not in dropped]
+    if check is None and not (a.path or a.command or a.keyword) and enforce.is_hard({"text": a.text}):
+        check = folder_check(ctx, a.text)  # "never touch legacy/" saved with no --path (gap 6)
     probe = {"text": a.text, "scope": {"paths": a.path, "commands": a.command,
                                        "keywords": a.keyword}, "check": check}
     derived = check or enforce.derive_command_check(probe) or enforce.derive_check(probe)
@@ -382,8 +611,30 @@ def cmd_add(argv, ctx):
             rule = store.update(rule["id"], {"check": check})
         except store_mod.RuleError:
             pass
+    born_block = False
+    hard_check = rule.get("check")
+    if enforce.is_hard(rule) and hard_check and hard_check.get("tool") != "Bash" \
+            and enforce.precise(rule, hard_check):
+        # Worded as never, always or forbidden (gap 6): with a path check, the rule is a block
+        # now, so the first call that breaks it is refused, "just this once" included. A command
+        # rule gets no check here (main's guidance rule, review finding 5, ADR 0025): it blocks on
+        # its first counted break when the check derived then is precise.
+        try:
+            rule = store.update(rule["id"], {"mode": "block"})
+            born_block = True
+        except store_mod.RuleError:
+            pass
 
     say(ctx, "saved %s" % rule["id"])
+    if born_block:
+        say(ctx, "This rule is worded as never, always or forbidden, so it is a block: a call "
+            "that breaks it is refused from the first time, and only the person can lift that, "
+            "by typing `/say-once:unblock %s`." % rule["id"])
+    if dropped:
+        say(ctx, "saved without --command %s: the rule picks a tool for the whole project, so it "
+            "applies everywhere and shows at every session start%s."
+            % (", ".join(dropped), "; a call to `%s` still counts as breaking it"
+               % rule["check"]["prefix"] if (rule.get("check") or {}).get("prefix") else ""))
     if auto:
         say(ctx, "anchored to %s: if a file is renamed or removed, the rule is flagged stale."
             % ", ".join("`%s`" % p for p in auto))
@@ -404,13 +655,16 @@ def cmd_add(argv, ctx):
              "`say-once forget <id>`:", cli=True))
         for other in overlaps:
             say(ctx, "  " + _describe(_scrubbed_rule(other, env)), fields_scrubbed=True)
+    synced = sync(store, ctx.root, env)
     if store_mod.is_global(rule):
         say(ctx, "This rule applies across this project, so it belongs in the project's own "
              "CLAUDE.md at the project root (next to .say-once/), never in ~/.claude/CLAUDE.md "
              "or a CLAUDE.md above the project.")
-        say(ctx, block_report(store, ctx.root, env=env))
+        say(ctx, block_report(store, ctx.root, env=env, synced=synced))
     else:
         say(ctx, "This rule is scoped; it is not written into CLAUDE.md.")
+        if synced in store_mod.WROTE:  # a replaced unscoped rule left the block
+            say(ctx, block_report(store, ctx.root, env=env, synced=synced))
     return 0
 
 
@@ -448,8 +702,9 @@ def cmd_why(argv, ctx):
     if store.last_hits:
         say(ctx, "secrets removed before saving (%s): stored as [secret]."
              % ", ".join(store.last_hits))
+    synced = sync(store, ctx.root)
     if store_mod.is_global(rule):
-        say(ctx, block_report(store, ctx.root))
+        say(ctx, block_report(store, ctx.root, synced=synced))
     return 0
 
 
@@ -498,7 +753,7 @@ def cmd_forget(argv, ctx):
         say(ctx, "rule %s already ended (%s: %s); nothing changed"
             % (a.id, rule["status"], scrub(reason, store.env_values)))
         if store_mod.in_block_on_disk(ctx.root, rule):
-            say(ctx, block_report(store, ctx.root))
+            say(ctx, block_report(store, ctx.root, synced=sync(store, ctx.root)))
         return 0
     was_shown = rule in store_mod.block_rules(store.list())[0]
     try:
@@ -507,8 +762,10 @@ def cmd_forget(argv, ctx):
     except store_mod.RuleError as e:
         return fail(str(e))
     say(ctx, "retired %s" % a.id)
-    if was_shown or store_mod.in_block_on_disk(ctx.root, rule):
-        say(ctx, block_report(store, ctx.root))
+    on_disk = store_mod.in_block_on_disk(ctx.root, rule)
+    synced = sync(store, ctx.root)
+    if was_shown or on_disk:
+        say(ctx, block_report(store, ctx.root, synced=synced))
     return 0
 
 
@@ -517,7 +774,7 @@ def cmd_block(argv, ctx):
                description="Print the managed CLAUDE.md block as it should be now.")
     p.parse_args(argv)
     store = common.store(ctx)
-    say(ctx, block_report(store, ctx.root))
+    say(ctx, block_report(store, ctx.root, synced=sync(store, ctx.root)))
     return 0
 
 
@@ -599,6 +856,14 @@ def on_SessionStart(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]]:
             lines.append("- %s (why: %s; said by %s, %s; id %s)"
                          % (r["text"], r["why"], common.who(r), r["said_at"][:10], r["id"]))
         parts.append("\n".join(lines))
+    replacing = replacing_lines(rules, secrets.load_env_values(ctx.root))
+    if replacing:
+        parts.append("\n".join(replacing))
+    # Written after the recall above: the session may have read CLAUDE.md before this hook, so a
+    # rule the write adds is still told once, here.
+    if sync(store, ctx.root) == store_mod.MALFORMED:
+        parts.append(malformed_line(store_mod.block_problem(ctx.root) or "unmatched markers")
+                     .split(" The block as it should be:")[0])
     if not store_mod.block_matches(ctx.root, rules):
         digest = hashlib.sha256(store_mod.render_block(rules).encode("utf-8")).hexdigest()[:16]
         if state.get(ctx, "block_said") != digest:
@@ -635,6 +900,8 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
     strength = cue_strength(payload.get("prompt"))
     if strength is None:
         return None
+    if strength == "weak" and not rule_shaped(payload.get("prompt")):
+        return None  # a cue word in a question or a plain statement: no nudge (gap 7)
     if strength == "strong":
         count = state.get(ctx, "pending_count", 0)
         count = count + 1 if isinstance(count, int) else 1
@@ -643,13 +910,42 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
     return {"context": paths.own_commands(NUDGE)}
 
 
-def _split_segments(command):
-    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines, quotes or not.
+_SEPARATOR = re.compile(r"&&|\|\||[;|\n]")
 
-    A lone `&` does not cut and a quoted separator does. That is enough for finding a
+
+def _split_segments(command):
+    """Shell splitter: cut on `&&`, `||`, `;`, `|` and newlines outside quotes.
+
+    A separator inside single or double quotes (`--text "use pnpm; not npm"`) does not cut, and
+    a backslash outside single quotes escapes the next character. A lone `&` does not cut. When a
+    quote is left open, the command is cut at every separator, quoted or not, as before: a
+    `say-once` call hidden after an open quote is still found. That is enough for finding a
     `say-once` call (here and in enforce.cli_calls), where the words are read afterwards with
     shlex; it must not be used to decide what a command writes."""
-    return [s for s in re.split(r"&&|\|\||[;|\n]", command) if s.strip()]
+    out, start, i, quote, n = [], 0, 0, None, len(command)
+    while i < n:
+        c = command[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = None
+        elif c in "'\"":
+            quote = c
+        else:
+            m = _SEPARATOR.match(command, i)
+            if m:
+                out.append(command[start:i])
+                start = i = m.end()
+                continue
+        i += 1
+    if quote is not None:
+        return [s for s in _SEPARATOR.split(command) if s.strip()]
+    out.append(command[start:])
+    return [s for s in out if s.strip()]
 
 
 def is_save_command(command):

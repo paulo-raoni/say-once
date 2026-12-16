@@ -1,6 +1,7 @@
 # 0004. Hooks notice, Claude writes, through one guarded write path
 
-**Status:** Accepted, 2026-12-04, by the author (the planning session) in the design, with the
+**Status:** Accepted again 2026-12-14 by [ADR 0026](0026-hooks-remind-claude-saves.md), which superseded the amendment by [ADR 0021](0021-hooks-capture-unsaved-rules.md)
+(a rule Claude left unsaved was saved from the person's words at the next SessionStart). Before that: Accepted, 2026-12-04, by the author (the planning session) in the design, with the
 changes the design critique required.
 
 ## Context

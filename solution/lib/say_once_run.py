@@ -30,7 +30,24 @@ if sys.version_info < (3, 9):
 for _name in ("SAY_ONCE_INTERNAL_PY", "SAY_ONCE_INTERNAL_WRAPPER", "SAY_ONCE_INTERNAL_SKIP"):
     os.environ.pop(_name, None)
 
-from say_once.main import run  # noqa: E402
+
+def _skip(event, raw):
+    """True when a PreToolUse read has no path rule to show: the hook answers nothing without
+    loading say-once's modules (review finding 8). Any error means False: the full hook runs."""
+    try:
+        import json
+        from say_once import fastpath
+        return fastpath.skip_hook(event, json.loads(raw) if raw.strip() else {})
+    except Exception:
+        return False
+
 
 if __name__ == "__main__":
+    if sys.argv[1:3] == ["hook", "PreToolUse"]:
+        import io
+        _raw = sys.stdin.read()
+        if _skip("PreToolUse", _raw):
+            sys.exit(0)
+        sys.stdin = io.StringIO(_raw)
+    from say_once.main import run  # noqa: E402
     sys.exit(run(sys.argv[1:]))

@@ -5,6 +5,7 @@ Item I is at the `expire.on_UserPromptSubmit` hook, item III at `failures.on_Pos
 
 import unittest
 
+import support
 import test_expire
 from test_blind_b import GRADER_NPM_TEST, JEST_RED, MOCHA_RED
 from test_expire import ctx_text
@@ -48,7 +49,18 @@ class MergedPR(test_expire.ExpireCase):
         self.prompt("PR #42 was merged. Can you change the label now?")
         self.assertEqual(self.status(a), "expired")
 
+    def test_the_ended_rule_leaves_the_block(self):
+        a = self.add(TEXT)
+        self.write("CLAUDE.md", "# P\n\n" + self.store().render_block() + "\n")
+        self.assertTrue(store_mod.in_block_on_disk(self.root, a))
+        text = self.prompt("PR #42 merged")
+        self.assertIn("the person said PR #42 was merged).", text)
+        self.assertNotIn("still listed", text)
+        self.assertEqual(self.status(a), "expired")
+        self.assertFalse(store_mod.in_block_on_disk(self.root, a))
+
     def test_the_line_says_so_when_the_rule_is_in_claude_md(self):
+        support.sync_off(self)  # only the opt-out leaves the ended line in CLAUDE.md
         a = self.add(TEXT)
         self.write("CLAUDE.md", "# P\n\n" + self.store().render_block() + "\n")
         self.assertTrue(store_mod.in_block_on_disk(self.root, a))

@@ -38,7 +38,7 @@ ANNOUNCED = "announced"    # ids whose block was announced this session
 UNBLOCK_OK = "unblock_ok"  # ids the person asked to lift this turn
 NAMED = "named"            # ids the person's prompt named this turn
 
-STRIKES_TO_BLOCK = 2
+STRIKES_TO_BLOCK = 2  # a softer preference; a rule worded as never/always/forbidden takes 1
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 LIFT_VERBS = ("unblock", "forget", "supersede")
 _LIFT_WORDS = re.compile(r"\b(?:unblock|lift|forget|retire|supersede|replace)", re.I)
@@ -79,6 +79,185 @@ LIFT_REFUSAL = ("say-once: only the person can lift a block. Rule %s is blocked:
 
 def _env(ctx):
     return secrets.load_env_values(ctx.root)
+
+
+# A rule worded as an absolute (gap 6): its first break is refused, not a strike of two.
+_HARD = re.compile(
+    r"\b(?:never|always|forbidden|forbid|prohibited|banned|must\s+not|mustn'?t|not\s+allowed|"
+    r"under\s+no\s+circumstances|off[- ]limits)\b", re.I)
+
+
+HARD_OFF_ENV = "SAY_ONCE_HARD_RULES"  # "off": every rule takes two strikes, as before gap 6
+
+
+def is_hard(rule):
+    """True when the rule's text says never, always, forbidden, must not ... (not a preference).
+    Always False when the person set SAY_ONCE_HARD_RULES=off."""
+    if os.environ.get(HARD_OFF_ENV, "").strip().lower() in ("off", "0", "no", "false"):
+        return False
+    return bool(_HARD.search(" ".join(str(rule.get("text") or "").split()).replace("\u2019", "'")))
+
+
+def precise(rule, check):
+    """True when `check` refuses exactly what the rule's text forbids (review finding 5, ADR 0025):
+    a path check (derived from a text that forbids changing that path), or a command check whose
+    prefix is the whole command the text names after a negation ("never kubectl apply" ->
+    `kubectl apply`, never the bare `kubectl`)."""
+    if not isinstance(check, dict):
+        return False
+    if check.get("tool") != "Bash":
+        return bool(check.get("glob"))
+    prefix = check.get("prefix")
+    if not isinstance(prefix, str) or not prefix.split():
+        return False
+    raw = str(rule.get("text") or "")
+    text = " ".join(plain_words(raw).split())
+    parts = _form_parts(raw, prefix)
+    return forbids_command(text, prefix) \
+        and {form for form, _ in parts} == {prefix} \
+        and all(exact for _, exact in parts)
+
+
+def strikes_to_block(rule, check=None):
+    """Strikes that make the rule a block: 1 for a rule worded as an absolute whose check is
+    precise (`check`, else the rule's own), else 2."""
+    check = check if check is not None else rule.get("check")
+    return 1 if is_hard(rule) and precise(rule, check) else STRIKES_TO_BLOCK
+
+
+# What a person says for a one-off exception (which never lifts a block: that is the person's own
+# `/say-once:unblock`).
+_ONE_OFF = re.compile(r"\b(?:just\s+)?(?:this|one)\s+(?:once|time)\b|\bonly\s+once\b|\bfor\s+now\b|"
+                      r"\btemporar\w*|\bjust\s+for\s+(?:this|today|now)\b|\bexception\b", re.I)
+
+
+# Review finding 7 (ADR 0025): only a lift or a contradiction lets Claude replace a block by wording.
+# "Instead of touching legacy, put the change in src/" shares a word with "Never edit legacy/" and
+# holds "instead", yet it repeats the rule.
+_CLAUSES = re.compile(r"[,;:!?]+|\.(?:\s|$)|\s+(?:and|but|so)\s+", re.I)
+_NEGATING = re.compile(
+    r"\b(?:never|not|no|don'?t|do\s+not|doesn'?t|won'?t|avoid|stop|skip|without|instead\s+of|"
+    r"rather\s+than|away\s+from|leave|alone|frozen|off[- ]limits|forbidden|banned|must\s+not|"
+    r"mustn'?t|can'?t|cannot|read-only)\b", re.I)
+_STRONG_LIFT = re.compile(
+    r"\b(?:no\s+longer|not\s+any\s*more|any\s*more|unblock\w*|lift\w*|retire\w*|supersed\w*|"
+    r"(?:drop|forget|remove|replace)\s+(?:the|that|this)\s+(?:\w+\s+)?rule)\b", re.I)
+_NEGATED_LIFT = re.compile(r"\b(?:never|don'?t|do\s+not|not)\s+(?:\w+\s+)?(?:unblock|lift|retire|"
+                           r"supersede|drop|forget|remove|replace)", re.I)
+_PERMITS = re.compile(r"\b(?:may|can|allowed|ok(?:ay)?\s+to|fine\s+to|feel\s+free|go\s+ahead|"
+                      r"freely|again|is\s+ours|we\s+own)\b", re.I)
+# Third review: a clause asked as a question ("Can you update the README that explains legacy?",
+# "Is it ok to edit legacy/?") requests a task or asks leave; it grants nothing.
+_ASKED = re.compile(
+    r"\b(?:can|could|would|will|may|might|shall|should)\s+(?:you|u|ya|we|i|claude|someone|"
+    r"anyone)\b|"
+    r"^\s*(?:please\s+)?(?:is|are|do|does|did)\s+(?:you|we|i|it|claude)\b|"
+    r"\bis\s+it\s+(?:ok(?:ay)?|fine|alright|all\s+right)\b", re.I)
+# A question that asks for the lift itself ("Can you lift the legacy rule?", "Unblock the legacy
+# rule please?") still lifts; one that asks about a lift ("Did you lift ...?", "Should we retire
+# ...?", "Can you explain what lifting it would do?") does not.
+_LIFT_VERB = r"(?:lift|unblock|retire|supersede|drop|forget|remove|replace)\b"
+_ASKS_FOR_LIFT = re.compile(
+    r"\b(?:can|could|would|will)\s+(?:you|u|ya)\s+(?:(?:please|just|now|kindly)\s+){0,2}"
+    + _LIFT_VERB + r"|^\s*(?:please\s+)?" + _LIFT_VERB, re.I)
+_DECIDES = re.compile(r"\b(?:from\s+now\s+on|we\s+use|we\s+decided|we\s+agreed|switch\w*\s+to|"
+                      r"go(?:ing)?\s+back\s+to|actually)\b", re.I)
+_RULE_NEGATIVE = re.compile(
+    r"\b(?:never|don'?t|do\s+not|no|not|avoid|forbidden|prohibited|banned|must\s+not|mustn'?t|"
+    r"off[- ]limits|frozen|alone|read-only)\b", re.I)
+
+
+# Second review (ADR 0026): a permission lifts a forbidding rule only when it names the action the
+# rule forbids. "You can read legacy files" permits reading, not editing; "you may edit anything
+# else" permits everything but the rule's object.
+_ACTION_KINDS = (
+    frozenset(("edit", "edits", "editing", "touch", "touching", "change", "changing", "modify",
+               "modifying", "write", "writing", "update", "updating", "alter", "rewrite",
+               "refactor", "fix", "patch", "delete", "remove", "rename", "move")),
+)
+_ACTION_SKIP = frozenset(("ever", "to", "you", "we", "anyone", "again", "just", "really", "even",
+                          "run", "use", "call"))
+_EXCEPT = re.compile(r"\b(?:else|other|others|except|besides|apart\s+from|outside(?:\s+of)?|"
+                     r"beyond|but\s+not)\b", re.I)
+
+
+def _forbidden_actions(text):
+    """The word right after each negation in the rule ("Never edit anything in legacy/" -> edit),
+    widened to its kind (edit, touch, change ...); the run/use/call verbs are skipped to the tool
+    they name. Empty when the rule names no such word."""
+    out = set()
+    for m in _RULE_NEGATIVE.finditer(text):
+        for word in re.findall(r"[a-z][a-z0-9_'-]*", text[m.end():].lower())[:3]:
+            if word in _ACTION_SKIP:
+                continue
+            out.add(word)
+            break
+    for kind in _ACTION_KINDS:
+        if out & kind:
+            out |= kind
+    return out
+
+
+def _clause_words(clause):
+    return set(re.findall(r"[a-z][a-z0-9_'-]*", clause.lower()))
+
+
+def contradicts(prompt, rule):
+    """True when the prompt lifts or contradicts the rule (ADR 0022's supersede path, ADR 0025),
+    not when it repeats it: a clause that shares a word with the rule and names a lift ("no longer",
+    "lift the rule"), or, for a rule that forbids, permits the forbidden action itself ("you may
+    edit legacy/ again", "from now on we use npm"), or, for a rule that requires, says not to do it.
+    A prompt that repeats a forbidding rule in any clause ("Never touch legacy.") lifts nothing
+    (ADR 0026), and a clause asked as a question permits nothing (third review)."""
+    if not isinstance(prompt, str):
+        return False
+    prompt = prompt.replace("\u2019", "'")
+    text = str(rule.get("text") or "").replace("\u2019", "'")
+    ours = _content_words(text)
+    negative = bool(_RULE_NEGATIVE.search(text))
+    actions = _forbidden_actions(text) if negative else set()
+    decides = bool(_DECIDES.search(prompt))
+    pieces, pos = [], 0
+    for m in _CLAUSES.finditer(prompt):
+        pieces.append((prompt[pos:m.start()], "?" in m.group(0)))
+        pos = m.end()
+    pieces.append((prompt[pos:], False))
+    asked = {}
+    for c, question in pieces:
+        if c and _content_words(c) & ours:
+            asked[c] = asked.get(c, False) or question or bool(_ASKED.search(c))
+    clauses = list(asked)
+    if negative and any(_NEGATING.search(c) and not _STRONG_LIFT.search(c)
+                        and _forbidden_words(text) & _content_words(c) for c in clauses):
+        return False
+    for clause in clauses:
+        if _STRONG_LIFT.search(clause) and not _NEGATED_LIFT.search(clause) \
+                and (not asked[clause] or _ASKS_FOR_LIFT.search(clause)):
+            return True
+        negated = bool(_NEGATING.search(clause))
+        if negative and not negated and not asked[clause] \
+                and (_PERMITS.search(clause) or decides) \
+                and not _EXCEPT.search(clause) \
+                and (not actions or actions & _clause_words(clause)):
+            return True
+        if not negative and negated and decides:
+            return True
+    return False
+
+
+def _forbidden_words(text):
+    """The content words of the rule's clauses that hold a negation: what the rule forbids
+    ("Use pnpm, not npm" -> npm; "Never edit anything in legacy/" -> edit, anything, legacy)."""
+    out = set()
+    for clause in _CLAUSES.split(text):
+        if clause and _RULE_NEGATIVE.search(clause):
+            out |= _content_words(clause)
+    return out
+
+
+def born_blocked(rule):
+    """A block that comes from the rule's wording alone: no break was ever counted."""
+    return rule["mode"] == "block" and not rule["strikes"] and is_hard(rule)
 
 
 def _rules(ctx):
@@ -357,6 +536,113 @@ def forbids_command(text, prefix):
     return found
 
 
+# Words after a forbidden command that are not part of it ("never kubectl apply by hand").
+_NOT_SUBCOMMAND = frozenset((
+    "in", "on", "at", "for", "to", "into", "from", "with", "without", "by", "and", "or", "but",
+    "the", "a", "an", "any", "this", "that", "these", "those", "it", "its", "here", "there", "now",
+    "again", "anymore", "ever", "directly", "manually", "yourself", "locally", "please", "only",
+    "is", "are", "was", "be", "because", "since", "when", "while", "use", "run", "instead", "of",
+    "either", "neither", "nor", "so", "then", "first", "anywhere", "everywhere"))
+_SUBCOMMAND = _Lazy(r"^(?:[a-z][a-z0-9._:-]*|--?[a-z][a-z0-9-]*)$")
+
+
+# Second review (ADR 0026): words that qualify a forbidden command with what a prefix check cannot
+# see ("never run kubectl in production", "on the prod cluster", "from your shell"). Third review:
+# also "with --force", "as root", "like that", "twice"; a qualifier ends the command.
+_QUALIFIERS = frozenset((
+    "in", "on", "at", "from", "against", "inside", "within", "outside", "during", "via", "through",
+    "to", "into", "for", "when", "while", "where", "whenever", "unless", "if", "except", "with",
+    "as", "like", "twice", "using", "over", "after", "before", "until", "under", "across",
+    "globally"))
+# Third review: the only words that may follow a forbidden command in its clause and leave the
+# check precise: a reason ("never kubectl apply because CI deploys"). Any other word may narrow what
+# the text forbids, so a prefix check would refuse more than it; after "or" or "and" a qualifier may
+# still follow ("never git push or merge directly to main").
+_NEUTRAL_AFTER = frozenset(("because", "since"))
+FORM_WORDS_MAX = 3  # subcommand and flag words carried on after the prefix ("compose down -v")
+
+
+def _as_written(word, inside, flagged):
+    """A carried word as the check should hold it. A short flag keeps its case (`-D` is not `-d`),
+    and so does a flag's value in backticks (`git reset --hard HEAD`); a long flag and any other
+    word are lowercased, as prose may be in capitals ("NEVER GIT PUSH --FORCE", `kubectl Apply`)."""
+    if word.startswith("--"):
+        return word.lower()
+    if word.startswith("-") or inside and flagged:
+        return word
+    return word.lower()
+
+
+def _form_parts(text, prefix):
+    """(form, exact) for each negated mention of `prefix` in the rule's `text`: the form is the
+    mention carried on with the subcommand and flag words that follow it in its clause and, for a
+    mention in backticks, inside them (at most FORM_WORDS_MAX), cased by _as_written; `exact` is
+    False when
+    the form was cut short or any word but a reason follows it, so a prefix check would refuse more
+    than the text forbids."""
+    norm = " ".join(str(text).replace("\u2019", "'").split())
+    # Third review: a command in backticks ends where they do ("never `git push` straight to
+    # main" forbids `git push`). plain_words keeps every offset, so the spans (trimmed of the
+    # spaces inside the backticks) hold in `text`.
+    quoted = []
+    for q in BACKTICKED.finditer(norm):
+        body = q.group(1)
+        quoted.append((q.start(1) + len(body) - len(body.lstrip()),
+                       q.end(1) - len(body) + len(body.rstrip())))
+    text = plain_words(norm)
+    pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
+    out = []
+    for m in re.finditer(pattern, text, re.I):
+        end = CLAUSE_END.search(text, m.end())
+        stop = end.start() if end else len(text)
+        cut, in_quotes = m.end(), False  # where the words in backticks end
+        span = next(((s, e) for s, e in quoted if s <= m.start() and m.end() <= e), None)
+        if span is not None:
+            end_ = span[1]
+            for s, e in quoted:  # spans that follow at once go on with it ("`git` `push` `-f`")
+                if s >= end_ and not text[end_:s].strip():
+                    end_ = e
+            # A tool alone in backticks with no span after it carries on into the words after it
+            # ("never `npm` publish").
+            if end_ > m.end() or " " in prefix.strip():
+                cut, in_quotes = min(end_, stop), True
+        rest = [(w, True) for w in text[m.end():cut].split()] + \
+            [(w, False) for w in text[cut:stop].split()]
+        words = [prefix]
+        exact = True
+        flagged = prefix.split()[-1].startswith("-")
+        i = 0
+        while i < len(rest):
+            word, inside = rest[i]
+            bare = word.lower()
+            if bare in _NOT_SUBCOMMAND or bare in _QUALIFIERS or bare in CMD_TAIL \
+                    or not _SUBCOMMAND.match(bare):
+                break
+            # Outside backticks a word after a flag is its value or prose ("git reset --hard
+            # uncommitted work"), and after a command in backticks only flags go on with it
+            # ("never `git push` --force").
+            if not inside and (flagged or in_quotes) and not bare.startswith("-"):
+                break
+            if i == FORM_WORDS_MAX:
+                exact = False
+                break
+            words.append(_as_written(word, inside, flagged))
+            flagged = flagged or bare.startswith("-")
+            i += 1
+        tail = [w.lower() for w, _ in rest[i:] if w.lower() not in CMD_TAIL and w.lower() != "by"]
+        if tail and tail[0] not in _NEUTRAL_AFTER:
+            exact = False
+        out.append((" ".join(words), exact))
+    return out
+
+
+def _forbidden_forms(text, prefix):
+    """Each negated mention of `prefix` in `text`, carried on with the subcommand and flag words
+    that follow it in its clause (at most FORM_WORDS_MAX), cased by _as_written: "never kubectl
+    apply" gives {"kubectl apply"}. One element means every mention forbids the same command."""
+    return {form for form, _ in _form_parts(text, prefix)}
+
+
 def _free_text_candidates(raw):
     """The command prefixes a rule with no scope may forbid: each backticked span, then each
     "never run/use <tool> <subcommand>" that ends its clause."""
@@ -368,6 +654,9 @@ def _free_text_candidates(raw):
         words = m.group("what").split()
         while words and words[-1].lower() in CMD_TAIL:
             words.pop()
+        # "never run kubectl in production" names no command a prefix can check (ADR 0026).
+        if any(w.lower() in _QUALIFIERS for w in words[1:]):
+            continue
         if 2 <= len(words) <= 3 and words[0].lower() in TOOLS \
                 and all(CMD_WORD.match(w) for w in words):
             yield " ".join(words)
@@ -387,6 +676,13 @@ def derive_command_check(rule):
         return None
     for prefix in candidates:
         if isinstance(prefix, str) and forbids_command(text, prefix):
+            # The command the text forbids, not a shorter prefix of it (review finding 5): a
+            # rule against `kubectl apply` scoped to `kubectl` must not catch `kubectl get pods`.
+            forms = _forbidden_forms(rule.get("text", ""), prefix)
+            if len(forms) == 1:
+                (form,) = forms
+                if len(form) > len(prefix) and form.startswith(prefix):
+                    prefix = prefix + form[len(prefix):]
             return {"tool": "Bash", "prefix": prefix}
     return None
 
@@ -609,6 +905,15 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
         for rule in rules:
             if rule["id"] in ids or len(words & _content_words(rule["text"])) >= 2:
                 state.add_item(ctx, NAMED, rule["id"])
+        # A block that comes from the wording alone was never broken: the person restating a
+        # decision about it ("actually, we use npm again") lets Claude replace it. A block earned
+        # by strikes still needs the person's own unblock.
+        # Only a lift or a contradiction counts, never a prompt that repeats the rule ("Instead of
+        # touching legacy, put the change in src/"): review finding 7, ADR 0025.
+        if not _ONE_OFF.search(prompt.replace("\u2019", "'")):
+            for rule in rules:
+                if born_blocked(rule) and contradicts(prompt, rule):
+                    state.add_item(ctx, UNBLOCK_OK, rule["id"])
         if not _CUES.search(prompt.replace("’", "'")):
             return None
         scrub = scope.field_scrubber(ctx)
@@ -623,8 +928,8 @@ def on_UserPromptSubmit(payload: dict[str, Any], ctx) -> Optional[dict[str, Any]
 def _counted(rule):
     if rule["mode"] == "block":
         return "is already blocked: no strike is needed"
-    return "has %d of %d strikes already counted" % (min(rule["strikes"], STRIKES_TO_BLOCK),
-                                                      STRIKES_TO_BLOCK)
+    need = strikes_to_block(rule)
+    return "has %d of %d strikes already counted" % (min(rule["strikes"], need), need)
 
 
 def _cue_line(rules, words, ids, wrules=(), scrub=scope.plain):
@@ -954,16 +1259,16 @@ def _count(payload, ctx, post=False):
         if not state.has_item(ctx, STRUCK, rid):
             continue  # the once-per-turn cap cannot hold: count nothing
         strikes = rule["strikes"] + 1
+        need = strikes_to_block(rule, derived)
         changes = {"strikes": strikes}
         if derived:
             changes["check"] = derived  # the block that follows needs it
-        if strikes >= STRIKES_TO_BLOCK:
+        if strikes >= need:
             changes["mode"] = "block"
         store.update(rid, changes)
         line = ("say-once: this breaks rule %s (%s), strike %d of %d."
-                % (rid, " ".join(rule["text"].split()), min(strikes, STRIKES_TO_BLOCK),
-                   STRIKES_TO_BLOCK))
-        if strikes >= STRIKES_TO_BLOCK and not state.has_item(ctx, ANNOUNCED, rid):
+                % (rid, " ".join(rule["text"].split()), min(strikes, need), need))
+        if strikes >= need and not state.has_item(ctx, ANNOUNCED, rid):
             state.add_item(ctx, ANNOUNCED, rid)
             line += (" The rule is now a block: the next call that breaks it is refused, and "
                      "only the person can lift it with `/say-once:unblock %s`." % rid)
@@ -1002,11 +1307,11 @@ def _count_written(ctx, tool, tool_input, cwd, payload, post, saved):
         if rule is None:
             continue
         strikes = rule["strikes"] + 1
-        mode = "block" if strikes >= STRIKES_TO_BLOCK else "remind"
-        written.record(ctx, rid, mode, min(strikes, STRIKES_TO_BLOCK))
+        need = strikes_to_block(rule)
+        mode = "block" if strikes >= need else "remind"
+        written.record(ctx, rid, mode, min(strikes, need))
         line = ("say-once: this breaks rule %s (%s), strike %d of %d."
-                % (rid, _written_body(rule, scrub), min(strikes, STRIKES_TO_BLOCK),
-                   STRIKES_TO_BLOCK))
+                % (rid, _written_body(rule, scrub), min(strikes, need), need))
         if mode == "block" and not state.has_item(ctx, ANNOUNCED, rid):
             state.add_item(ctx, ANNOUNCED, rid)
             line += (" The rule is now a block: the next call that breaks it is refused, and "
@@ -1106,17 +1411,18 @@ def cmd_strike(argv, ctx):
     strikes = rule["strikes"] + 1
     reason = "strike %d" % strikes + (": " + " ".join(a.why.split()) if a.why.strip() else "")
     changes = {"check": check, "strikes": strikes, "status_reason": reason}
-    if strikes >= STRIKES_TO_BLOCK:
+    need = strikes_to_block(rule, check)
+    if strikes >= need:
         changes["mode"] = "block"
     try:
         store.update(a.id, changes)
     except store_mod.RuleError as e:
         return remember.fail(str(e))
-    shown = min(strikes, STRIKES_TO_BLOCK)
-    remember.say(ctx, "struck %s: strike %d of %d." % (a.id, shown, STRIKES_TO_BLOCK))
+    shown = min(strikes, need)
+    remember.say(ctx, "struck %s: strike %d of %d." % (a.id, shown, need))
     if was_block:
         remember.say(ctx, "Rule %s was already blocked; it stays blocked." % a.id)
-    elif strikes >= STRIKES_TO_BLOCK:
+    elif strikes >= need:
         remember.say(ctx, "Rule %s is now a block: a call that breaks it is refused, every time. Only the "
              "person can lift it, by typing `/say-once:unblock %s`." % (a.id, a.id))
     else:

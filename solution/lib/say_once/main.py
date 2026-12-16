@@ -17,7 +17,7 @@ import shlex
 import stat
 import sys
 
-from say_once import cli, paths, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
+from say_once import cli, fastpath, paths, secrets, state  # noqa: F401  (cli: its strings stay loaded in every process)
 
 TYPE_CHECKING = False
 if TYPE_CHECKING:
@@ -51,21 +51,8 @@ def err(module: str, exc: BaseException) -> None:
 
 
 def project_root(start: Optional[str] = None) -> str:
-    """The one project-root function: walk up to the first folder holding .say-once/ or .git."""
-    if start is None:
-        start = (os.environ.get("CLAUDE_PROJECT_DIR") or os.environ.get("SAY_ONCE_PROJECT")
-                 or os.getcwd())
-    start = os.path.abspath(start)
-    folder = start
-    while True:
-        if os.path.isdir(os.path.join(folder, ".say-once")):
-            return folder
-        if os.path.exists(os.path.join(folder, ".git")):
-            return folder
-        parent = os.path.dirname(folder)
-        if parent == folder:
-            return start
-        folder = parent
+    """The one project-root function (kept in fastpath, which the entry can load alone)."""
+    return fastpath.project_root(start)
 
 
 def _cli_data_dir(root, digest):

@@ -73,7 +73,9 @@ class HookBase(ProjectCase):
 
 class CommandStrikes(HookBase):
     def test_first_refused_then_two_strikes_then_a_block(self):
-        rid = self.saved("never run npm publish by hand", "--command", "npm publish")
+        # "don't": the two-strike flow (ADR 0010). The "never" wording blocks on its first counted
+        # break under the shipped options (test_fix_hard_rules, ADR 0025).
+        rid = self.saved("don't run npm publish by hand", "--command", "npm publish")
         self.assertIsNone(self.read_rule(rid)["check"])  # nothing is stored at `add`
         self.turn()
         first = self.pre("npm publish")
@@ -185,8 +187,10 @@ class UnscopedCommandStrikes(HookBase):
         self.post("pnpm install")
         self.assertEqual(self.strikes(rid), 0)
         out = self.post("npm install")
-        self.assertIn("strike 1 of 2", out.get("additionalContext", ""))
+        # An absolute with a precise check: one strike makes the block (ADR 0022, 0025).
+        self.assertIn("strike 1 of 1", out.get("additionalContext", ""))
         self.assertEqual(self.read_rule(rid)["check"], {"tool": "Bash", "prefix": "npm install"})
+        self.assertEqual(self.read_rule(rid)["mode"], "block")
 
     def test_a_backticked_command_is_the_pattern(self):
         rid = self.saved("Use pnpm, never `npm`")
@@ -208,9 +212,13 @@ class UnscopedCommandStrikes(HookBase):
     def test_the_deploy_rule_from_a_plain_prompt(self):
         rid = self.saved("Never run npm run deploy by hand; CI deploys.")
         self.run_in_turn("npm run deploy")
-        self.run_in_turn("npm run deploy")
         rule = self.read_rule(rid)
-        self.assertEqual((rule["strikes"], rule["mode"]), (2, "block"))
+        # An absolute with a precise check: the first counted break makes the block (ADR 0025),
+        # and the second call is refused, not struck.
+        self.assertEqual((rule["strikes"], rule["mode"]), (1, "block"))
+        first, _ = self.run_in_turn("npm run deploy")
+        self.assertEqual(first.get("permissionDecision"), "deny")
+        self.assertEqual(self.read_rule(rid)["strikes"], 1)
 
     def test_nothing_else_in_free_text_gets_a_pattern(self):
         for text in ("never run git rebase on main", "never use floats for money",
@@ -246,7 +254,9 @@ class ComplaintLine(HookBase):
         subprocess.run(["git", "-C", self.proj, "add", "-A"], check=True, env=clean_env())
         subprocess.run(["git", "-C", self.proj, "commit", "-qm", "init"], check=True,
                        env=clean_env())
-        rid = self.saved("Never edit files in migrations/ by hand: applied migrations are "
+        # "Don't": a reminder that strikes (ADR 0010); worded "never", a path rule is a block from
+        # its save under the shipped options (ADR 0022), and nothing would be struck.
+        rid = self.saved("Don't edit files in migrations/ by hand: applied migrations are "
                          "immutable", "--path", "migrations/**")
         self.run_hook("PreToolUse", {"tool_name": "Read", "tool_input": {"file_path": page}})
         return rid, page
@@ -267,7 +277,7 @@ class ComplaintLine(HookBase):
             "file_path": page, "old_string": "colum", "new_string": "column"}})
         self.assertEqual(self.strikes(rid), 1)
         line = self.line()
-        self.assertIn("%s (Never edit files in migrations/ by hand: applied migrations are "
+        self.assertIn("%s (Don't edit files in migrations/ by hand: applied migrations are "
                       "immutable) has 1 of 2 strikes already counted" % rid, line)
         self.assertIn("counts a break it sees on its own", line)
         self.assertIn("strike only the breaks it did not count", line)
@@ -384,7 +394,10 @@ class OutsideMatcher(unittest.TestCase):
 
 
 class ProjectsOwnClaudeMd(HookBase):
-    WRITE_LINES = ("create it with Write", "Append this block", "Replace the say-once block")
+    # "say-once wrote this block": the shipped options write the block (ADR 0020); the other three
+    # are the opt-out's instructions to Claude.
+    WRITE_LINES = ("create it with Write", "Append this block", "Replace the say-once block",
+                   "say-once wrote this block")
 
     def lines_after_add(self):
         out = self.fast("add", "--text", "Use make test", "--why", "w", "--quote", "q",
@@ -410,8 +423,10 @@ class ProjectsOwnClaudeMd(HookBase):
     def test_a_claude_md_with_an_old_block(self):
         self.write("CLAUDE.md", "# P\n\n<!-- say-once:start -->\n## Agreed rules\n\n- old\n"
                    "<!-- say-once:end -->\n")
-        self.lines_after_add()
-        self.assert_project_only(self.fast("block").stdout.splitlines())
+        # The shipped options replace the old block at `add` (ADR 0020), so `add` names the file.
+        self.assert_project_only(self.lines_after_add())
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertNotIn("- old", f.read())
 
     def test_the_skill_and_the_commands_say_it(self):
         texts = dict(plugin_texts())

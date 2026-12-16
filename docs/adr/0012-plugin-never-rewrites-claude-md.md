@@ -1,6 +1,7 @@
 # 0012. The plugin never rewrites CLAUDE.md itself
 
-**Status:** Accepted, 2026-12-04, by the author in the design; confirmed by the owner on
+**Status:** Superseded on 2026-12-14 by [ADR 0020](0020-plugin-writes-its-claude-md-block.md), except
+the S8 rule that nothing writes `~/.claude/CLAUDE.md`, which still holds. Before that: Accepted, 2026-12-04, by the author in the design; confirmed by the owner on
 2026-12-05 ("it reports, and the person accepts the fix, as built"). Extended by the owner the
 same night: nothing leads Claude to write into the person's global `~/.claude/CLAUDE.md`.
 

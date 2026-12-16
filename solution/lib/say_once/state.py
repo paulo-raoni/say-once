@@ -67,9 +67,17 @@ def locked(path):
 
     flock on POSIX, msvcrt.locking on Windows; either waits without a time limit.
     """
-    folder = os.path.dirname(path)
+    with lock_file(path[:-len(".json")] + ".lock"):
+        yield
+
+
+@contextlib.contextmanager
+def lock_file(lock_path):
+    """Exclusive lock on the file `lock_path` (made, with its folder, when missing), held for the
+    with block: flock on POSIX, msvcrt.locking on Windows; either waits without a time limit."""
+    folder = os.path.dirname(lock_path)
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    fd = os.open(path[:-len(".json")] + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     held = False  # Windows refuses to unlock a region that was never locked
     try:
         if os.name == "nt":

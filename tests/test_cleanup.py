@@ -15,7 +15,7 @@ import sys
 import unittest
 
 import support  # noqa: F401
-from support import ProjectCase, gh_token, scrubbed
+from support import ProjectCase, gh_token, scrubbed, sync_off
 
 from say_once import gitrun, main, remember, secrets, state, tidy
 
@@ -178,7 +178,21 @@ class RecallScrub(ProjectCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(rule, f)
 
+    def test_a_common_env_value_in_a_hand_edited_rule_is_not_written_to_claude_md(self):
+        rule_id = self.add()
+        self.edit(rule_id, text="login uses postgres on staging", why="postgres is the default")
+        self.add("Admin login uses master here")
+        self.write(".env", "DB_PASSWORD=postgres\nADMIN_PASSWORD=master\n")
+        self.hook("SessionStart", {})
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            block = f.read()
+        self.assertIn("login uses [secret] on staging", block)
+        self.assertNotIn("postgres", block)
+        self.assertNotIn("login uses master", block)
+        self.assertNotIn("postgres", self.cli("list").stdout)
+
     def test_a_common_env_value_in_a_hand_edited_rule_is_not_recalled(self):
+        sync_off(self)  # the recall lists the rules only when say-once does not write CLAUDE.md
         rule_id = self.add()
         self.edit(rule_id, text="login uses postgres on staging", why="postgres is the default")
         other = self.add("Admin login uses master here")

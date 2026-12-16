@@ -49,7 +49,9 @@ A line you already wrote in CLAUDE.md, such as "Never edit `generated/`", takes 
 | 6. Block a rule that keeps being broken | After the rule was shown, an edit to a generated folder in one turn and another in the next turn make two strikes, and the third edit is refused until you lift the block. |
 
 Hooks run for six events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
-PostToolUseFailure and Stop; the three tool events run on every tool call. The skill
+PostToolUseFailure and Stop. The hooks never save a rule themselves: when a prompt states a rule,
+the prompt hook reminds Claude to save it, and the Stop hook asks once more if nothing was saved
+([ADR 0026](adr/0026-hooks-remind-claude-saves.md)). The skill
 `solution/skills/say-once/SKILL.md` tells Claude how to turn what you say into a rule.
 
 ### 1. Remember: who, when and why
@@ -161,7 +163,9 @@ PostToolUseFailure and Stop; the three tool events run on every tool call. The s
 - **You:** "You did it again, that file is generated."
 - **Plugin:** a call that breaks a `remind` rule while the rule was in Claude's context counts as a
   strike on its own, with no complaint needed (once per rule per turn). UserPromptSubmit also recognises your complaint, and
-  Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block`. PreToolUse then
+  Claude then runs `say-once strike <id>`. The second strike turns the rule into a `block` (the first,
+  for a rule worded as never, always, forbidden or must not; such a rule with a path check is a block as
+  soon as it is saved, so its first break is refused: [ADR 0022](adr/0022-absolute-rules-block-the-first-break.md); a command rule blocks on its first break only when its check is the exact command the text forbids, `kubectl apply` and never the bare `kubectl`: [ADR 0025](adr/0025-first-break-blocks-only-a-precise-check.md)). PreToolUse then
   refuses every matching call. It also refuses Claude's own attempts to lift the block, unless your
   prompt asked for it. A rule about a command gets its check when the break is first counted.
 - **You see:** a refusal naming the rule. Only you lift it: `/say-once:unblock <id> <reason>`.

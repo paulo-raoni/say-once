@@ -6,7 +6,7 @@ import os
 import shlex
 import unittest
 
-from support import UUID, ProjectCase, gh_token
+from support import UUID, ProjectCase, gh_token, sync_off
 
 
 def context(result):
@@ -30,7 +30,17 @@ class SessionStart(ProjectCase):
         self.assertIn("if the rule is about specific folders, commands or words, pass `--path`, "
                       "`--command` or `--keyword`", remember.PROTOCOL)
 
+    def test_the_rule_is_in_the_block_and_not_in_the_context(self):
+        rule_id = self.add("Run the tests with make test")
+        ctx = context(self.hook("SessionStart", {"source": "startup"}))
+        self.assertNotIn("Run the tests with make test", ctx)
+        self.assertNotIn(rule_id, ctx)
+        self.assertNotIn("differs from the store", ctx)
+        with open(os.path.join(self.proj, "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertIn("- Run the tests with make test (why: the npm script is broken;", f.read())
+
     def test_recall_then_block_on_disk(self):
+        sync_off(self)  # the opt-out: the context lists the rule until the person applies the block
         rule_id = self.add("Run the tests with make test")
         ctx = context(self.hook("SessionStart", {"source": "startup"}))
         self.assertIn("Run the tests with make test (why: the npm script is broken; said by "
@@ -46,6 +56,7 @@ class SessionStart(ProjectCase):
 
     def test_block_differs_said_once_per_block(self):
         """Review finding 6: neutral words, at most once per distinct block in a session."""
+        sync_off(self)  # with the write on, the block never differs
         from say_once import remember
         from say_once.main import Ctx
         ctx = Ctx(self.proj, self.data, UUID, None)
@@ -132,11 +143,16 @@ class Cues(ProjectCase):
         return None
 
     def test_weak_cues_nudge_only(self):
-        for prompt in ("don't forget the tests", "no, the other file", "always nice to see green",
-                       "Actually, we use tabs"):
+        for prompt in ("don't forget the tests", "Actually, we use tabs"):
             with self.subTest(prompt=prompt):
                 r = self.hook("UserPromptSubmit", {"prompt": prompt})
                 self.assertIn("say-once add", context(r))
+                self.assertIsNone(self.pending())
+        # Gap 7: a weak cue word in a sentence that is not rule-shaped gets no nudge at all.
+        for prompt in ("no, the other file", "always nice to see green"):
+            with self.subTest(prompt=prompt):
+                r = self.hook("UserPromptSubmit", {"prompt": prompt})
+                self.assertEqual(r.stdout, "")
                 self.assertIsNone(self.pending())
 
     def test_no_cue_no_output(self):

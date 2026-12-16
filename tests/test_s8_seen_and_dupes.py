@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-from support import UUID, ProjectCase
+from support import UUID, ProjectCase, hard_off
 
 from say_once import store as store_mod, tidy
 
@@ -171,7 +171,24 @@ class SavedHere(ProjectCase):
         self.assertTrue(self.denied(self.edit()))
         self.assertFalse(self.denied(self.edit()))
 
+    def test_an_absolute_check_backed_rule_is_a_block_from_its_save(self):
+        r = self.cli("add", "--text", "Never call eval in src/utils", "--why", "unsafe",
+                     "--quote", "q", "--by", "person", "--path", "src/utils/**",
+                     "--forbid", "eval(", CLAUDE_CODE_SESSION_ID=UUID)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = r.stdout.split()[1]
+        self.posted(r.stdout)
+        self.assertEqual(self.read_rule(rid)["mode"], "block")  # ADR 0022
+        ti = {"file_path": os.path.join(self.proj, "src", "utils", "a.js"),
+              "old_string": "x", "new_string": "eval(y)"}
+        self.assertTrue(self.denied(self.hook("PreToolUse", {"tool_name": "Edit",
+                                                             "tool_input": ti}).stdout))
+        ti["new_string"] = "y"
+        self.assertFalse(self.denied(self.hook("PreToolUse", {"tool_name": "Edit",
+                                                              "tool_input": ti}).stdout))
+
     def test_a_check_backed_rule_broken_after_its_save_gets_a_strike_not_a_refusal(self):
+        hard_off(self)  # the opt-out: a rule saved this turn is counted, never refused at once
         r = self.cli("add", "--text", "Never call eval in src/utils", "--why", "unsafe",
                      "--quote", "q", "--by", "person", "--path", "src/utils/**",
                      "--forbid", "eval(", CLAUDE_CODE_SESSION_ID=UUID)

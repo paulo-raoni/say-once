@@ -5,7 +5,7 @@ import unittest
 
 import os
 
-from support import UUID, ProjectCase, gh_token
+from support import UUID, ProjectCase, gh_token, sync_off
 
 HEAD = "Rules that apply when these topics come up"
 
@@ -29,11 +29,29 @@ class KeywordRules(ProjectCase):
 
     def test_path_and_command_rules_stay_out(self):
         self.add("API uses snake_case", "--path", "api/**")
-        self.add("Use pnpm here", "--command", "npm")
+        # Gap 2: "Use pnpm here" with --command npm is now saved unscoped (a tool choice), so a
+        # genuine command rule stands in for it here.
+        self.add("Never run npm publish by hand", "--command", "npm publish")
         self.add("Path and word rule", "--path", "web/**", "--keyword", "pathword")
         ctx = start(self)
-        for word in ("snake_case", "pnpm", "Path and word rule", HEAD):
+        for word in ("snake_case", "npm publish", "Path and word rule", HEAD):
             self.assertNotIn(word, ctx)
+
+    def test_a_tool_choice_is_unscoped_and_never_a_topic_line(self):
+        # Review finding 10: the pnpm case back as an assertion. "Use pnpm here" with --command npm
+        # is a project-wide tool choice (gap 2): saved unscoped, it reaches the session at start as
+        # an agreed rule, never as a topic line.
+        rid = self.add("Use pnpm here", "--command", "npm")
+        self.assertEqual(self.read_rule(rid)["scope"]["commands"], [])
+        ctx = start(self)
+        claude_md = os.path.join(self.proj, "CLAUDE.md")
+        on_disk = ""
+        if os.path.exists(claude_md):
+            with open(claude_md, encoding="utf-8") as f:
+                on_disk = f.read()
+        # Shown at start, or written into the CLAUDE.md block (ADR 0020) that the session reads.
+        self.assertTrue("- Use pnpm here" in ctx or "- Use pnpm here" in on_disk, (ctx, on_disk))
+        self.assertNotIn(HEAD, ctx)
 
     def test_unscoped_rule_is_not_in_the_topic_list(self):
         self.add("Run the tests with make test")
@@ -106,6 +124,7 @@ class KeywordRules(ProjectCase):
         self.assertNotIn("\n\n## ", ctx)
 
     def test_nothing_after_the_list_is_lost(self):
+        sync_off(self)  # only the recall in the context can grow this long
         from say_once import main, remember
         for i in range(25):
             self.add("Plain convention number %02d " % i + "z" * 135)

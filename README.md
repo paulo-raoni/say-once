@@ -109,7 +109,11 @@ or why caps a job at 2 ([results](plan/s8/blind-grading-4.md)).
 - Rules go to `.say-once/rules/<id>.json` in the project, one per file; commit them.
 - Its own state goes to the plugin data folder, under `~/.claude/plugins/data/`.
 - Compiled Python (the bytecode cache) goes to `pycache/` in that same folder, never into the plugin folder.
-- It never edits `CLAUDE.md` itself: Claude proposes the change and you accept it.
+- It keeps one managed block in the project's own `CLAUDE.md`, between `<!-- say-once:start -->` and
+  `<!-- say-once:end -->`, in step with the rules that have no scope: it replaces that block in place
+  and never touches a line outside it ([ADR 0020](docs/adr/0020-plugin-writes-its-claude-md-block.md)).
+  To keep the old behaviour, where Claude proposes each change and you accept it, set
+  `SAY_ONCE_CLAUDE_MD=off` in the environment Claude Code starts from.
 
 It makes no network calls and no model calls. Secrets are scrubbed before anything is stored, and from
 what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where),
@@ -122,6 +126,13 @@ what it shows. More in [What it writes](docs/storage.md#what-it-writes-and-where
   ended by the plugin; it asks you once per session.
 - A command rule that Claude always obeys never reaches a block, on purpose: a refused attempt is
   not a break.
+- A rule worded as never, always or forbidden, with a folder to check, is a block from the moment it
+  is saved: its first break is refused, "just this once" included, and only you lift it
+  ([ADR 0022](docs/adr/0022-absolute-rules-block-the-first-break.md)). A command rule blocks on its
+  first break only when its check names exactly the command forbidden; "never run kubectl in
+  production" keeps two strikes ([ADR 0025](docs/adr/0025-first-break-blocks-only-a-precise-check.md),
+  [ADR 0026](docs/adr/0026-hooks-remind-claude-saves.md)). `SAY_ONCE_HARD_RULES=off` keeps two
+  strikes for every rule.
 
 Keep only rules in `.say-once/`. All the limits are in [Known limits](docs/limits.md#known-limits).
 

@@ -7,7 +7,7 @@ import json
 import os
 import unittest
 
-from support import UUID, ProjectCase, gh_token
+from support import UUID, ProjectCase, gh_token, walk_state
 
 from say_once import paths, remember, state, tidy
 from say_once import store as store_mod
@@ -308,12 +308,24 @@ class CuesThroughTheHook(ProjectCase):
         for prompt in ("what's the test command in this project?", "let's keep going"):
             self.hook("UserPromptSubmit", {"prompt": prompt})
         self.hook("UserPromptSubmit", {"prompt": "In this project we use pnpm"})
-        files = [os.path.join(dp, f) for dp, _, fs in os.walk(self.data) for f in fs
+        # Review finding 10: the session file holds counters only, never prompt text, and no file
+        # in the data folder holds any prompt's words (auto-capture is gone, ADR 0026).
+        files = [os.path.join(dp, f) for dp, _, fs in walk_state(self.data) for f in fs
                  if f.endswith(".json")]
-        self.assertEqual(len(files), 1)
-        with open(files[0]) as f:
-            self.assertEqual(json.load(f).get("pending_count"), 1)
-
+        sessions = [p for p in files if os.path.basename(p).startswith("session-")]
+        self.assertEqual(len(sessions), 1)
+        with open(sessions[0]) as f:
+            data = json.load(f)
+        self.assertEqual(data.get("pending_count"), 1)
+        for key, value in data.items():
+            self.assertIsInstance(value, (int, bool, type(None)), key)
+        self.assertEqual([p for p in files if p not in sessions], [])
+        for dp, _, fs in walk_state(self.data):
+            for name in fs:
+                with open(os.path.join(dp, name), "rb") as f:
+                    raw = f.read()
+                for words in (b"test command", b"keep going", b"pnpm"):
+                    self.assertNotIn(words, raw, name)
 
 if __name__ == "__main__":
     unittest.main()

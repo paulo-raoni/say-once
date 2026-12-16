@@ -9,7 +9,7 @@ Stdlib only. The names are tuples of words, so the scrubber's own-text set does 
 import os
 import shlex
 
-_SUBS = (("a", "dd"), ("l", "ist"), ("w", "hy"), ("c", "heck"), ("t", "idy"))
+_SUBS = (("a", "dd"), ("l", "ist"), ("w", "hy"), ("c", "heck"), ("t", "idy"), ("d", "ismiss"))
 _PROGRAM = ("say", "once")
 _KEY = ("al", "low")
 _REASON = ("say-once", "own", "command", "that", "only", "reads", "or", "saves", "a", "rule")
