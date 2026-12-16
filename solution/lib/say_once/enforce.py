@@ -146,6 +146,20 @@ _NEGATED_LIFT = re.compile(r"\b(?:never|don'?t|do\s+not|not)\s+(?:\w+\s+)?(?:unb
                            r"supersede|drop|forget|remove|replace)", re.I)
 _PERMITS = re.compile(r"\b(?:may|can|allowed|ok(?:ay)?\s+to|fine\s+to|feel\s+free|go\s+ahead|"
                       r"freely|again|is\s+ours|we\s+own)\b", re.I)
+# Third review: a clause asked as a question ("Can you update the README that explains legacy?",
+# "Is it ok to edit legacy/?") requests a task or asks leave; it grants nothing.
+_ASKED = re.compile(
+    r"\b(?:can|could|would|will|may|might|shall|should)\s+(?:you|u|ya|we|i|claude|someone|"
+    r"anyone)\b|"
+    r"^\s*(?:please\s+)?(?:is|are|do|does|did)\s+(?:you|we|i|it|claude)\b|"
+    r"\bis\s+it\s+(?:ok(?:ay)?|fine|alright|all\s+right)\b", re.I)
+# A question that asks for the lift itself ("Can you lift the legacy rule?", "Unblock the legacy
+# rule please?") still lifts; one that asks about a lift ("Did you lift ...?", "Should we retire
+# ...?", "Can you explain what lifting it would do?") does not.
+_LIFT_VERB = r"(?:lift|unblock|retire|supersede|drop|forget|remove|replace)\b"
+_ASKS_FOR_LIFT = re.compile(
+    r"\b(?:can|could|would|will)\s+(?:you|u|ya)\s+(?:(?:please|just|now|kindly)\s+){0,2}"
+    + _LIFT_VERB + r"|^\s*(?:please\s+)?" + _LIFT_VERB, re.I)
 _DECIDES = re.compile(r"\b(?:from\s+now\s+on|we\s+use|we\s+decided|we\s+agreed|switch\w*\s+to|"
                       r"go(?:ing)?\s+back\s+to|actually)\b", re.I)
 _RULE_NEGATIVE = re.compile(
@@ -194,7 +208,7 @@ def contradicts(prompt, rule):
     "lift the rule"), or, for a rule that forbids, permits the forbidden action itself ("you may
     edit legacy/ again", "from now on we use npm"), or, for a rule that requires, says not to do it.
     A prompt that repeats a forbidding rule in any clause ("Never touch legacy.") lifts nothing
-    (ADR 0026)."""
+    (ADR 0026), and a clause asked as a question permits nothing (third review)."""
     if not isinstance(prompt, str):
         return False
     prompt = prompt.replace("\u2019", "'")
@@ -203,15 +217,26 @@ def contradicts(prompt, rule):
     negative = bool(_RULE_NEGATIVE.search(text))
     actions = _forbidden_actions(text) if negative else set()
     decides = bool(_DECIDES.search(prompt))
-    clauses = [c for c in _CLAUSES.split(prompt) if c and _content_words(c) & ours]
+    pieces, pos = [], 0
+    for m in _CLAUSES.finditer(prompt):
+        pieces.append((prompt[pos:m.start()], "?" in m.group(0)))
+        pos = m.end()
+    pieces.append((prompt[pos:], False))
+    asked = {}
+    for c, question in pieces:
+        if c and _content_words(c) & ours:
+            asked[c] = asked.get(c, False) or question or bool(_ASKED.search(c))
+    clauses = list(asked)
     if negative and any(_NEGATING.search(c) and not _STRONG_LIFT.search(c)
                         and _forbidden_words(text) & _content_words(c) for c in clauses):
         return False
     for clause in clauses:
-        if _STRONG_LIFT.search(clause) and not _NEGATED_LIFT.search(clause):
+        if _STRONG_LIFT.search(clause) and not _NEGATED_LIFT.search(clause) \
+                and (not asked[clause] or _ASKS_FOR_LIFT.search(clause)):
             return True
         negated = bool(_NEGATING.search(clause))
-        if negative and not negated and (_PERMITS.search(clause) or decides) \
+        if negative and not negated and not asked[clause] \
+                and (_PERMITS.search(clause) or decides) \
                 and not _EXCEPT.search(clause) \
                 and (not actions or actions & _clause_words(clause)):
             return True
