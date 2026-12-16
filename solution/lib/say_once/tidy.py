@@ -156,7 +156,9 @@ def compare(r1, r2):
 def instruction_lines(text):
     """(line number, text) for the lines of a CLAUDE.md-style file a person wrote as instructions:
     not the say-once managed block, not fenced code, not blank, heading or `<!--` lines. The list
-    mark is stripped."""
+    mark is stripped. A byte order mark that opens the text is not part of line 1."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     out, fence, block = [], None, False
     for n, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()

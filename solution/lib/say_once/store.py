@@ -411,10 +411,14 @@ def block_spans(text: str) -> tuple[list[tuple[int, int]], Optional[str]]:
     nothing after it. Each span is (start, end) of a well-formed block, markers included, in order.
     `problem` names the first malformed marker (an end with no start, a start inside an open block,
     a start never closed) or a code fence never closed, with its line number; when it is set the
-    caller must not write the file."""
+    caller must not write the file. A byte order mark that opens the text is not part of line 1."""
     spans: list[tuple[int, int]] = []
     start, start_line, fence, fence_line, pos = None, 0, None, 0, 0
     for number, line in enumerate(text.splitlines(True), 1):
+        if number == 1 and line.startswith("\ufeff"):
+            # A byte order mark (third review) is not text: an editor that re-saves the file with
+            # one must not turn the start marker on line 1 into "no start marker". It stays as is.
+            pos, line = 1, line[1:]
         body = line.rstrip("\r\n")
         m = _FENCE.match(body)
         if fence is not None:
