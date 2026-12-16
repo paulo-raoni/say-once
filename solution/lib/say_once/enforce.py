@@ -520,18 +520,27 @@ _SUBCOMMAND = _Lazy(r"^(?:[a-z][a-z0-9._:-]*|--?[a-z][a-z0-9-]*)$")
 
 
 # Second review (ADR 0026): words that qualify a forbidden command with what a prefix check cannot
-# see ("never run kubectl in production", "on the prod cluster", "from your shell").
+# see ("never run kubectl in production", "on the prod cluster", "from your shell"). Third review:
+# also "with --force", "as root", "like that", "twice"; a qualifier ends the command.
 _QUALIFIERS = frozenset((
     "in", "on", "at", "from", "against", "inside", "within", "outside", "during", "via", "through",
-    "to", "into", "for", "when", "while", "where", "whenever", "unless", "if", "except"))
+    "to", "into", "for", "when", "while", "where", "whenever", "unless", "if", "except", "with",
+    "as", "like", "twice", "using", "over", "after", "before", "until", "under", "across",
+    "globally"))
+# Third review: the only words that may follow a forbidden command in its clause and leave the
+# check precise: a reason ("never kubectl apply because CI deploys"). Any other word may narrow what
+# the text forbids, so a prefix check would refuse more than it; after "or" or "and" a qualifier may
+# still follow ("never git push or merge directly to main").
+_NEUTRAL_AFTER = frozenset(("because", "since"))
 FORM_WORDS_MAX = 3  # subcommand and flag words carried on after the prefix ("compose down -v")
 
 
 def _form_parts(text, prefix):
     """(form, exact) for each negated mention of `prefix` in `text`: the form is the mention
     carried on with the subcommand and flag words that follow it in its clause (at most
-    FORM_WORDS_MAX), lowercased; `exact` is False when the form was cut short or a qualifier
-    follows it, so a prefix check would refuse more than the text forbids."""
+    FORM_WORDS_MAX), lowercased; `exact` is False when the form was cut short or any word but a
+    reason or a joined clause follows it, so a prefix check would refuse more than the text
+    forbids."""
     pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
     out = []
     for m in re.finditer(pattern, text, re.I):
@@ -542,7 +551,8 @@ def _form_parts(text, prefix):
         i = 0
         while i < len(rest):
             bare = rest[i].lower()
-            if bare in _NOT_SUBCOMMAND or bare in CMD_TAIL or not _SUBCOMMAND.match(bare):
+            if bare in _NOT_SUBCOMMAND or bare in _QUALIFIERS or bare in CMD_TAIL \
+                    or not _SUBCOMMAND.match(bare):
                 break
             if i == FORM_WORDS_MAX:
                 exact = False
@@ -550,7 +560,7 @@ def _form_parts(text, prefix):
             words.append(bare)
             i += 1
         tail = [w.lower() for w in rest[i:] if w.lower() not in CMD_TAIL and w.lower() != "by"]
-        if tail and tail[0] in _QUALIFIERS:
+        if tail and tail[0] not in _NEUTRAL_AFTER:
             exact = False
         out.append((" ".join(words), exact))
     return out
