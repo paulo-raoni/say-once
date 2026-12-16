@@ -110,9 +110,11 @@ def precise(rule, check):
     prefix = check.get("prefix")
     if not isinstance(prefix, str) or not prefix.split():
         return False
-    text = " ".join(plain_words(str(rule.get("text") or "")).split())
-    parts = _form_parts(text, prefix)
-    return forbids_command(text, prefix) and {form for form, _ in parts} == {prefix.lower()} \
+    raw = str(rule.get("text") or "")
+    text = " ".join(plain_words(raw).split())
+    parts = _form_parts(raw, prefix)
+    return forbids_command(text, prefix) \
+        and {form for form, _ in parts} == {prefix} \
         and all(exact for _, exact in parts)
 
 
@@ -535,31 +537,74 @@ _NEUTRAL_AFTER = frozenset(("because", "since"))
 FORM_WORDS_MAX = 3  # subcommand and flag words carried on after the prefix ("compose down -v")
 
 
+def _as_written(word, inside, flagged):
+    """A carried word as the check should hold it. A short flag keeps its case (`-D` is not `-d`),
+    and so does a flag's value in backticks (`git reset --hard HEAD`); a long flag and any other
+    word are lowercased, as prose may be in capitals ("NEVER GIT PUSH --FORCE", `kubectl Apply`)."""
+    if word.startswith("--"):
+        return word.lower()
+    if word.startswith("-") or inside and flagged:
+        return word
+    return word.lower()
+
+
 def _form_parts(text, prefix):
-    """(form, exact) for each negated mention of `prefix` in `text`: the form is the mention
-    carried on with the subcommand and flag words that follow it in its clause (at most
-    FORM_WORDS_MAX), lowercased; `exact` is False when the form was cut short or any word but a
-    reason or a joined clause follows it, so a prefix check would refuse more than the text
-    forbids."""
+    """(form, exact) for each negated mention of `prefix` in the rule's `text`: the form is the
+    mention carried on with the subcommand and flag words that follow it in its clause and, for a
+    mention in backticks, inside them (at most FORM_WORDS_MAX), cased by _as_written; `exact` is
+    False when
+    the form was cut short or any word but a reason follows it, so a prefix check would refuse more
+    than the text forbids."""
+    norm = " ".join(str(text).replace("\u2019", "'").split())
+    # Third review: a command in backticks ends where they do ("never `git push` straight to
+    # main" forbids `git push`). plain_words keeps every offset, so the spans (trimmed of the
+    # spaces inside the backticks) hold in `text`.
+    quoted = []
+    for q in BACKTICKED.finditer(norm):
+        body = q.group(1)
+        quoted.append((q.start(1) + len(body) - len(body.lstrip()),
+                       q.end(1) - len(body) + len(body.rstrip())))
+    text = plain_words(norm)
     pattern = r"(?<![\w.-])" + r"\s+".join(re.escape(w) for w in prefix.split()) + r"(?![\w-])"
     out = []
     for m in re.finditer(pattern, text, re.I):
         end = CLAUSE_END.search(text, m.end())
-        rest = text[m.end():end.start() if end else len(text)].split()
-        words = [prefix.lower()]
+        stop = end.start() if end else len(text)
+        cut, in_quotes = m.end(), False  # where the words in backticks end
+        span = next(((s, e) for s, e in quoted if s <= m.start() and m.end() <= e), None)
+        if span is not None:
+            end_ = span[1]
+            for s, e in quoted:  # spans that follow at once go on with it ("`git` `push` `-f`")
+                if s >= end_ and not text[end_:s].strip():
+                    end_ = e
+            # A tool alone in backticks with no span after it carries on into the words after it
+            # ("never `npm` publish").
+            if end_ > m.end() or " " in prefix.strip():
+                cut, in_quotes = min(end_, stop), True
+        rest = [(w, True) for w in text[m.end():cut].split()] + \
+            [(w, False) for w in text[cut:stop].split()]
+        words = [prefix]
         exact = True
+        flagged = prefix.split()[-1].startswith("-")
         i = 0
         while i < len(rest):
-            bare = rest[i].lower()
+            word, inside = rest[i]
+            bare = word.lower()
             if bare in _NOT_SUBCOMMAND or bare in _QUALIFIERS or bare in CMD_TAIL \
                     or not _SUBCOMMAND.match(bare):
+                break
+            # Outside backticks a word after a flag is its value or prose ("git reset --hard
+            # uncommitted work"), and after a command in backticks only flags go on with it
+            # ("never `git push` --force").
+            if not inside and (flagged or in_quotes) and not bare.startswith("-"):
                 break
             if i == FORM_WORDS_MAX:
                 exact = False
                 break
-            words.append(bare)
+            words.append(_as_written(word, inside, flagged))
+            flagged = flagged or bare.startswith("-")
             i += 1
-        tail = [w.lower() for w in rest[i:] if w.lower() not in CMD_TAIL and w.lower() != "by"]
+        tail = [w.lower() for w, _ in rest[i:] if w.lower() not in CMD_TAIL and w.lower() != "by"]
         if tail and tail[0] not in _NEUTRAL_AFTER:
             exact = False
         out.append((" ".join(words), exact))
@@ -568,8 +613,8 @@ def _form_parts(text, prefix):
 
 def _forbidden_forms(text, prefix):
     """Each negated mention of `prefix` in `text`, carried on with the subcommand and flag words
-    that follow it in its clause (at most FORM_WORDS_MAX), lowercased: "never kubectl apply" gives
-    {"kubectl apply"}. One element means every mention forbids the same command."""
+    that follow it in its clause (at most FORM_WORDS_MAX), cased by _as_written: "never kubectl
+    apply" gives {"kubectl apply"}. One element means every mention forbids the same command."""
     return {form for form, _ in _form_parts(text, prefix)}
 
 
@@ -608,10 +653,10 @@ def derive_command_check(rule):
         if isinstance(prefix, str) and forbids_command(text, prefix):
             # The command the text forbids, not a shorter prefix of it (review finding 5): a
             # rule against `kubectl apply` scoped to `kubectl` must not catch `kubectl get pods`.
-            forms = _forbidden_forms(text, prefix)
+            forms = _forbidden_forms(rule.get("text", ""), prefix)
             if len(forms) == 1:
                 (form,) = forms
-                if len(form) > len(prefix) and form.startswith(prefix.lower()):
+                if len(form) > len(prefix) and form.startswith(prefix):
                     prefix = prefix + form[len(prefix):]
             return {"tool": "Bash", "prefix": prefix}
     return None
