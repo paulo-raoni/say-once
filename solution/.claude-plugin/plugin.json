@@ -1,6 +1,6 @@
 {
   "name": "say-once",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Remembers what was agreed in a project, and why, so nobody has to say it twice.",
   "license": "MIT",
   "author": { "name": "paulo-raoni" }
