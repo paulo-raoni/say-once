@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.1.0 - 2026-12-28
+
+### Changed
+
+- **say-once now writes its own block in the project's `CLAUDE.md`**, between its two markers, when
+  the unscoped rules change; lines outside the block are not touched. In 1.0.0 Claude proposed each
+  change and you accepted it: `SAY_ONCE_CLAUDE_MD=off` keeps that ([Storage](docs/storage.md)).
+- **A rule worded as never, always or forbidden blocks on its first break**, when it has a folder to
+  check or its check is exactly the command it forbids. Other rules keep two strikes, and
+  `SAY_ONCE_HARD_RULES=off` keeps two strikes for every rule
+  ([ADR 0022](docs/adr/0022-absolute-rules-block-the-first-break.md),
+  [ADR 0025](docs/adr/0025-first-break-blocks-only-a-precise-check.md)).
+- Reads with no path rule return early: a Read hook took 85 ms before and 31 ms after (median of 40
+  runs, [Storage](docs/storage.md#hook-timings)).
+
+### Fixed
+
+- A tool choice such as "use pnpm, not npm" is saved for the whole project, so it shows at session
+  start and not only once `npm` is already running.
+- A prompt that repeats a rule, permits another action or only asks a question no longer lets Claude
+  lift a block.
+- The reminder to save a rule no longer fires on a bare "don't", "always" or "because" in a question
+  or a plain statement.
+- A `;` inside a quoted rule no longer makes say-once miss that the rule was saved.
+- `tidy` no longer advises removing a `CLAUDE.md` line whose replacement shows only in its scope.
+
+### Verified
+
+- The fast suite on Linux: 1800 tests, no failures, 20 skipped.
+- The live tests with a model were not run again as a full set for this version; the results under
+  1.0.0 are for that version's code.
+
 ## 1.0.0 - 2026-12-09
 
 First release.
