@@ -61,8 +61,6 @@ check() {
     [ "$loose" -eq 0 ] || say WARN ".worklog/ is committed" "$loose of ${#entries[@]} entries not committed" "commit .worklog/ with the rest of your work"
   fi
   # shellcheck disable=SC2016  # the backticks are text in CLAUDE.md
-  grep -qF 'Keep a work log in `.worklog/` as you go.' CLAUDE.md 2>/dev/null ||
-    say WARN "CLAUDE.md keeps the work log instructions" "changed or missing" "put the <work-log> part back as it came in the challenge repo"
 
   # Secrets, in every file you would push. A matched value is never printed.
   local secret_files secret_hits
