@@ -60,7 +60,6 @@ check() {
     for e in "${entries[@]}"; do git ls-files --error-unmatch -- "$e" >/dev/null 2>&1 || loose=$((loose + 1)); done
     [ "$loose" -eq 0 ] || say WARN ".worklog/ is committed" "$loose of ${#entries[@]} entries not committed" "commit .worklog/ with the rest of your work"
   fi
-  # shellcheck disable=SC2016  # the backticks are text in CLAUDE.md
 
   # Secrets, in every file you would push. A matched value is never printed.
   local secret_files secret_hits
